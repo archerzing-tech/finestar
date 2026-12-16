@@ -286,3 +286,70 @@ async fn upstream_errors_are_forwarded_and_recorded() {
     assert_eq!(ev.http_status, 502);
     assert_eq!(ev.error_class.as_deref(), Some("upstream_unavailable"));
 }
+
+#[tokio::test]
+async fn cors_preflight_returns_no_content() {
+    let (upstream, _mock) = start_mock(true).await;
+    let (tx, _rx) = sync_channel(4);
+    let (gw, _live) = start_gateway(gateway_for(&upstream, tx)).await;
+    let client = reqwest::Client::new();
+    let resp = client
+        .request(reqwest::Method::OPTIONS, format!("{}/v1/chat/completions", gw))
+        .header("origin", "http://localhost:3000")
+        .header("access-control-request-method", "POST")
+        .header("access-control-request-headers", "authorization, content-type")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+    assert_eq!(resp.headers().get("access-control-allow-origin").unwrap(), "*");
+    assert_eq!(resp.headers().get("access-control-allow-headers").unwrap(), "*");
+}
+
+#[tokio::test]
+async fn retries_without_internal_key_on_upstream_403_and_forwards_client_headers() {
+    let app = Router::new()
+        .route(
+            "/v1/chat/completions",
+            post(|headers: axum::http::HeaderMap, Json(_body): Json<Value>| async move {
+                if headers.contains_key("authorization") {
+                    return (StatusCode::FORBIDDEN, Json(json!({"error": "forbidden"}))).into_response();
+                }
+                (StatusCode::OK, Json(json!({"ok": true}))).into_response()
+            }),
+        )
+        .route(
+            "/v1/messages",
+            post(|headers: axum::http::HeaderMap, Json(_body): Json<Value>| async move {
+                if headers.get("anthropic-version").and_then(|v| v.to_str().ok()) != Some("2023-06-01") {
+                    return (StatusCode::BAD_REQUEST, Json(json!({"error": "missing version"}))).into_response();
+                }
+                (StatusCode::OK, Json(json!({"ok": true}))).into_response()
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let (tx, _rx) = sync_channel(8);
+    let (gw, _live) = start_gateway(gateway_for(&format!("http://{}", addr), tx)).await;
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("{}/v1/chat/completions", gw))
+        .header("content-type", "application/json")
+        .body(r#"{"model":"m","messages":[]}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let resp = client
+        .post(format!("{}/v1/messages", gw))
+        .header("content-type", "application/json")
+        .header("anthropic-version", "2023-06-01")
+        .body(r#"{"model":"m","messages":[]}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+}

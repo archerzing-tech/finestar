@@ -115,6 +115,30 @@ export async function fetchTailscale(): Promise<TailscaleStatus | null> {
   }
 }
 
+export interface InstallResult<T> {
+  ok: boolean;
+  error?: string;
+  data?: T;
+  message?: string;
+  started?: boolean;
+}
+
+export async function installTailscale(): Promise<InstallResult<TailscaleStatus>> {
+  try {
+    return await request<InstallResult<TailscaleStatus>>('/api/tailscale/install', { method: 'POST', body: '{}' });
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function installStrata(): Promise<InstallResult<StrataProbe>> {
+  try {
+    return await request<InstallResult<StrataProbe>>('/api/strata/install', { method: 'POST', body: '{}' });
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
 export async function fetchStrata(): Promise<StrataProbe | null> {
   try {
     const res = await request<{ ok: boolean; data?: StrataProbe }>('/api/strata');

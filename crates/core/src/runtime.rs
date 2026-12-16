@@ -346,7 +346,8 @@ impl AppRuntime {
 
         let args = strata_provider.expanded_args(&cfg.model_path, &strata::upstream_port(&cfg.upstream_url));
         let log_path = strata::strata_log_path(&self.paths.logs_dir, &run_id);
-        let mut child = match strata_provider.spawn(&args, &log_path) {
+        let internal_key = self.secrets.lock().unwrap_or_else(|e| e.into_inner()).internal_key.clone();
+        let mut child = match strata_provider.spawn(&args, &log_path, internal_key.as_deref()) {
             Ok(c) => c,
             Err(e) => {
                 let _ = gateway_shutdown.send(());

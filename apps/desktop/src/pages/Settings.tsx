@@ -4,6 +4,8 @@ import {
   fetchConfig,
   fetchStrata,
   fetchTailscale,
+  installStrata as installStrataApi,
+  installTailscale,
   postAction,
   rotateApiKey,
   saveConfig,
@@ -13,6 +15,8 @@ import {
   type StrataProbe,
   type TailscaleStatus,
 } from '../api';
+import CopyButton from '../CopyButton';
+import Select from '../Select';
 import type { Lang, ServiceSnapshot } from '../types';
 
 interface Props {
@@ -36,6 +40,8 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   const [ts, setTs] = useState<TailscaleStatus | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [installingTs, setInstallingTs] = useState(false);
+  const [installingStrata, setInstallingStrata] = useState(false);
 
   useEffect(() => {
     if (demo) return;
@@ -148,6 +154,34 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
     if (!res.ok && res.error) onToast(t('toast.saveFailed', { error: res.error }));
   };
 
+  const installTs = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    setInstallingTs(true);
+    const res = await installTailscale();
+    setInstallingTs(false);
+    if (res.data) setTs(res.data);
+    else fetchTailscale().then(setTs);
+    if (res.ok) onToast(res.message ?? t('rem.installDone'));
+    else onToast(`${t('rem.installFail')}${res.error ? `：${res.error}` : ''}`);
+  };
+
+  const installStrata = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    setInstallingStrata(true);
+    const res = await installStrataApi();
+    setInstallingStrata(false);
+    if (res.data) setStrata(res.data);
+    else fetchStrata().then(setStrata);
+    if (res.ok) onToast(res.message ?? t('mod.installDone'));
+    else onToast(`${t('mod.installFail')}${res.error ? `：${res.error}` : ''}`);
+  };
+
   const copyDiag = () => {
     const text = [
       `FineStar ${snapshot.version} ${snapshot.host_name} ${snapshot.platform}`,
@@ -167,9 +201,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
         <span className="tag">SETTINGS · 01</span>
         <span className="sub">{t('set.sub')}</span>
         <div className="right">
-          <button className="btn ghost" onClick={copyDiag}>
-            {t('set.copyDiag')}
-          </button>
+          <CopyButton lang={lang} labelKey="set.copyDiag" onClick={copyDiag} />
         </div>
       </div>
       {demo && <div className="banner warn">{t('set.demoNote')}</div>}
@@ -225,10 +257,15 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                 </div>
                 <div className="field">
                   <label>{t('set.language')}</label>
-                  <select value={lang} onChange={(e) => onLang(e.target.value === 'en' ? 'en' : 'zh')}>
-                    <option value="zh">{t('set.langZh')}</option>
-                    <option value="en">{t('set.langEn')}</option>
-                  </select>
+                  <Select
+                    value={lang}
+                    options={[
+                      { value: 'zh', label: t('set.langZh') },
+                      { value: 'en', label: t('set.langEn') },
+                    ]}
+                    onChange={(v) => onLang(v === 'en' ? 'en' : 'zh')}
+                    ariaLabel={t('set.language')}
+                  />
                 </div>
               </div>
               <div className="formactions">
@@ -283,12 +320,22 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
               <span className="v" style={{ color: strata?.available ? '#8FBF6A' : strata ? '#E08A78' : 'var(--ink-3)' }}>
                 {strata ? (strata.available ? `${t('set.strataOk')} · ${strata.version ?? ''}` : `${t('set.strataMissing')} · ${strata.detail ?? ''}`) : '—'}
               </span>
+              {strata && !strata.available && (
+                <button className="btn amber" disabled={installingStrata} onClick={installStrata} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                  {installingStrata ? t('mod.installingStrata') : t('mod.installStrata')}
+                </button>
+              )}
             </div>
             <div className="kv">
               <span className="k">{t('set.tailscaleState')}</span>
               <span className="v" style={{ color: ts?.installed ? (ts.running ? '#8FBF6A' : '#E6BF6E') : ts ? '#E08A78' : 'var(--ink-3)' }}>
                 {ts ? `${ts.installed ? (ts.running ? 'Running' : 'Stopped') : t('rem.tsNotInstalled')}${ts.dns_name ? ` · ${ts.dns_name}` : ''}${ts.detail ? ` · ${ts.detail}` : ''}` : '—'}
               </span>
+              {ts && !ts.installed && (
+                <button className="btn amber" disabled={installingTs} onClick={installTs} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                  {installingTs ? t('rem.installing') : t('rem.installBtn')}
+                </button>
+              )}
             </div>
             <div className="kv">
               <span className="k">Version</span>

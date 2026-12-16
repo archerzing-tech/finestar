@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
 import { fetchConnect, postAction, rotateApiKey, showApiKey, type ConnectInfo } from '../api';
+import CopyButton from '../CopyButton';
 import type { Lang, ServiceSnapshot } from '../types';
 
 interface Props {
@@ -95,16 +96,12 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
             <div className="kv">
               <span className="k">{t('conn.openai')}</span>
               <span className="v">{shown.base_url}</span>
-              <button className="btn ghost" style={{ fontSize: 11, padding: '3px 8px' }} onClick={() => onCopy(shown.base_url)}>
-                {t('c.copy')}
-              </button>
+              <CopyButton lang={lang} onClick={() => onCopy(shown.base_url)} />
             </div>
             <div className="kv">
               <span className="k">{t('conn.anthropic')}</span>
               <span className="v">{shown.root_url}</span>
-              <button className="btn ghost" style={{ fontSize: 11, padding: '3px 8px' }} onClick={() => onCopy(shown.root_url)}>
-                {t('c.copy')}
-              </button>
+              <CopyButton lang={lang} onClick={() => onCopy(shown.root_url)} />
             </div>
             <div className="kv">
               <span className="k">{t('conn.remote')}</span>
@@ -112,9 +109,7 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
                 {shown.remote_base_url ?? t('conn.remoteOff')}
               </span>
               {shown.remote_base_url && (
-                <button className="btn ghost" style={{ fontSize: 11, padding: '3px 8px' }} onClick={() => onCopy(shown.remote_base_url ?? '')}>
-                  {t('c.copy')}
-                </button>
+                <CopyButton lang={lang} onClick={() => onCopy(shown.remote_base_url ?? '')} />
               )}
             </div>
             <div className="kv">
@@ -167,9 +162,7 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
           </div>
           <div className="codeblock" style={{ marginTop: 10 }}>
             {shown.env}
-            <button className="btn ghost cp" style={{ fontSize: 11, padding: '2px 7px' }} onClick={() => onCopy(shown.env)}>
-              {t('c.copy')}
-            </button>
+            <CopyButton lang={lang} className="btn ghost cpbtn cp" onClick={() => onCopy(shown.env)} />
           </div>
           <div className="ph" style={{ borderTop: '1px solid #0E0F10' }}>
             <h2>{t('conn.curl')}</h2>
@@ -177,9 +170,7 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
           </div>
           <div className="codeblock" style={{ marginTop: 10 }}>
             {shown.curl}
-            <button className="btn ghost cp" style={{ fontSize: 11, padding: '2px 7px' }} onClick={() => onCopy(shown.curl)}>
-              {t('c.copy')}
-            </button>
+            <CopyButton lang={lang} className="btn ghost cpbtn cp" onClick={() => onCopy(shown.curl)} />
           </div>
         </div>
       </div>

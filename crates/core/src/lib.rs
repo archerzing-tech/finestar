@@ -3,6 +3,7 @@ pub mod autostart;
 pub mod config;
 pub mod gateway;
 pub mod http;
+pub mod install;
 pub mod live;
 pub mod process;
 pub mod logs;

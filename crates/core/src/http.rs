@@ -64,6 +64,8 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/logs", get(logs))
         .route("/api/requests", get(requests))
         .route("/api/tailscale", get(tailscale))
+        .route("/api/tailscale/install", post(install_tailscale))
+        .route("/api/strata/install", post(install_strata))
         .route("/api/strata", get(strata))
         .route("/api/connect", get(connect))
         .fallback(static_file)
@@ -188,6 +190,43 @@ async fn requests(State(ctx): State<Ctx>, Query(q): Query<HashMap<String, String
 
 async fn tailscale(State(ctx): State<Ctx>) -> Json<Value> {
     Json(json!({ "ok": true, "data": ctx.rt.tailscale_status().await }))
+}
+
+async fn install_tailscale(State(ctx): State<Ctx>) -> Json<Value> {
+    match crate::install::install_tailscale().await {
+        Ok(message) => {
+            let status = ctx.rt.tailscale_status().await;
+            Json(json!({ "ok": true, "data": status, "message": message }))
+        }
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn install_strata(State(ctx): State<Ctx>) -> Json<Value> {
+    match crate::install::install_strata().await {
+        Ok(_) => {
+            let probe = ctx.rt.strata_probe().await;
+            let cfg = ctx.rt.config();
+            let (started, message) = if !probe.available {
+                (
+                    false,
+                    format!(
+                        "Strata 已安装，但尚未检测到可执行文件{}",
+                        probe.detail.as_deref().map(|d| format!("：{d}")).unwrap_or_default()
+                    ),
+                )
+            } else if !cfg.model_path.trim().is_empty() {
+                match ctx.rt.start_service().await {
+                    Ok(_) => (true, "Strata 已安装并启动服务".to_string()),
+                    Err(e) => (false, format!("Strata 已安装，但启动服务失败：{e}")),
+                }
+            } else {
+                (false, "Strata 已安装；请选择模型后启动服务".to_string())
+            };
+            Json(json!({ "ok": true, "data": probe, "started": started, "message": message }))
+        }
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
 }
 
 async fn strata(State(ctx): State<Ctx>) -> Json<Value> {

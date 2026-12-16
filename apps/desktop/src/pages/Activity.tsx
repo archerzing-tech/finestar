@@ -3,6 +3,7 @@ import { translate, type I18nKey } from '../i18n';
 import { fetchLogs, fetchRequests } from '../api';
 import { demoSnapshot } from '../demo';
 import { fmtInt, fmtMs, sourceColor } from '../format';
+import CopyButton from '../CopyButton';
 import type { Lang, LogRow, RequestRow, ServiceSnapshot } from '../types';
 
 interface Props {
@@ -87,9 +88,7 @@ export default function Activity({ snapshot, lang, demo, onCopy }: Props) {
         <span className="tag">LOG · 01</span>
         <span className="sub">{t('act.sub')}</span>
         <div className="right">
-          <button className="btn ghost" onClick={copyDiag}>
-            {t('act.copyDiag')}
-          </button>
+          <CopyButton lang={lang} labelKey="act.copyDiag" onClick={copyDiag} />
         </div>
       </div>
       <div className="tabs">

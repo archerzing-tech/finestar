@@ -4,7 +4,8 @@ use crate::routes::match_route;
 use crate::telemetry::{RequestEvent, TelemetryHandle};
 use axum::body::{to_bytes, Body};
 use axum::extract::{Request, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
 use bytes::Bytes;
@@ -75,7 +76,63 @@ impl GatewayState {
 }
 
 pub fn router(state: GatewayState) -> Router {
-    Router::new().fallback(handle_request).with_state(state)
+    Router::new()
+        .fallback(handle_request)
+        .layer(middleware::from_fn(cors))
+        .with_state(state)
+}
+
+async fn cors(req: Request, next: Next) -> Response {
+    let mut resp = if req.method() == Method::OPTIONS {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(req).await
+    };
+    let h = resp.headers_mut();
+    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, OPTIONS"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("*"));
+    h.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));
+    resp
+}
+
+const SKIP_REQUEST_HEADERS: &[&str] = &[
+    "host",
+    "content-length",
+    "connection",
+    "transfer-encoding",
+    "upgrade",
+    "authorization",
+    "x-api-key",
+    "cookie",
+    "proxy-connection",
+    "keep-alive",
+    "te",
+    "trailer",
+    "accept-encoding",
+];
+
+async fn send_upstream(
+    state: &GatewayState,
+    method: &Method,
+    url: &str,
+    headers: &HeaderMap,
+    body: &Bytes,
+    with_internal_key: bool,
+) -> Result<reqwest::Response, reqwest::Error> {
+    let mut builder = state.http.request(method.clone(), url);
+    for (name, value) in headers.iter() {
+        if SKIP_REQUEST_HEADERS.contains(&name.as_str()) {
+            continue;
+        }
+        builder = builder.header(name, value);
+    }
+    if with_internal_key {
+        if let Some(internal) = &state.internal_key {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {}", internal));
+        }
+    }
+    builder.body(body.clone()).send().await
 }
 
 fn gen_request_id() -> String {
@@ -212,23 +269,7 @@ async fn handle_request(State(state): State<GatewayState>, req: Request) -> Resp
     };
 
     let url = format!("{}{}", state.upstream_base.trim_end_matches('/'), raw_path);
-    let mut builder = state.http.request(method.clone(), &url);
-    if let Some(v) = headers.get(header::CONTENT_TYPE) {
-        builder = builder.header(header::CONTENT_TYPE, v);
-    }
-    if let Some(v) = headers.get(header::ACCEPT) {
-        builder = builder.header(header::ACCEPT, v);
-    }
-    if let Some(v) = headers.get(header::USER_AGENT) {
-        builder = builder.header(header::USER_AGENT, v);
-    }
-    if let Some(v) = headers.get("x-finestar-session") {
-        builder = builder.header("x-finestar-session", v);
-    }
-    if let Some(internal) = &state.internal_key {
-        builder = builder.header(header::AUTHORIZATION, format!("Bearer {}", internal));
-    }
-    let upstream = match builder.body(body.clone()).send().await {
+    let mut upstream = match send_upstream(&state, &method, &url, &headers, &body, state.internal_key.is_some()).await {
         Ok(r) => r,
         Err(_) => {
             record_simple(
@@ -245,6 +286,11 @@ async fn handle_request(State(state): State<GatewayState>, req: Request) -> Resp
             return error_json(StatusCode::BAD_GATEWAY, "upstream_unavailable", "upstream service is not reachable", &request_id);
         }
     };
+    if state.internal_key.is_some() && matches!(upstream.status().as_u16(), 401 | 403) {
+        if let Ok(retry) = send_upstream(&state, &method, &url, &headers, &body, false).await {
+            upstream = retry;
+        }
+    }
 
     let upstream_status = upstream.status().as_u16() as i64;
     let status_code = StatusCode::from_u16(upstream_status as u16).unwrap_or(StatusCode::BAD_GATEWAY);

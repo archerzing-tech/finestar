@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
-import { fetchConfig, fetchStrata, saveConfig, type StrataProbe } from '../api';
+import { fetchConfig, fetchStrata, installStrata as installStrataApi, saveConfig, type StrataProbe } from '../api';
 import type { Lang, Page, ServiceSnapshot } from '../types';
 
 interface Props {
@@ -18,6 +18,7 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
   const [path, setPath] = useState(snapshot.model_path ?? '');
   const [saving, setSaving] = useState(false);
   const [strata, setStrata] = useState<StrataProbe | null>(null);
+  const [installing, setInstalling] = useState(false);
 
   useEffect(() => {
     setName(snapshot.model_name);
@@ -28,6 +29,20 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
     if (demo) return;
     fetchStrata().then(setStrata);
   }, [demo]);
+
+  const install = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    setInstalling(true);
+    const res = await installStrataApi();
+    setInstalling(false);
+    if (res.data) setStrata(res.data);
+    else fetchStrata().then(setStrata);
+    if (res.ok) onToast(res.message ?? t('mod.installDone'));
+    else onToast(`${t('mod.installFail')}${res.error ? `：${res.error}` : ''}`);
+  };
 
   const save = async () => {
     if (demo) {
@@ -107,6 +122,14 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
               <span className="v">{strata?.version ?? strata?.detail ?? '—'}</span>
             </div>
           </div>
+          {strata && !strata.available && (
+            <div className="pb" style={{ paddingBottom: 4 }}>
+              <button className="btn amber" disabled={installing} onClick={install} style={{ fontSize: 11, padding: '5px 10px' }}>
+                {installing ? t('mod.installingStrata') : t('mod.installStrata')}
+              </button>
+              <div className="note" style={{ marginTop: 8 }}>{t('mod.installHint')}</div>
+            </div>
+          )}
           <div className="pb">
             <div className="note" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
               {t('mod.setHint')}

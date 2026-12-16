@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
-import { fetchTailscale, postAction, type TailscaleStatus } from '../api';
+import { fetchTailscale, installTailscale, postAction, type TailscaleStatus } from '../api';
+import CopyButton from '../CopyButton';
 import type { Lang, ServiceSnapshot } from '../types';
 
 interface Props {
@@ -16,6 +17,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const [ts, setTs] = useState<TailscaleStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [installing, setInstalling] = useState(false);
 
   const loadTs = async () => {
     if (demo) {
@@ -28,6 +30,20 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
   useEffect(() => {
     loadTs();
   }, [demo]);
+
+  const install = async () => {
+    if (demo) {
+      onToast(t('rem.demoNote'));
+      return;
+    }
+    setInstalling(true);
+    const res = await installTailscale();
+    setInstalling(false);
+    if (res.data) setTs(res.data);
+    else await loadTs();
+    if (res.ok) onToast(res.message ?? t('rem.installDone'));
+    else onToast(`${t('rem.installFail')}${res.error ? `：${res.error}` : ''}`);
+  };
 
   const toggle = async (enabled: boolean) => {
     if (demo) {
@@ -84,9 +100,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
                 <>
                   <div className="small muted">{t('rem.urlTitle')}</div>
                   <div className="remoteurl">{snapshot.remote_base_url}</div>
-                  <button className="btn ghost" style={{ fontSize: 11, padding: '3px 8px', marginTop: 8 }} onClick={() => onCopy(snapshot.remote_base_url ?? '')}>
-                    {t('c.copy')}
-                  </button>
+                  <CopyButton lang={lang} onClick={() => onCopy(snapshot.remote_base_url ?? '')} style={{ marginTop: 8 }} />
                 </>
               ) : (
                 <>
@@ -127,6 +141,17 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
             <div className="pb" style={{ padding: 12 }}>
               <div className="banner err" style={{ margin: 0 }}>
                 {t('rem.tsMissing')}
+              </div>
+              <div className="rowflex" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+                <button className="btn amber" disabled={installing} onClick={install} style={{ fontSize: 11, padding: '5px 10px' }}>
+                  {installing ? t('rem.installing') : t('rem.installBtn')}
+                </button>
+                <button className="btn ghost" disabled={installing} onClick={loadTs} style={{ fontSize: 11, padding: '5px 10px' }}>
+                  {t('rem.recheck')}
+                </button>
+              </div>
+              <div className="note" style={{ marginTop: 8, paddingTop: 0, borderTop: 0 }}>
+                {t('rem.installHint')}
               </div>
             </div>
           ) : (

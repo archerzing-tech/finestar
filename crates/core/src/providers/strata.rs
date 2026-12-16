@@ -16,13 +16,50 @@ pub struct StrataProvider {
     pub args: Vec<String>,
 }
 
+fn resolve_bin(bin: &str) -> String {
+    if bin.contains('/') || bin.contains('\\') {
+        return bin.to_string();
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(PathBuf::from(&home).join(".local/bin").join(bin));
+    }
+    if cfg!(target_os = "macos") {
+        candidates.push(PathBuf::from("/usr/local/bin").join(bin));
+        candidates.push(PathBuf::from("/opt/homebrew/bin").join(bin));
+    }
+    if cfg!(target_os = "linux") {
+        candidates.push(PathBuf::from("/usr/local/bin").join(bin));
+        candidates.push(PathBuf::from("/usr/bin").join(bin));
+    }
+    if cfg!(target_os = "windows") {
+        let exe = format!("{bin}.exe");
+        for base in ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"] {
+            if let Ok(dir) = std::env::var(base) {
+                candidates.push(PathBuf::from(&dir).join("Strata").join("bin").join(&exe));
+                candidates.push(PathBuf::from(&dir).join("Strata").join("terminal").join("bin").join(&exe));
+                candidates.push(PathBuf::from(&dir).join("Strata").join(&exe));
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            candidates.push(PathBuf::from(&home).join(".local/bin").join(&exe));
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.exists())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| bin.to_string())
+}
+
 impl StrataProvider {
     pub fn new(bin: impl Into<String>, args: Vec<String>) -> Self {
         Self { bin: bin.into(), args }
     }
 
     pub async fn probe(&self) -> StrataProbe {
-        let mut version_cmd = Command::new(&self.bin);
+        let bin = resolve_bin(&self.bin);
+        let mut version_cmd = Command::new(&bin);
         version_cmd.arg("--version").kill_on_drop(true);
         crate::process::tokio_no_window(&mut version_cmd);
         let output = tokio::time::timeout(Duration::from_secs(3), version_cmd.output()).await;
@@ -60,18 +97,21 @@ impl StrataProvider {
             .collect()
     }
 
-    pub fn spawn(&self, args: &[String], log_path: &Path) -> Result<Child, String> {
+    pub fn spawn(&self, args: &[String], log_path: &Path, internal_key: Option<&str>) -> Result<Child, String> {
         if let Some(parent) = log_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         let out = std::fs::File::create(log_path).map_err(|e| format!("无法创建 Strata 日志：{e}"))?;
         let err = out.try_clone().map_err(|e| format!("无法创建 Strata 日志：{e}"))?;
-        let mut cmd = Command::new(&self.bin);
+        let mut cmd = Command::new(resolve_bin(&self.bin));
         cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::from(out))
             .stderr(Stdio::from(err))
             .kill_on_drop(true);
+        if let Some(key) = internal_key {
+            cmd.env("FINESTAR_STRATA_KEY", key);
+        }
         crate::process::tokio_no_window(&mut cmd);
         cmd.spawn().map_err(|e| format!("无法启动 {}：{e}", self.bin))
     }

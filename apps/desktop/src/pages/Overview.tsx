@@ -1,4 +1,5 @@
 import { translate, type I18nKey } from '../i18n';
+import CopyButton from '../CopyButton';
 import type { Lang, Page, RequestRow, ServiceSnapshot } from '../types';
 
 interface Props {
@@ -283,17 +284,13 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
             <div className="addr">
               <span className="k">{t('addr.local')}</span>
               <code>{snapshot.local_base_url}</code>
-              <button className="badge" onClick={() => onCopy(snapshot.local_base_url)}>
-                {t('addr.copy')}
-              </button>
+              <CopyButton lang={lang} className="badge cpbadge" onClick={() => onCopy(snapshot.local_base_url)} />
             </div>
             <div className={`addr${remoteOn ? '' : ' off'}`}>
               <span className="k">{t('addr.remote')}</span>
               <code>{remoteAddrText}</code>
               {remoteOn && (
-                <button className="badge" onClick={() => onCopy(snapshot.remote_base_url ?? '')}>
-                  {t('addr.copy')}
-                </button>
+                <CopyButton lang={lang} className="badge cpbadge" onClick={() => onCopy(snapshot.remote_base_url ?? '')} />
               )}
             </div>
           </div>

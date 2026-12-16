@@ -23,13 +23,42 @@ pub struct TailscaleProvider {
     pub bin: String,
 }
 
+fn resolve_bin(bin: &str) -> String {
+    if bin.contains('/') || bin.contains('\\') {
+        return bin.to_string();
+    }
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if cfg!(target_os = "macos") {
+        candidates.push(std::path::PathBuf::from("/usr/local/bin").join(bin));
+        candidates.push(std::path::PathBuf::from("/opt/homebrew/bin").join(bin));
+        candidates.push(std::path::PathBuf::from("/Applications/Tailscale.app/Contents/MacOS").join(if bin == "tailscale" { "Tailscale" } else { bin }));
+    }
+    if cfg!(target_os = "windows") {
+        let exe = if bin.ends_with(".exe") { bin.to_string() } else { format!("{bin}.exe") };
+        for base in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Ok(dir) = std::env::var(base) {
+                candidates.push(std::path::PathBuf::from(dir).join("Tailscale").join(&exe));
+            }
+        }
+    }
+    if cfg!(target_os = "linux") {
+        candidates.push(std::path::PathBuf::from("/usr/bin").join(bin));
+        candidates.push(std::path::PathBuf::from("/usr/local/bin").join(bin));
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.exists())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| bin.to_string())
+}
+
 impl TailscaleProvider {
     pub fn new(bin: impl Into<String>) -> Self {
         Self { bin: bin.into() }
     }
 
     async fn run(&self, args: &[&str]) -> Result<std::process::Output, String> {
-        let mut cmd = Command::new(&self.bin);
+        let mut cmd = Command::new(resolve_bin(&self.bin));
         cmd.args(args).kill_on_drop(true);
         crate::process::tokio_no_window(&mut cmd);
         tokio::time::timeout(Duration::from_secs(6), cmd.output())
