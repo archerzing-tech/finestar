@@ -91,6 +91,7 @@ export default function Activity({ snapshot, lang, demo, onCopy }: Props) {
           <CopyButton lang={lang} labelKey="act.copyDiag" onClick={copyDiag} />
         </div>
       </div>
+      <div className="pagescroll">
       <div className="tabs">
         <button className={tab === 'req' ? 'on' : ''} onClick={() => setTab('req')}>
           {t('act.tabReq')}
@@ -211,6 +212,7 @@ export default function Activity({ snapshot, lang, demo, onCopy }: Props) {
           </div>
         </div>
       )}
+      </div>
     </section>
   );
 }

@@ -1,7 +1,9 @@
 use crate::config::AppConfig;
+use crate::downloads::DownloadManager;
 use crate::gateway::{router as gateway_router, AuthSettings, GatewayState};
 use crate::live::{LiveMetrics, LiveSnapshot};
 use crate::logs::{LogHub, LogRow};
+use crate::models::{self, LocalModel, ModelScan};
 use crate::providers::strata::{self, StrataProvider};
 use crate::providers::tailscale::{TailscaleProvider, TailscaleStatus};
 use crate::secrets::{generate_key, mask_key, SecretFile, Secrets};
@@ -11,7 +13,7 @@ use crate::telemetry::{
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -109,6 +111,7 @@ pub struct AppRuntime {
     remote_url: Arc<RwLock<Option<String>>>,
     last_error: Mutex<Option<String>>,
     op_lock: AsyncMutex<()>,
+    downloads: DownloadManager,
     host_name: String,
     platform: String,
 }
@@ -169,6 +172,7 @@ impl AppRuntime {
             expected: secrets.api_key.clone(),
         }));
         let logs = LogHub::new(paths.logs_path.clone());
+        let downloads = DownloadManager::new(&paths.data_dir);
         let remote = if cfg.remote_enabled {
             RemoteView { enabled: true, state: "paused".into(), detail: Some("随服务启动恢复入口".into()) }
         } else {
@@ -195,6 +199,7 @@ impl AppRuntime {
             remote_url: Arc::new(RwLock::new(None)),
             last_error: Mutex::new(None),
             op_lock: AsyncMutex::new(()),
+            downloads,
             host_name: host_name(),
             platform: platform_name(),
         };
@@ -211,6 +216,23 @@ impl AppRuntime {
 
     pub fn config(&self) -> AppConfig {
         self.config.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn downloads(&self) -> &DownloadManager {
+        &self.downloads
+    }
+
+    /// Folder where downloaded models are stored: the configured `models_dir`
+    /// when set, otherwise the LocModel models folder when LocModel is installed.
+    pub fn effective_models_dir(&self) -> Option<PathBuf> {
+        let cfg = self.config();
+        let configured = cfg.models_dir.trim();
+        if !configured.is_empty() {
+            return Some(PathBuf::from(configured));
+        }
+        models::locmodel_data_dir()
+            .as_deref()
+            .and_then(models::locmodel_models_dir)
     }
 
     fn persist_config(&self, cfg: &AppConfig) -> Result<(), String> {
@@ -302,6 +324,18 @@ impl AppRuntime {
             self.logs.log("WARN", "app", "SERVICE_NO_MODEL", msg.clone());
             return Err(msg);
         }
+        if cfg.launch_needs_profile() && cfg.model_profile.trim().is_empty() {
+            let msg = "所选模型缺少 Strata 运行配置（profile），请选择 Strata 模型或先导入模型".to_string();
+            *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
+            self.logs.log("WARN", "app", "SERVICE_NO_MODEL_PROFILE", msg.clone());
+            return Err(msg);
+        }
+        if !cfg.model_profile.trim().is_empty() && !Path::new(cfg.model_profile.trim()).is_file() {
+            let msg = format!("Strata 运行配置不存在：{}", cfg.model_profile.trim());
+            *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
+            self.logs.log("WARN", "app", "SERVICE_NO_MODEL_PROFILE", msg.clone());
+            return Err(msg);
+        }
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.live.reset();
         {
@@ -344,10 +378,19 @@ impl AppRuntime {
             let _ = m.apply(ServiceEvent::GatewayReady);
         }
 
-        let args = strata_provider.expanded_args(&cfg.model_path, &strata::upstream_port(&cfg.upstream_url));
+        let args = strata_provider.expanded_args(
+            &cfg.model_path,
+            &cfg.model_profile,
+            &strata::upstream_port(&cfg.upstream_url),
+        );
         let log_path = strata::strata_log_path(&self.paths.logs_dir, &run_id);
         let internal_key = self.secrets.lock().unwrap_or_else(|e| e.into_inner()).internal_key.clone();
-        let mut child = match strata_provider.spawn(&args, &log_path, internal_key.as_deref()) {
+        let mut child = match strata_provider.spawn(
+            &args,
+            &log_path,
+            internal_key.as_deref(),
+            Some(cfg.hf_endpoint.as_str()),
+        ) {
             Ok(c) => c,
             Err(e) => {
                 let _ = gateway_shutdown.send(());
@@ -390,6 +433,22 @@ impl AppRuntime {
         let mut remote_url: Option<String> = None;
         if cfg.remote_enabled {
             let ts = TailscaleProvider::new(cfg.tailscale_bin.clone());
+            // Tailscale is optional: never let a missing/unready Tailscale block or
+            // delay local service startup. Only try the remote entry when it is ready.
+            let ts_status = tokio::time::timeout(Duration::from_secs(2), ts.status())
+                .await
+                .unwrap_or_default();
+            if !ts_status.ready() {
+                let msg = ts_status
+                    .detail
+                    .unwrap_or_else(|| "Tailscale 未安装或未登录，远程入口未开启".into());
+                self.logs.log("WARN", "tailscale", "TS_UNAVAILABLE", msg.clone());
+                *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView {
+                    enabled: true,
+                    state: "unavailable".into(),
+                    detail: Some(msg),
+                };
+            } else {
             match tokio::net::TcpListener::bind(cfg.remote_ingress_addr()).await {
                 Err(e) => {
                     let msg = format!("无法监听远程入口端口 {}：{e}", cfg.remote_ingress_port);
@@ -444,6 +503,7 @@ impl AppRuntime {
                         }
                     }
                 }
+            }
             }
         } else {
             *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView { enabled: false, state: "off".into(), detail: None };
@@ -764,6 +824,125 @@ impl AppRuntime {
     pub async fn strata_probe(&self) -> strata::StrataProbe {
         let cfg = self.config();
         StrataProvider::new(cfg.strata_bin, cfg.strata_args).probe().await
+    }
+
+    /// Discover locally installed models (Strata run configs + LocModel models folder).
+    pub fn list_models(&self) -> ModelScan {
+        let cfg = self.config();
+        let locmodel_dir = models::locmodel_data_dir();
+        let locmodel_models_dir = locmodel_dir.as_deref().and_then(models::locmodel_models_dir);
+        let configured_dir = cfg.models_dir.trim();
+        let models_dir = if configured_dir.is_empty() {
+            locmodel_models_dir
+        } else {
+            Some(PathBuf::from(configured_dir))
+        };
+        let gguf_source = if configured_dir.is_empty() { "locmodel" } else { "custom" };
+        let strata_dir = models::strata_data_dir();
+        let mut scan = models::scan_library(models_dir.as_deref(), strata_dir.as_deref(), gguf_source);
+        scan.locmodel_dir = locmodel_dir.map(|p| models::path_display(&p));
+
+        let needs_profile = cfg.launch_needs_profile();
+        for model in scan.models.iter_mut() {
+            model.launchable = !needs_profile || model.profile.is_some();
+        }
+
+        // Keep a manually entered model visible even when no scanner found it.
+        let manual_path = cfg.model_path.trim();
+        let manual_profile = cfg.model_profile.trim();
+        if !manual_path.is_empty() {
+            let known = scan.models.iter().any(|m| {
+                m.path == manual_path
+                    || (!manual_profile.is_empty() && m.profile.as_deref() == Some(manual_profile))
+            });
+            if !known {
+                let p = Path::new(manual_path);
+                let meta = std::fs::metadata(p).ok();
+                let name = if cfg.model_name.trim().is_empty() {
+                    p.file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(manual_path)
+                        .to_string()
+                } else {
+                    cfg.model_name.trim().to_string()
+                };
+                let profile = if manual_profile.is_empty() {
+                    None
+                } else {
+                    Some(manual_profile.to_string())
+                };
+                let is_strata = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("strata"))
+                    .unwrap_or(false);
+                scan.models.push(LocalModel {
+                    id: format!("manual:{manual_path}"),
+                    name,
+                    format: if is_strata { "strata".into() } else { "gguf".into() },
+                    quant: models::extract_quant(manual_path),
+                    size_bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+                    path: manual_path.to_string(),
+                    profile: profile.clone(),
+                    source: "manual".into(),
+                    ready: p.exists(),
+                    launchable: !needs_profile || profile.is_some(),
+                    modified_at: meta
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs() as i64),
+                });
+            }
+        }
+
+        scan.selected_id = if !cfg.model_id.trim().is_empty()
+            && scan.models.iter().any(|m| m.id == cfg.model_id)
+        {
+            Some(cfg.model_id.clone())
+        } else {
+            scan.models
+                .iter()
+                .find(|m| {
+                    (!manual_profile.is_empty() && m.profile.as_deref() == Some(manual_profile))
+                        || (!manual_path.is_empty() && m.path == manual_path)
+                })
+                .map(|m| m.id.clone())
+        };
+        scan
+    }
+
+    /// Select a model from the local library as the current model.
+    pub fn select_model(&self, id: &str) -> Result<Snapshot, String> {
+        let scan = self.list_models();
+        let model = scan
+            .models
+            .into_iter()
+            .find(|m| m.id == id)
+            .ok_or_else(|| format!("未找到模型：{id}"))?;
+        if !model.ready {
+            return Err(format!("模型 {} 的文件不完整，无法设为当前", model.name));
+        }
+        if !model.launchable {
+            return Err("该模型缺少 Strata 运行配置（profile），请先在 Strata 中导入该模型".into());
+        }
+        let mut cfg = self.config();
+        cfg.model_id = model.id.clone();
+        cfg.model_name = model.name.clone();
+        cfg.model_path = model.path.clone();
+        cfg.model_profile = model.profile.clone().unwrap_or_default();
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        if running {
+            self.logs.log("WARN", "app", "CONFIG_RESTART_REQUIRED", "切换模型后需要重启服务生效");
+        }
+        self.persist_config(&cfg)?;
+        *self.config.write().unwrap_or_else(|e| e.into_inner()) = cfg;
+        self.logs.log(
+            "INFO",
+            "app",
+            "MODEL_SELECTED",
+            format!("id={} name={}", model.id, model.name),
+        );
+        Ok(self.snapshot())
     }
 
     pub fn stats(&self, range: &str) -> Result<StatsTotals, String> {

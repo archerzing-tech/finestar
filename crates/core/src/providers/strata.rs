@@ -90,14 +90,24 @@ impl StrataProvider {
         }
     }
 
-    pub fn expanded_args(&self, model_path: &str, upstream_port: &str) -> Vec<String> {
+    pub fn expanded_args(&self, model_path: &str, model_profile: &str, upstream_port: &str) -> Vec<String> {
         self.args
             .iter()
-            .map(|a| a.replace("{port}", upstream_port).replace("{model}", model_path))
+            .map(|a| {
+                a.replace("{port}", upstream_port)
+                    .replace("{model}", model_path)
+                    .replace("{profile}", model_profile)
+            })
             .collect()
     }
 
-    pub fn spawn(&self, args: &[String], log_path: &Path, internal_key: Option<&str>) -> Result<Child, String> {
+    pub fn spawn(
+        &self,
+        args: &[String],
+        log_path: &Path,
+        internal_key: Option<&str>,
+        hf_endpoint: Option<&str>,
+    ) -> Result<Child, String> {
         if let Some(parent) = log_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -111,6 +121,9 @@ impl StrataProvider {
             .kill_on_drop(true);
         if let Some(key) = internal_key {
             cmd.env("FINESTAR_STRATA_KEY", key);
+        }
+        if let Some(endpoint) = hf_endpoint.and_then(crate::accel::effective_hf_endpoint) {
+            cmd.env("HF_ENDPOINT", endpoint);
         }
         crate::process::tokio_no_window(&mut cmd);
         cmd.spawn().map_err(|e| format!("无法启动 {}：{e}", self.bin))
@@ -163,9 +176,23 @@ mod tests {
 
     #[test]
     fn expands_args() {
-        let p = StrataProvider::new("strata", vec!["serve".into(), "--port".into(), "{port}".into(), "--model".into(), "{model}".into()]);
-        let args = p.expanded_args("/m/qwen.gguf", "8080");
-        assert_eq!(args, vec!["serve", "--port", "8080", "--model", "/m/qwen.gguf"]);
+        let p = StrataProvider::new(
+            "strata",
+            vec![
+                "serve".into(),
+                "--profile".into(),
+                "{profile}".into(),
+                "--port".into(),
+                "{port}".into(),
+                "--model".into(),
+                "{model}".into(),
+            ],
+        );
+        let args = p.expanded_args("/m/qwen.gguf", "/profiles/qwen.json", "8080");
+        assert_eq!(
+            args,
+            vec!["serve", "--profile", "/profiles/qwen.json", "--port", "8080", "--model", "/m/qwen.gguf"]
+        );
     }
 
     #[tokio::test]

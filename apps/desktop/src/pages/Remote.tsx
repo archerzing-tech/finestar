@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
 import { fetchTailscale, fetchUpdates, installTailscale, postAction, type TailscaleStatus, type UpdatesInfo } from '../api';
+import InstallProgressBar, { isInstallActive, refreshInstallProgress, useInstallProgressMap } from '../InstallProgress';
 import CopyButton from '../CopyButton';
 import type { Lang, ServiceSnapshot } from '../types';
 
@@ -17,8 +18,11 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const [ts, setTs] = useState<TailscaleStatus | null>(null);
   const [busy, setBusy] = useState(false);
-  const [installing, setInstalling] = useState(false);
   const [updates, setUpdates] = useState<UpdatesInfo | null>(null);
+  const tsProgress = useInstallProgressMap();
+  const installing = isInstallActive(tsProgress.tailscale);
+  const tsPhase = tsProgress.tailscale?.phase ?? null;
+  const tsUpdatedAt = tsProgress.tailscale?.updated_at ?? 0;
 
   const loadTs = async () => {
     if (demo) {
@@ -33,19 +37,25 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
     loadTs();
   }, [demo]);
 
+  useEffect(() => {
+    if (demo) return;
+    if (tsPhase === 'done' || tsPhase === 'failed') loadTs();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demo, tsPhase, tsUpdatedAt]);
+
   const install = async () => {
     if (demo) {
       onToast(t('rem.demoNote'));
       return;
     }
-    setInstalling(true);
+    if (installing) return;
     const res = await installTailscale();
-    setInstalling(false);
-    if (res.data) setTs(res.data);
-    else await loadTs();
-    fetchUpdates().then(setUpdates);
-    if (res.ok) onToast(res.message ?? t('rem.installDone'));
-    else onToast(`${t('rem.installFail')}${res.error ? `：${res.error}` : ''}`);
+    await refreshInstallProgress();
+    if (res.ok) {
+      if (res.started) onToast(t('prog.startedHint'));
+    } else {
+      onToast(`${t('rem.installFail')}${res.error ? `：${res.error}` : ''}`);
+    }
   };
 
   const toggle = async (enabled: boolean) => {
@@ -87,6 +97,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
           </button>
         </div>
       </div>
+      <div className="pagescroll">
       {demo && <div className="banner warn">{t('rem.demoNote')}</div>}
       <div className="grid">
         <div className="panel" style={{ gridColumn: 'span 12' }}>
@@ -153,6 +164,11 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
                   {t('rem.recheck')}
                 </button>
               </div>
+              {installing && (
+                <div style={{ marginTop: 10 }}>
+                  <InstallProgressBar component="tailscale" progress={tsProgress} lang={lang} />
+                </div>
+              )}
               <div className="note" style={{ marginTop: 8, paddingTop: 0, borderTop: 0 }}>
                 {t('rem.installHint')}
               </div>
@@ -198,7 +214,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
                 </div>
               )}
               {updates?.tailscale.update_available && (
-                <div className="kv">
+                <div className="kv" style={{ flexWrap: 'wrap' }}>
                   <span className="k">{t('upd.title')}</span>
                   <span className="v" style={{ color: '#E6BF6E', fontFamily: 'inherit' }}>
                     {t('upd.available', { latest: updates.tailscale.latest ?? '' })}
@@ -206,6 +222,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
                   <button className="btn amber" disabled={installing} onClick={install} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
                     {installing ? t('upd.updating') : t('upd.update')}
                   </button>
+                  {installing && <InstallProgressBar component="tailscale" progress={tsProgress} lang={lang} />}
                 </div>
               )}
             </div>
@@ -223,6 +240,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
             <div>3. {t('rem.how3')}</div>
           </div>
         </div>
+      </div>
       </div>
     </section>
   );

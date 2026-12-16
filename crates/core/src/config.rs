@@ -1,6 +1,14 @@
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
+fn default_hf_endpoint() -> String {
+    crate::accel::DEFAULT_HF_ENDPOINT.into()
+}
+
+fn default_github_mirror() -> String {
+    crate::accel::GITHUB_MIRROR_AUTO.into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppConfig {
     pub local_port: u16,
@@ -10,6 +18,22 @@ pub struct AppConfig {
     pub internal_api_key: Option<String>,
     pub model_name: String,
     pub model_path: String,
+    /// Path to a Strata run config used by `strata serve --profile`.
+    #[serde(default)]
+    pub model_profile: String,
+    /// Selected local library model id (`strata:<name>` / `gguf:<path>` / `manual:<path>`).
+    #[serde(default)]
+    pub model_id: String,
+    /// Model folder to scan for GGUF files; empty means auto-detect (LocModel).
+    #[serde(default)]
+    pub models_dir: String,
+    /// GitHub acceleration mode: `ghspeed` (default, follow local GHSpeed's
+    /// measured mirror pool), `direct`, or a fixed proxy prefix URL.
+    #[serde(default = "default_github_mirror")]
+    pub github_mirror: String,
+    /// Hugging Face endpoint passed as `HF_ENDPOINT`; empty = direct.
+    #[serde(default = "default_hf_endpoint")]
+    pub hf_endpoint: String,
     pub strata_bin: String,
     pub strata_args: Vec<String>,
     pub remote_enabled: bool,
@@ -33,15 +57,20 @@ impl Default for AppConfig {
             internal_api_key: None,
             model_name: String::new(),
             model_path: String::new(),
+            model_profile: String::new(),
+            model_id: String::new(),
+            models_dir: String::new(),
+            github_mirror: crate::accel::GITHUB_MIRROR_AUTO.into(),
+            hf_endpoint: crate::accel::DEFAULT_HF_ENDPOINT.into(),
             strata_bin: "strata".into(),
             strata_args: vec![
                 "serve".into(),
+                "--profile".into(),
+                "{profile}".into(),
                 "--host".into(),
                 "127.0.0.1".into(),
                 "--port".into(),
                 "{port}".into(),
-                "--model".into(),
-                "{model}".into(),
             ],
             remote_enabled: false,
             api_key_required: false,
@@ -91,8 +120,17 @@ impl AppConfig {
             .unwrap_or("8080");
         self.strata_args
             .iter()
-            .map(|a| a.replace("{port}", port).replace("{model}", &self.model_path))
+            .map(|a| {
+                a.replace("{port}", port)
+                    .replace("{model}", &self.model_path)
+                    .replace("{profile}", &self.model_profile)
+            })
             .collect()
+    }
+
+    /// Whether the launch template needs a Strata run config (`{profile}`).
+    pub fn launch_needs_profile(&self) -> bool {
+        self.strata_args.iter().any(|a| a.contains("{profile}"))
     }
 
     pub fn sanitize(mut self) -> Self {
@@ -105,8 +143,33 @@ impl AppConfig {
         if self.language != "en" {
             self.language = "zh".into();
         }
+        self.models_dir = self.models_dir.trim().to_string();
         if self.strata_args.is_empty() {
             self.strata_args = AppConfig::default().strata_args;
+        }
+        // Migrate the pre-profile default template to the current one.
+        const LEGACY_ARGS: [&str; 7] = [
+            "serve", "--host", "127.0.0.1", "--port", "{port}", "--model", "{model}",
+        ];
+        if self.strata_args.len() == LEGACY_ARGS.len()
+            && self.strata_args.iter().zip(LEGACY_ARGS).all(|(a, b)| a == b)
+        {
+            self.strata_args = AppConfig::default().strata_args;
+        }
+        self.github_mirror = self.github_mirror.trim().trim_end_matches('/').to_string();
+        let mirror = self.github_mirror.to_ascii_lowercase();
+        if mirror.is_empty() || mirror == "auto" {
+            self.github_mirror = crate::accel::GITHUB_MIRROR_AUTO.into();
+        } else if mirror == crate::accel::GITHUB_MIRROR_AUTO || mirror == crate::accel::GITHUB_MIRROR_DIRECT {
+            self.github_mirror = mirror;
+        } else if !self.github_mirror.starts_with("http://") && !self.github_mirror.starts_with("https://") {
+            self.github_mirror = crate::accel::GITHUB_MIRROR_AUTO.into();
+        }
+        self.hf_endpoint = self.hf_endpoint.trim().trim_end_matches('/').to_string();
+        if self.hf_endpoint.is_empty() {
+            self.hf_endpoint = crate::accel::DEFAULT_HF_ENDPOINT.into();
+        } else if !self.hf_endpoint.starts_with("http://") && !self.hf_endpoint.starts_with("https://") {
+            self.hf_endpoint = crate::accel::DEFAULT_HF_ENDPOINT.into();
         }
         if self.strata_bin.trim().is_empty() {
             self.strata_bin = "strata".into();
@@ -140,11 +203,72 @@ mod tests {
     fn expands_template_args() {
         let mut c = AppConfig::default();
         c.model_path = "/models/qwen.gguf".into();
+        c.model_profile = "/profiles/qwen.json".into();
         c.upstream_url = "http://127.0.0.1:9123".into();
         let args = c.expanded_strata_args();
         assert!(args.contains(&"9123".to_string()));
-        assert!(args.contains(&"/models/qwen.gguf".to_string()));
+        assert!(args.contains(&"/profiles/qwen.json".to_string()));
         assert!(!args.iter().any(|a| a.contains('{')));
+        assert!(c.launch_needs_profile());
+    }
+
+    #[test]
+    fn migrates_legacy_default_args_to_profile_template() {
+        let mut c = AppConfig::default();
+        c.strata_args = vec![
+            "serve".into(),
+            "--host".into(),
+            "127.0.0.1".into(),
+            "--port".into(),
+            "{port}".into(),
+            "--model".into(),
+            "{model}".into(),
+        ];
+        let c = c.sanitize();
+        assert_eq!(c.strata_args, AppConfig::default().strata_args);
+        assert!(c.launch_needs_profile());
+    }
+
+    #[test]
+    fn new_fields_default_when_absent() {
+        let json = serde_json::to_value(AppConfig::default()).unwrap();
+        let mut obj = json.as_object().unwrap().clone();
+        obj.remove("model_profile");
+        obj.remove("model_id");
+        obj.remove("models_dir");
+        obj.remove("github_mirror");
+        obj.remove("hf_endpoint");
+        let parsed: AppConfig = serde_json::from_value(serde_json::Value::Object(obj)).unwrap();
+        assert_eq!(parsed.model_profile, "");
+        assert_eq!(parsed.model_id, "");
+        assert_eq!(parsed.models_dir, "");
+        assert_eq!(parsed.github_mirror, crate::accel::GITHUB_MIRROR_AUTO);
+        assert_eq!(parsed.hf_endpoint, crate::accel::DEFAULT_HF_ENDPOINT);
+    }
+
+    #[test]
+    fn sanitize_normalises_mirror_settings() {
+        let mut c = AppConfig::default();
+        c.github_mirror = " https://gh-proxy.com/ ".into();
+        c.hf_endpoint = "https://hf-mirror.com/".into();
+        let c = c.sanitize();
+        assert_eq!(c.github_mirror, "https://gh-proxy.com");
+        assert_eq!(c.hf_endpoint, "https://hf-mirror.com");
+
+        let mut c = AppConfig::default();
+        c.github_mirror = "not a url".into();
+        c.hf_endpoint = "   ".into();
+        let c = c.sanitize();
+        assert_eq!(c.github_mirror, crate::accel::GITHUB_MIRROR_AUTO);
+        assert_eq!(c.hf_endpoint, crate::accel::DEFAULT_HF_ENDPOINT);
+
+        let mut c = AppConfig::default();
+        c.github_mirror = "".into();
+        assert_eq!(c.sanitize().github_mirror, crate::accel::GITHUB_MIRROR_AUTO);
+
+        let mut c = AppConfig::default();
+        c.github_mirror = "Direct".into();
+        assert_eq!(c.sanitize().github_mirror, crate::accel::GITHUB_MIRROR_DIRECT);
     }
 
     #[test]

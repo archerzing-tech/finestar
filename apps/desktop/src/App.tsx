@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { translate, type I18nKey } from './i18n';
 import { demoSnapshot, type DemoMode } from './demo';
 import { fetchConfig, fetchSnapshot, postAction, saveConfig } from './api';
+import { useInstallProgressMap } from './InstallProgress';
 import Overview from './pages/Overview';
 import Board from './pages/Board';
 import Models from './pages/Models';
@@ -50,6 +51,8 @@ export default function App() {
   const [real, setReal] = useState<boolean | null>(null);
   const [live, setLive] = useState<ServiceSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
+  const installProgress = useInstallProgressMap();
+  const prevInstallRef = useRef<typeof installProgress | null>(null);
 
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const setPage = (p: Page) => {
@@ -108,6 +111,28 @@ export default function App() {
     window.clearTimeout((window as unknown as { __toastT?: number }).__toastT);
     (window as unknown as { __toastT?: number }).__toastT = window.setTimeout(() => setToast(''), 2800);
   };
+
+  // Tailscale / Strata installs run in the backend; notify completion from any page and
+  // keep progress polling alive even while the user switches pages.
+  useEffect(() => {
+    const prev = prevInstallRef.current;
+    if (prev) {
+      const check = (component: 'tailscale' | 'strata', failKey: I18nKey, doneKey: I18nKey) => {
+        const before = prev[component];
+        const after = installProgress[component];
+        if (!after || (after.phase !== 'done' && after.phase !== 'failed')) return;
+        const changed = !before || before.phase !== after.phase || before.updated_at !== after.updated_at;
+        if (!changed) return;
+        const sep = lang === 'zh' ? '：' : ': ';
+        if (after.phase === 'done') showToast(lang === 'zh' && after.message ? after.message : t(doneKey));
+        else showToast(`${t(failKey)}${after.error ? `${sep}${after.error}` : ''}`);
+      };
+      check('tailscale', 'rem.installFail', 'rem.installDone');
+      check('strata', 'mod.installFail', 'mod.installDone');
+    }
+    prevInstallRef.current = installProgress;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [installProgress]);
 
   const copy = (value: string) => {
     navigator.clipboard?.writeText(value).catch(() => undefined);

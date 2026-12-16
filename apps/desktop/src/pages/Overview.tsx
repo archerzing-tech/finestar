@@ -211,6 +211,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
           </button>
         </div>
       </div>
+      <div className="pagescroll">
       <div className="grid">
         <div className="panel control">
           <div className="ph">
@@ -501,6 +502,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
             </div>
           </div>
         </div>
+      </div>
       </div>
     </section>
   );

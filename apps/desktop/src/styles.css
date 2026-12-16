@@ -60,6 +60,7 @@ body{
   display:flex; flex-direction:column; align-items:center; padding:10px 0 8px; gap:2px; }
 .rail button{ width:76px; height:58px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; padding:0 4px;
   background:transparent; border:0; border-left:2px solid transparent; color:var(--ink-3); cursor:pointer; font:inherit; }
+.rail button svg{ width:24px; height:24px; }
 .rail button span{ font-size:11px; letter-spacing:.01em; white-space:nowrap; }
 .rail button:hover{ color:var(--ink-2); background:#151719; }
 .rail button.on{ color:var(--local); background:#17191B; border-left-color:var(--local); }
@@ -67,9 +68,17 @@ body{
 .rail .bottom{ margin-top:auto; }
 
 /* ---------- main ---------- */
-.main{ flex:1; min-width:0; overflow:auto; padding:12px 18px 16px; }
-.screen{ display:flex; flex-direction:column; min-height:100%; }
-.pagehead{ display:flex; align-items:flex-end; gap:12px; height:40px; margin-bottom:10px; }
+.main{ flex:1; min-width:0; min-height:0; overflow:hidden; padding:12px 18px 16px;
+  display:flex; flex-direction:column; }
+.screen{ display:flex; flex-direction:column; flex:1; min-height:0; height:100%; }
+/* Page-level scroll area: only the content below the fixed page header scrolls */
+.pagescroll{ flex:1; min-height:0; display:flex; flex-direction:column; overflow-y:auto; overflow-x:hidden;
+  overscroll-behavior:contain; }
+.pagescroll::-webkit-scrollbar{ width:4px; height:4px; }
+.pagescroll::-webkit-scrollbar-track{ background:transparent; }
+.pagescroll::-webkit-scrollbar-thumb{ background:#3A3F44; }
+.pagescroll::-webkit-scrollbar-thumb:hover{ background:#555B60; }
+.pagehead{ display:flex; align-items:flex-end; gap:12px; height:40px; margin-bottom:10px; flex:none; }
 .pagehead h1{ font-size:19px; font-weight:600; letter-spacing:.02em; }
 .pagehead .tag{ font-family:var(--mono); font-size:10px; letter-spacing:.14em; color:var(--ink-3); padding-bottom:3px; }
 .pagehead .sub{ font-size:12px; color:var(--ink-3); padding-bottom:3px; }
@@ -685,7 +694,7 @@ body{ display:block; overflow:hidden; background:var(--bg); color:var(--ink);
   font-family:"PingFang SC","Helvetica Neue",sans-serif; -webkit-font-smoothing:antialiased; }
 button{ font:inherit; color:inherit; }
 input, select, textarea{ font:inherit; }
-.screen > .grid{ flex:1; align-content:start; }
+.screen > .grid, .pagescroll > .grid{ flex:1 0 auto; min-height:0; align-content:start; }
 .node .m{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .spacer{ flex:1; }
 .mono{ font-family:var(--mono); }
@@ -734,6 +743,7 @@ input, select, textarea{ font:inherit; }
 .pill.off{ color:var(--ink-3); }
 .pill.warn{ border-color:#5A4A22; color:#E6BF6E; background:#1C1810; }
 .pill.err{ border-color:#5A322B; color:#E08A78; background:#1E1210; }
+.pill.strata{ border-color:#3D4E6B; color:#9FC0F0; background:#141B26; }
 .tablewrap{ overflow:auto; flex:1; min-height:0; }
 .tblspacer{ text-align:center; font-size:11px; color:var(--ink-3); padding:10px; border-top:1px solid var(--line-soft); }
 .listfoot{ display:flex; align-items:center; gap:10px; padding:8px 10px; border-top:1px solid var(--line-soft); font-size:11px; color:var(--ink-3); }
@@ -749,6 +759,67 @@ input, select, textarea{ font:inherit; }
 .cpbadge{ display:inline-flex; align-items:center; justify-content:center; padding:3px 4px; cursor:pointer; line-height:0; margin-left:auto; }
 .badge.cpbadge, .control .addr .badge.cpbadge, .url .badge.cpbadge{ border:0; background:transparent; color:var(--ink-3); padding:3px 4px; margin-left:auto; }
 .badge.cpbadge:hover, .control .addr .badge.cpbadge:hover, .url .badge.cpbadge:hover{ color:var(--ink); border:0; background:transparent; }
+
+/* downloadable model list: vertical scrollbar appears only when rows overflow */
+.tablewrap.dlscroll{ max-height: min(52vh, 520px); overflow-y: auto; overflow-x: auto;
+  scrollbar-width: thin; scrollbar-color: #3A3F44 #141517; }
+.tablewrap.dlscroll thead th{ position: sticky; top: 0; z-index: 1; background: #17181A; }
+.tablewrap.dlscroll::-webkit-scrollbar{ width: 8px; height: 8px; }
+.tablewrap.dlscroll::-webkit-scrollbar-track{ background: #141517; }
+.tablewrap.dlscroll::-webkit-scrollbar-thumb{ background: #3A3F44; }
+.tablewrap.dlscroll::-webkit-scrollbar-thumb:hover{ background: #4A5056; }
+
+/* models page: fill the viewport, download list scrolls inside its panel */
+#screen-models .pagescroll > .grid{ flex:1 1 0; grid-template-rows:auto auto minmax(0, 1fr); align-content:stretch; min-height:0; }
+#screen-models .libpanel{ display:flex; flex-direction:column; min-height:0; max-height:200px; }
+#screen-models .libpanel .tablewrap{ overflow-y:auto; scrollbar-width:thin; scrollbar-color:#3A3F44 #141517; }
+#screen-models .dlpanel{ display:flex; flex-direction:column; min-height:0; }
+#screen-models .dlpanel .tablewrap.dlscroll{ max-height:none; flex:1; min-height:0; }
+#screen-models .libpanel .btn, #screen-models .dlpanel .btn{ white-space:nowrap; }
+
+/* settings page: compact layout that fits the minimum window height without page scrolling */
+#screen-settings .settings-form{ grid-template-columns:repeat(3, minmax(0, 1fr)); gap:5px 10px; padding:6px 12px 8px; }
+#screen-settings .settings-form .field.wide{ grid-column:span 2; }
+#screen-settings .settings-form .field.full{ grid-column:1 / -1; }
+#screen-settings .field{ gap:2px; }
+#screen-settings .field label{ font-size:10.5px; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#screen-settings .field input[type=text], #screen-settings .field input[type=number],
+#screen-settings .field select, #screen-settings .field textarea{ padding:4px 7px; }
+#screen-settings .field .hint{ font-size:10px; line-height:1.3; }
+#screen-settings .field textarea{ min-height:42px; font-size:11.5px; }
+#screen-settings .dd-btn{ padding:4px 7px; font-size:11.5px; }
+#screen-settings .formactions{ padding:5px 12px; }
+#screen-settings .accel-form{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:5px 12px; padding:6px 12px; }
+#screen-settings .accel-form .field .small{ font-size:10px; line-height:1.4; }
+#screen-settings .settings-accel .formactions{ padding:4px 12px 6px; }
+#screen-settings .settings-side{ gap:8px !important; }
+#screen-settings .settings-side .ph{ height:26px; }
+#screen-settings .settings-side .ph h2{ font-size:11.5px; }
+#screen-settings .settings-side .kv{ padding:4px 12px; gap:5px 8px; font-size:11.5px; }
+#screen-settings .settings-side .kv .k{ width:104px; font-size:10.5px; }
+#screen-settings .settings-side .kv .v{ font-size:10.5px; line-height:1.38; }
+#screen-settings .settings-side .kv > button.btn{ font-size:10.5px; padding:3px 8px; }
+#screen-settings .settings-side .note{ margin:0 12px 6px !important; padding-top:6px; font-size:10.5px; line-height:1.4; }
+#screen-settings .settings-side .pb{ padding:6px 12px !important; }
+#screen-settings .settings-grid{ align-content:start; gap:8px 10px; }
+#screen-settings .pagescroll > .grid{ flex:1 0 auto; }
+
+/* install / update progress (Tailscale, Strata) */
+.prog{ margin-top:6px; padding:7px 9px; background:#121416; border:1px solid #2A2D30; }
+.kv > .prog{ flex:1 0 100%; min-width:0; }
+.prog .proghead{ display:flex; align-items:center; gap:8px; font-size:11px; color:var(--ink-2); }
+.prog .proghead .phase{ font-family:var(--mono); font-size:10px; letter-spacing:.08em; color:#D9A566; }
+.prog .proghead .msg{ color:var(--ink-3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.prog .proghead .pct{ margin-left:auto; font-family:var(--num); font-size:13px; color:var(--ink); }
+.prog .track{ height:6px; background:#24272A; margin:5px 0 4px; overflow:hidden; }
+.prog .track i{ display:block; height:100%; background:var(--local); transition:width .25s linear; }
+.prog .meta{ display:flex; align-items:center; gap:10px; font-size:10.5px; color:var(--ink-3); font-family:var(--mono); min-width:0; }
+.prog .meta .dest{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; color:#6E706B; }
+/* Settings is height-tight: show install progress as a floating card so it never pushes panels out. */
+#screen-settings .settings-side .kv > .prog{ position:fixed; right:20px; width:360px; z-index:45; margin:0;
+  background:#17181A; border:1px solid #3D4144; box-shadow:0 8px 24px rgba(0,0,0,.5); }
+#screen-settings .settings-side .kv:nth-child(1) > .prog{ bottom:20px; }
+#screen-settings .settings-side .kv:nth-child(2) > .prog{ bottom:98px; }
 
 /* custom dropdown */
 .dd{ position:relative; }

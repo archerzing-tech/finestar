@@ -1,22 +1,26 @@
 import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
 import {
+  fetchAccel,
   fetchConfig,
   fetchStrata,
   fetchTailscale,
   fetchUpdates,
   installStrata as installStrataApi,
   installTailscale,
+  pickFolder,
   postAction,
   rotateApiKey,
   saveConfig,
   setAutostart,
   showApiKey,
+  type AccelInfo,
   type AppConfig,
   type StrataProbe,
   type TailscaleStatus,
   type UpdatesInfo,
 } from '../api';
+import InstallProgressBar, { isInstallActive, refreshInstallProgress, useInstallProgressMap } from '../InstallProgress';
 import CopyButton from '../CopyButton';
 import Select from '../Select';
 import type { Lang, ServiceSnapshot } from '../types';
@@ -31,7 +35,7 @@ interface Props {
   onSnapshot: (s: ServiceSnapshot) => void;
 }
 
-const ARGS_HINT = 'serve --host 127.0.0.1 --port {port} --model {model}';
+const ARGS_HINT = 'serve --profile {profile} --host 127.0.0.1 --port {port}';
 
 export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy, onSnapshot }: Props) {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -42,9 +46,16 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   const [ts, setTs] = useState<TailscaleStatus | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [installingTs, setInstallingTs] = useState(false);
-  const [installingStrata, setInstallingStrata] = useState(false);
   const [updates, setUpdates] = useState<UpdatesInfo | null>(null);
+  const [accel, setAccel] = useState<AccelInfo | null>(null);
+  const tsProgress = useInstallProgressMap();
+  const strataProgress = tsProgress;
+  const installingTs = isInstallActive(tsProgress.tailscale);
+  const installingStrata = isInstallActive(tsProgress.strata);
+  const tsPhase = tsProgress.tailscale?.phase ?? null;
+  const tsUpdatedAt = tsProgress.tailscale?.updated_at ?? 0;
+  const strataPhase = tsProgress.strata?.phase ?? null;
+  const strataUpdatedAt = tsProgress.strata?.updated_at ?? 0;
 
   useEffect(() => {
     if (demo) return;
@@ -54,6 +65,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
         setArgsText(c.strata_args.join(' '));
       }
     });
+    fetchAccel().then(setAccel);
     fetchStrata().then(setStrata);
     fetchTailscale().then(setTs);
     fetchUpdates().then(setUpdates);
@@ -158,19 +170,35 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
     if (!res.ok && res.error) onToast(t('toast.saveFailed', { error: res.error }));
   };
 
+  useEffect(() => {
+    if (demo) return;
+    if (tsPhase === 'done' || tsPhase === 'failed') {
+      fetchTailscale().then(setTs);
+      fetchUpdates().then(setUpdates);
+    }
+  }, [demo, tsPhase, tsUpdatedAt]);
+
+  useEffect(() => {
+    if (demo) return;
+    if (strataPhase === 'done' || strataPhase === 'failed') {
+      fetchStrata().then(setStrata);
+      fetchUpdates().then(setUpdates);
+    }
+  }, [demo, strataPhase, strataUpdatedAt]);
+
   const installTs = async () => {
     if (demo) {
       onToast(t('set.demoNote'));
       return;
     }
-    setInstallingTs(true);
+    if (installingTs) return;
     const res = await installTailscale();
-    setInstallingTs(false);
-    if (res.data) setTs(res.data);
-    else fetchTailscale().then(setTs);
-    fetchUpdates().then(setUpdates);
-    if (res.ok) onToast(res.message ?? t('rem.installDone'));
-    else onToast(`${t('rem.installFail')}${res.error ? `：${res.error}` : ''}`);
+    await refreshInstallProgress();
+    if (res.ok) {
+      if (res.started) onToast(t('prog.startedHint'));
+    } else {
+      onToast(`${t('rem.installFail')}${res.error ? `：${res.error}` : ''}`);
+    }
   };
 
   const installStrata = async () => {
@@ -178,14 +206,25 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
       onToast(t('set.demoNote'));
       return;
     }
-    setInstallingStrata(true);
+    if (installingStrata) return;
     const res = await installStrataApi();
-    setInstallingStrata(false);
-    if (res.data) setStrata(res.data);
-    else fetchStrata().then(setStrata);
-    fetchUpdates().then(setUpdates);
-    if (res.ok) onToast(res.message ?? t('mod.installDone'));
-    else onToast(`${t('mod.installFail')}${res.error ? `：${res.error}` : ''}`);
+    await refreshInstallProgress();
+    if (res.ok) {
+      if (res.started) onToast(t('prog.startedHint'));
+    } else {
+      onToast(`${t('mod.installFail')}${res.error ? `：${res.error}` : ''}`);
+    }
+  };
+
+  const pickModelsDir = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    if (!cfg) return;
+    const res = await pickFolder(cfg.models_dir || undefined);
+    if (res.ok && res.path) update('models_dir', res.path);
+    else if (!res.ok && res.error) onToast(res.error);
   };
 
   const copyDiag = () => {
@@ -210,16 +249,17 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
           <CopyButton lang={lang} labelKey="set.copyDiag" onClick={copyDiag} />
         </div>
       </div>
+      <div className="pagescroll">
       {demo && <div className="banner warn">{t('set.demoNote')}</div>}
-      <div className="grid">
-        <div className="panel" style={{ gridColumn: 'span 7' }}>
+      <div className="grid settings-grid">
+        <div className="panel settings-config" style={{ gridColumn: 'span 7' }}>
           <div className="ph">
             <h2>{t('set.model')}</h2>
             <span className="en">MODEL</span>
           </div>
           {cfg ? (
             <>
-              <div className="formgrid">
+              <div className="formgrid settings-form">
                 <div className="field">
                   <label>{t('set.modelName')}</label>
                   <input type="text" value={cfg.model_name} onChange={(e) => update('model_name', e.target.value)} placeholder="qwen3.8-flash-next" />
@@ -228,18 +268,51 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                   <label>{t('set.upstream')}</label>
                   <input type="text" value={cfg.upstream_url} onChange={(e) => update('upstream_url', e.target.value)} placeholder="http://127.0.0.1:8080" />
                 </div>
+                <div className="field">
+                  <label>{t('set.strataBin')}</label>
+                  <input type="text" value={cfg.strata_bin} onChange={(e) => update('strata_bin', e.target.value)} placeholder="strata" />
+                </div>
                 <div className="field wide">
                   <label>{t('set.modelPath')}</label>
                   <input type="text" value={cfg.model_path} onChange={(e) => update('model_path', e.target.value)} placeholder="/models/qwen3.8-flash-next.gguf" />
                   <span className="hint">{t('set.modelPathHint')}</span>
                 </div>
                 <div className="field">
-                  <label>{t('set.strataBin')}</label>
-                  <input type="text" value={cfg.strata_bin} onChange={(e) => update('strata_bin', e.target.value)} placeholder="strata" />
-                </div>
-                <div className="field">
                   <label>{t('set.localPort')}</label>
                   <input type="number" value={cfg.local_port} onChange={(e) => update('local_port', Number(e.target.value))} />
+                </div>
+                <div className="field wide">
+                  <label>{t('set.modelsDir')}</label>
+                  <div className="rowflex" style={{ alignItems: 'stretch', flexWrap: 'nowrap' }}>
+                    <input
+                      type="text"
+                      value={cfg.models_dir}
+                      onChange={(e) => update('models_dir', e.target.value)}
+                      placeholder={t('set.modelsDirPlaceholder')}
+                      style={{ flex: 1, minWidth: 0 }}
+                    />
+                    <button className="btn ghost" type="button" onClick={pickModelsDir} style={{ flex: 'none', fontSize: 11, padding: '4px 10px' }}>
+                      {t('set.browse')}
+                    </button>
+                    {cfg.models_dir && (
+                      <button className="btn ghost" type="button" onClick={() => update('models_dir', '')} style={{ flex: 'none', fontSize: 11, padding: '4px 10px' }}>
+                        {t('set.reset')}
+                      </button>
+                    )}
+                  </div>
+                  <span className="hint">{t('set.modelsDirHint')}</span>
+                </div>
+                <div className="field">
+                  <label>{t('set.language')}</label>
+                  <Select
+                    value={lang}
+                    options={[
+                      { value: 'zh', label: t('set.langZh') },
+                      { value: 'en', label: t('set.langEn') },
+                    ]}
+                    onChange={(v) => onLang(v === 'en' ? 'en' : 'zh')}
+                    ariaLabel={t('set.language')}
+                  />
                 </div>
                 <div className="field wide">
                   <label>{t('set.strataArgs')}</label>
@@ -261,18 +334,6 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                   <label>{t('set.tailscaleBin')}</label>
                   <input type="text" value={cfg.tailscale_bin} onChange={(e) => update('tailscale_bin', e.target.value)} placeholder="tailscale" />
                 </div>
-                <div className="field">
-                  <label>{t('set.language')}</label>
-                  <Select
-                    value={lang}
-                    options={[
-                      { value: 'zh', label: t('set.langZh') },
-                      { value: 'en', label: t('set.langEn') },
-                    ]}
-                    onChange={(v) => onLang(v === 'en' ? 'en' : 'zh')}
-                    ariaLabel={t('set.language')}
-                  />
-                </div>
               </div>
               <div className="formactions">
                 <button className="btn amber" disabled={saving} onClick={save}>
@@ -288,115 +349,217 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
           )}
         </div>
 
-        <div className="panel" style={{ gridColumn: 'span 5' }}>
-          <div className="ph">
-            <h2>{t('set.keyTitle')}</h2>
-            <span className="en">AUTH</span>
-            <div className="r">
-              <span className={`pill ${snapshot.api_key_required ? 'on' : 'off'}`}>{snapshot.api_key_required ? t('set.keyOn') : t('set.keyOff')}</span>
+        <div className="settings-side" style={{ gridColumn: 'span 5', display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0 }}>
+          <div className="panel">
+            <div className="ph">
+              <h2>{t('set.keyTitle')}</h2>
+              <span className="en">AUTH</span>
+              <div className="r">
+                <span className={`pill ${snapshot.api_key_required ? 'on' : 'off'}`}>{snapshot.api_key_required ? t('set.keyOn') : t('set.keyOff')}</span>
+              </div>
+            </div>
+            <div className="pb" style={{ padding: '8px 12px' }}>
+              <div className="small muted">{t('set.keyNote')}</div>
+              <div className="small" style={{ marginTop: 4, fontFamily: 'var(--mono)', color: 'var(--ink-2)' }}>
+                {snapshot.api_key_preview ?? t('set.keyEmpty')}
+              </div>
+              {revealed && <div className="codeblock" style={{ margin: '8px 0 0' }}>{revealed}</div>}
+              <div className="rowflex" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+                <button className={`btn ${snapshot.api_key_required ? 'ghost' : 'amber'}`} style={{ fontSize: 11, padding: '4px 9px' }} disabled={busy} onClick={toggleKey}>
+                  {snapshot.api_key_required ? t('set.keyDisable') : t('set.keyEnable')}
+                </button>
+                <button className="btn ghost" style={{ fontSize: 11, padding: '4px 9px' }} disabled={!snapshot.api_key_required || busy} onClick={rotate}>
+                  {t('set.keyRotate')}
+                </button>
+                {snapshot.api_key_required && (
+                  <button className="btn ghost" style={{ fontSize: 11, padding: '4px 9px' }} onClick={reveal}>
+                    {revealed ? t('set.keyHide') : t('set.keyReveal')}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="ph" style={{ borderTop: '1px solid #0E0F10' }}>
+              <h2>{t('set.diagTitle')}</h2>
+              <span className="en">DIAG</span>
+            </div>
+            <div>
+              <div className="kv" style={{ flexWrap: 'wrap' }}>
+                <span className="k">{t('set.strataProbe')}</span>
+                <span className="v" style={{ minWidth: 180, color: strata?.available ? (updates?.strata.update_available ? '#E6BF6E' : '#8FBF6A') : strata ? '#E08A78' : 'var(--ink-3)' }}>
+                  {strata
+                    ? strata.available
+                      ? `${t('set.strataOk')} · ${strata.version ?? ''}${updates?.strata.update_available ? ` · ${t('upd.available', { latest: updates.strata.latest ?? '' })}` : ''}`
+                      : `${t('set.strataMissing')} · ${strata.detail ?? ''}`
+                    : '—'}
+                </span>
+                {strata && !strata.available && (
+                  <button className="btn amber" disabled={installingStrata} onClick={installStrata} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                    {installingStrata ? t('mod.installingStrata') : t('mod.installStrata')}
+                  </button>
+                )}
+                {strata?.available && updates?.strata.update_available && (
+                  <button className="btn amber" disabled={installingStrata} onClick={installStrata} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                    {installingStrata ? t('upd.updating') : t('upd.update')}
+                  </button>
+                )}
+                {installingStrata && <InstallProgressBar component="strata" progress={strataProgress} lang={lang} />}
+              </div>
+              <div className="kv" style={{ flexWrap: 'wrap' }}>
+                <span className="k">{t('set.tailscaleState')}</span>
+                <span className="v" style={{ minWidth: 180, color: ts?.installed ? (updates?.tailscale.update_available ? '#E6BF6E' : ts.running ? '#8FBF6A' : '#E6BF6E') : ts ? '#E08A78' : 'var(--ink-3)' }}>
+                  {ts
+                    ? `${ts.installed ? (ts.running ? 'Running' : 'Stopped') : t('rem.tsNotInstalled')}${ts.version ? ` · ${ts.version}` : ''}${ts.dns_name ? ` · ${ts.dns_name}` : ''}${ts.detail ? ` · ${ts.detail}` : ''}${updates?.tailscale.update_available ? ` · ${t('upd.available', { latest: updates.tailscale.latest ?? '' })}` : ''}`
+                    : '—'}
+                </span>
+                {ts && !ts.installed && (
+                  <button className="btn amber" disabled={installingTs} onClick={installTs} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                    {installingTs ? t('rem.installing') : t('rem.installBtn')}
+                  </button>
+                )}
+                {ts?.installed && updates?.tailscale.update_available && (
+                  <button className="btn amber" disabled={installingTs} onClick={installTs} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                    {installingTs ? t('upd.updating') : t('upd.update')}
+                  </button>
+                )}
+                {installingTs && <InstallProgressBar component="tailscale" progress={tsProgress} lang={lang} />}
+              </div>
+              <div className="kv">
+                <span className="k">Version</span>
+                <span className="v">
+                  FineStar {snapshot.version} · {snapshot.host_name} · {snapshot.platform}
+                </span>
+              </div>
             </div>
           </div>
-          <div className="pb" style={{ padding: '10px 12px' }}>
-            <div className="small muted">{t('set.keyNote')}</div>
-            <div className="small" style={{ marginTop: 6, fontFamily: 'var(--mono)', color: 'var(--ink-2)' }}>
-              {snapshot.api_key_preview ?? t('set.keyEmpty')}
+
+          <div className="panel">
+            <div className="ph">
+              <h2>{t('set.bootTitle')}</h2>
+              <span className="en">STARTUP</span>
             </div>
-            {revealed && <div className="codeblock" style={{ margin: '8px 0 0' }}>{revealed}</div>}
-            <div className="rowflex" style={{ marginTop: 10, flexWrap: 'wrap' }}>
-              <button className={`btn ${snapshot.api_key_required ? 'ghost' : 'amber'}`} style={{ fontSize: 11, padding: '4px 9px' }} disabled={busy} onClick={toggleKey}>
-                {snapshot.api_key_required ? t('set.keyDisable') : t('set.keyEnable')}
-              </button>
-              <button className="btn ghost" style={{ fontSize: 11, padding: '4px 9px' }} disabled={!snapshot.api_key_required || busy} onClick={rotate}>
-                {t('set.keyRotate')}
-              </button>
-              {snapshot.api_key_required && (
-                <button className="btn ghost" style={{ fontSize: 11, padding: '4px 9px' }} onClick={reveal}>
-                  {revealed ? t('set.keyHide') : t('set.keyReveal')}
+            <div>
+              <div className="kv">
+                <span className="k">{t('set.bootApp')}</span>
+                <span className="v" style={{ fontFamily: 'inherit', color: 'var(--ink-2)' }}>
+                  {t('set.bootAppHint')}
+                </span>
+                <button className={`sw${snapshot.autostart_app ? ' on' : ''}`} disabled={busy} onClick={toggleBootApp} aria-label={t('set.bootApp')}>
+                  <i />
                 </button>
-              )}
+              </div>
+              <div className="kv">
+                <span className="k">{t('set.bootService')}</span>
+                <span className="v" style={{ fontFamily: 'inherit', color: 'var(--ink-2)' }}>
+                  {t('set.bootServiceHint')}
+                </span>
+                <button className={`sw${snapshot.autostart_service ? ' on' : ''}`} disabled={busy} onClick={toggleBootService} aria-label={t('set.bootService')}>
+                  <i />
+                </button>
+              </div>
             </div>
-          </div>
-          <div className="ph" style={{ borderTop: '1px solid #0E0F10' }}>
-            <h2>{t('set.diagTitle')}</h2>
-            <span className="en">DIAG</span>
-          </div>
-          <div>
-            <div className="kv" style={{ flexWrap: 'wrap' }}>
-              <span className="k">{t('set.strataProbe')}</span>
-              <span className="v" style={{ minWidth: 200, color: strata?.available ? (updates?.strata.update_available ? '#E6BF6E' : '#8FBF6A') : strata ? '#E08A78' : 'var(--ink-3)' }}>
-                {strata
-                  ? strata.available
-                    ? `${t('set.strataOk')} · ${strata.version ?? ''}${updates?.strata.update_available ? ` · ${t('upd.available', { latest: updates.strata.latest ?? '' })}` : ''}`
-                    : `${t('set.strataMissing')} · ${strata.detail ?? ''}`
-                  : '—'}
-              </span>
-              {strata && !strata.available && (
-                <button className="btn amber" disabled={installingStrata} onClick={installStrata} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
-                  {installingStrata ? t('mod.installingStrata') : t('mod.installStrata')}
-                </button>
-              )}
-              {strata?.available && updates?.strata.update_available && (
-                <button className="btn amber" disabled={installingStrata} onClick={installStrata} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
-                  {installingStrata ? t('upd.updating') : t('upd.update')}
-                </button>
-              )}
-            </div>
-            <div className="kv" style={{ flexWrap: 'wrap' }}>
-              <span className="k">{t('set.tailscaleState')}</span>
-              <span className="v" style={{ minWidth: 200, color: ts?.installed ? (updates?.tailscale.update_available ? '#E6BF6E' : ts.running ? '#8FBF6A' : '#E6BF6E') : ts ? '#E08A78' : 'var(--ink-3)' }}>
-                {ts
-                  ? `${ts.installed ? (ts.running ? 'Running' : 'Stopped') : t('rem.tsNotInstalled')}${ts.version ? ` · ${ts.version}` : ''}${ts.dns_name ? ` · ${ts.dns_name}` : ''}${ts.detail ? ` · ${ts.detail}` : ''}${updates?.tailscale.update_available ? ` · ${t('upd.available', { latest: updates.tailscale.latest ?? '' })}` : ''}`
-                  : '—'}
-              </span>
-              {ts && !ts.installed && (
-                <button className="btn amber" disabled={installingTs} onClick={installTs} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
-                  {installingTs ? t('rem.installing') : t('rem.installBtn')}
-                </button>
-              )}
-              {ts?.installed && updates?.tailscale.update_available && (
-                <button className="btn amber" disabled={installingTs} onClick={installTs} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
-                  {installingTs ? t('upd.updating') : t('upd.update')}
-                </button>
-              )}
-            </div>
-            <div className="kv">
-              <span className="k">Version</span>
-              <span className="v">
-                FineStar {snapshot.version} · {snapshot.host_name} · {snapshot.platform}
-              </span>
+            <div className="note" style={{ margin: '0 12px 8px', paddingTop: 6 }}>
+              {t('set.bootNote')}
             </div>
           </div>
         </div>
 
-        <div className="panel" style={{ gridColumn: 'span 12' }}>
+        <div className="panel settings-accel" style={{ gridColumn: 'span 12' }}>
           <div className="ph">
-            <h2>{t('set.bootTitle')}</h2>
-            <span className="en">STARTUP</span>
+            <h2>{t('set.accelTitle')}</h2>
+            <span className="en">ACCEL</span>
           </div>
-          <div>
-            <div className="kv">
-              <span className="k">{t('set.bootApp')}</span>
-              <span className="v" style={{ fontFamily: 'inherit', color: 'var(--ink-2)' }}>
-                {t('set.bootAppHint')}
-              </span>
-              <button className={`sw${snapshot.autostart_app ? ' on' : ''}`} disabled={busy} onClick={toggleBootApp} aria-label={t('set.bootApp')}>
-                <i />
-              </button>
+          {cfg ? (
+            <>
+              <div className="formgrid accel-form">
+                <div className="field">
+                  <label>{t('set.githubMirror')}</label>
+                  <input
+                    type="text"
+                    value={cfg.github_mirror}
+                    onChange={(e) => update('github_mirror', e.target.value)}
+                    placeholder="ghspeed"
+                  />
+                  <span className="hint">{t('set.githubMirrorHint')}</span>
+                  {accel && (
+                    <div className="rowflex" style={{ marginTop: 5, flexWrap: 'wrap' }}>
+                      <button
+                        className={`btn ${cfg.github_mirror === 'ghspeed' ? 'amber' : 'ghost'}`}
+                        style={{ fontSize: 11, padding: '4px 9px' }}
+                        onClick={() => update('github_mirror', 'ghspeed')}
+                      >
+                        {t('set.githubAuto')}
+                      </button>
+                      <button
+                        className={`btn ${cfg.github_mirror === 'direct' ? 'amber' : 'ghost'}`}
+                        style={{ fontSize: 11, padding: '4px 9px' }}
+                        onClick={() => update('github_mirror', 'direct')}
+                      >
+                        {t('set.githubDirect')}
+                      </button>
+                      {accel.github_mirror_presets.map((url) => (
+                        <button
+                          key={url}
+                          className={`btn ${cfg.github_mirror === url ? 'amber' : 'ghost'}`}
+                          style={{ fontSize: 11, padding: '4px 9px' }}
+                          onClick={() => update('github_mirror', url)}
+                        >
+                          {url}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {accel && (
+                    <div className="small" style={{ marginTop: 5, color: 'var(--ink-3)', lineHeight: 1.55 }}>
+                      <div>
+                        {accel.ghspeed.installed
+                          ? `${t('set.ghspeedDetected')}${accel.ghspeed.mirrors.length > 0 ? ` · ${t('set.ghspeedMirrors')}: ${accel.ghspeed.mirrors.join(' , ')}` : ` · ${t('set.ghspeedNoMirrors')}`}`
+                          : t('set.ghspeedMissing')}
+                        {accel.ghspeed.hosts_pinned ? ` · ${t('set.ghspeedHosts')}` : ''}
+                      </div>
+                      <div style={{ fontFamily: 'var(--mono)', wordBreak: 'break-all' }}>
+                        {cfg.github_mirror === 'ghspeed' || cfg.github_mirror === 'auto'
+                          ? `${t('set.ghspeedActive')}: ${accel.active_github_mirrors.length > 0 ? accel.active_github_mirrors.join(' , ') : t('set.githubDirect')}`
+                          : ''}
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div className="field">
+                  <label>{t('set.hfEndpoint')}</label>
+                  <input
+                    type="text"
+                    value={cfg.hf_endpoint}
+                    onChange={(e) => update('hf_endpoint', e.target.value)}
+                    placeholder={accel?.default_hf_endpoint ?? 'https://hf-mirror.com'}
+                  />
+                  <span className="hint">{t('set.hfEndpointHint')}</span>
+                  {accel && (
+                    <div className="rowflex" style={{ marginTop: 5, flexWrap: 'wrap' }}>
+                      {accel.hf_endpoint_presets.map((url) => (
+                        <button
+                          key={url}
+                          className={`btn ${cfg.hf_endpoint === url ? 'amber' : 'ghost'}`}
+                          style={{ fontSize: 11, padding: '4px 9px' }}
+                          onClick={() => update('hf_endpoint', url)}
+                        >
+                          {url}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="formactions">
+                <span className="small muted">{t('set.accelNote')}</span>
+              </div>
+            </>
+          ) : (
+            <div className="pb small muted" style={{ padding: 12 }}>
+              {t('set.demoNote')}
             </div>
-            <div className="kv">
-              <span className="k">{t('set.bootService')}</span>
-              <span className="v" style={{ fontFamily: 'inherit', color: 'var(--ink-2)' }}>
-                {t('set.bootServiceHint')}
-              </span>
-              <button className={`sw${snapshot.autostart_service ? ' on' : ''}`} disabled={busy} onClick={toggleBootService} aria-label={t('set.bootService')}>
-                <i />
-              </button>
-            </div>
-          </div>
-          <div className="note" style={{ margin: '0 12px 10px', paddingTop: 8 }}>
-            {t('set.bootNote')}
-          </div>
+          )}
         </div>
+      </div>
       </div>
     </section>
   );

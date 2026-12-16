@@ -232,6 +232,18 @@ async fn handle_cmd(rt: &AppRuntime, req: &Value) -> Value {
         "connect" => json!({ "ok": true, "data": connect_info(&rt.snapshot(), rt.raw_api_key()) }),
         "tailscale" => json!({ "ok": true, "data": rt.tailscale_status().await }),
         "strata_probe" => json!({ "ok": true, "data": rt.strata_probe().await }),
+        "models" => json!({ "ok": true, "data": rt.list_models() }),
+        "models_select" => {
+            let id = req["id"].as_str().unwrap_or("").trim();
+            if id.is_empty() {
+                json!({ "ok": false, "error": "缺少模型 id" })
+            } else {
+                match rt.select_model(id) {
+                    Ok(s) => json!({ "ok": true, "data": s }),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                }
+            }
+        }
         "config_get" => json!({ "ok": true, "data": rt.config() }),
         "config_set" => match serde_json::from_value::<AppConfig>(req["config"].clone()) {
             Ok(cfg) => match rt.update_config(cfg) {
@@ -344,7 +356,7 @@ fn human_snapshot(snap: &Snapshot) {
 
 fn usage() {
     eprintln!(
-        "finestar {} — 本机 LLM 推理服务\n\n用法：\n  finestar up               启动服务（自动拉起后台控制进程）\n  finestar down             停止服务\n  finestar status [--json]  查看服务状态\n  finestar stats [--range today|24h|7d|30d] [--json]\n  finestar logs [--limit N] [--json]\n  finestar connect [--json] 查看接入地址与代码片段\n  finestar share <on|off|status>  远程访问（Tailscale Serve）\n  finestar apikey <status|show|enable|disable|rotate>\n  finestar daemon <start|stop|status>\n  finestar --version",
+        "finestar {} — 本机 LLM 推理服务\n\n用法：\n  finestar up               启动服务（自动拉起后台控制进程）\n  finestar down             停止服务\n  finestar status [--json]  查看服务状态\n  finestar stats [--range today|24h|7d|30d] [--json]\n  finestar logs [--limit N] [--json]\n  finestar connect [--json] 查看接入地址与代码片段\n  finestar models [list] [--json]  列出本机模型库\n  finestar models use <id> [--json]  设为当前模型\n  finestar share <on|off|status>  远程访问（Tailscale Serve）\n  finestar apikey <status|show|enable|disable|rotate>\n  finestar daemon <start|stop|status>\n  finestar --version",
         finestar_core::APP_VERSION
     );
 }
@@ -567,6 +579,77 @@ async fn main() {
                     Ok(())
                 }
                 Err(e) => Err(e),
+            }
+        }
+        "models" => {
+            let sub = args.get(1).map(String::as_str).unwrap_or("list");
+            match sub {
+                "use" | "select" => {
+                    let id = args.get(2).cloned().unwrap_or_default();
+                    if id.is_empty() || id == "--json" {
+                        eprintln!("用法：finestar models use <id>");
+                        std::process::exit(2);
+                    }
+                    match client_request(json!({"cmd":"models_select","id":id})).await {
+                        Ok(resp) => {
+                            if json_mode {
+                                print_json(&resp);
+                            } else if resp["ok"].as_bool() == Some(true) {
+                                if let Ok(snap) = serde_json::from_value::<Snapshot>(resp["data"].clone()) {
+                                    println!("已切换模型：{}", snap.model_name);
+                                }
+                            } else {
+                                eprintln!("切换失败：{}", resp["error"].as_str().unwrap_or("未知错误"));
+                                std::process::exit(1);
+                            }
+                            Ok(())
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                _ => match client_request(json!({"cmd":"models"})).await {
+                    Ok(resp) => {
+                        if json_mode {
+                            print_json(&resp["data"]);
+                        } else {
+                            let d = &resp["data"];
+                            if let Some(dir) = d["models_dir"].as_str() {
+                                println!("模型目录：{}", dir);
+                            }
+                            let selected = d["selected_id"].as_str();
+                            let rows = d["models"].as_array().cloned().unwrap_or_default();
+                            if rows.is_empty() {
+                                println!("未发现本机模型");
+                            }
+                            for m in rows {
+                                let id = m["id"].as_str().unwrap_or("");
+                                let mark = if Some(id) == selected { "*" } else { " " };
+                                let size = m["size_bytes"].as_u64().unwrap_or(0) as f64 / 1_073_741_824.0;
+                                let status = if m["launchable"].as_bool() == Some(true) {
+                                    "可启动"
+                                } else if m["ready"].as_bool() == Some(true) {
+                                    "已下载（缺少 Strata 配置）"
+                                } else {
+                                    "不完整"
+                                };
+                                println!(
+                                    "{mark} {:<38} {:<6} {:<8} {:>7.2} GB  {:<8} {}",
+                                    m["name"].as_str().unwrap_or(""),
+                                    m["format"].as_str().unwrap_or(""),
+                                    m["quant"].as_str().unwrap_or("—"),
+                                    size,
+                                    m["source"].as_str().unwrap_or(""),
+                                    status
+                                );
+                                if let Some(id) = Some(id).filter(|_| !json_mode) {
+                                    println!("    id: {id}");
+                                }
+                            }
+                        }
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                },
             }
         }
         "apikey" => {

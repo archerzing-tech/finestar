@@ -1,0 +1,61 @@
+//! Native folder picker used by the desktop UI to change the model storage location.
+
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::process::Command;
+
+/// Open the OS folder chooser. Returns `Ok(None)` when the user cancels.
+pub async fn pick_folder(initial: Option<&str>) -> Result<Option<String>, String> {
+    let initial = initial.map(str::trim).filter(|s| !s.is_empty());
+    let mut cmd;
+    if cfg!(target_os = "windows") {
+        cmd = Command::new("powershell");
+        let script = r#"
+Add-Type -AssemblyName System.Windows.Forms;
+$d = New-Object System.Windows.Forms.FolderBrowserDialog;
+$d.Description = '选择模型存储目录';
+$d.ShowNewFolderButton = $true;
+if ($env:FINESTAR_PICK_INITIAL) { $d.SelectedPath = $env:FINESTAR_PICK_INITIAL }
+if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }
+"#;
+        cmd.args(["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script]);
+        if let Some(dir) = initial {
+            cmd.env("FINESTAR_PICK_INITIAL", dir);
+        }
+    } else if cfg!(target_os = "macos") {
+        cmd = Command::new("osascript");
+        let script = if let Some(dir) = initial {
+            format!("POSIX path of (choose folder with prompt \"选择模型存储目录\" default location POSIX file \"{}\")", dir.replace('"', "\\\""))
+        } else {
+            "POSIX path of (choose folder with prompt \"选择模型存储目录\")".to_string()
+        };
+        cmd.args(["-e", &script]);
+    } else {
+        cmd = Command::new("zenity");
+        cmd.args(["--file-selection", "--directory", "--title=选择模型存储目录"]);
+        if let Some(dir) = initial {
+            cmd.arg(format!("--filename={dir}/"));
+        }
+    }
+    cmd.stdin(Stdio::null()).kill_on_drop(true);
+    crate::process::tokio_no_window(&mut cmd);
+    let out = match tokio::time::timeout(Duration::from_secs(300), cmd.output()).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => return Err(format!("无法打开目录选择器：{e}")),
+        Err(_) => return Err("目录选择器超时".into()),
+    };
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        // osascript returns a non-zero code when the user cancels.
+        if cfg!(target_os = "macos") && err.contains("-128") {
+            return Ok(None);
+        }
+        return Err(if err.is_empty() { "目录选择器不可用".into() } else { err });
+    }
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if path.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(path))
+    }
+}

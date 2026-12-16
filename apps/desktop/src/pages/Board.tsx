@@ -160,6 +160,7 @@ export default function Board({ snapshot, lang, demo, onCopy }: Props) {
         </div>
       </div>
 
+      <div className="pagescroll">
       <div className="grid">
         <div className="panel kpi">
           <div className="l">
@@ -484,6 +485,7 @@ export default function Board({ snapshot, lang, demo, onCopy }: Props) {
             </div>
           </div>
         </div>
+      </div>
       </div>
     </section>
   );

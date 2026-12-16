@@ -1,3 +1,4 @@
+#![cfg(unix)]
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use finestar_core::config::AppConfig;

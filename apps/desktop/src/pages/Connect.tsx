@@ -85,6 +85,7 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
         <span className="tag">CONNECT · 01</span>
         <span className="sub">{t('conn.sub')}</span>
       </div>
+      <div className="pagescroll">
       {demo && <div className="banner warn">{t('conn.demoNote')}</div>}
       <div className="grid">
         <div className="panel" style={{ gridColumn: 'span 7' }}>
@@ -173,6 +174,7 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
             <CopyButton lang={lang} className="btn ghost cpbtn cp" onClick={() => onCopy(shown.curl)} />
           </div>
         </div>
+      </div>
       </div>
     </section>
   );

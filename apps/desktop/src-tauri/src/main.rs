@@ -1,4 +1,6 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Always use the Windows GUI subsystem so launching the desktop app never
+// opens a lingering console window (debug builds included).
+#![windows_subsystem = "windows"]
 
 use finestar_core::runtime::{AppPaths, AppRuntime};
 use std::path::{Path, PathBuf};
@@ -138,10 +140,11 @@ fn main() {
                 }
                 let h2 = handle.clone();
                 let _ = handle.run_on_main_thread(move || {
+                    #[allow(unused_mut)]
                     let mut builder = WebviewWindowBuilder::new(&h2, "main", WebviewUrl::External(url))
                         .title("FineStar")
                         .inner_size(1360.0, 840.0)
-                        .min_inner_size(1100.0, 720.0)
+                        .min_inner_size(1100.0, 840.0)
                         .center()
                         .background_color(tauri::window::Color(14, 15, 16, 255));
                     #[cfg(target_os = "macos")]

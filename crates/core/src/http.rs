@@ -66,7 +66,18 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/tailscale", get(tailscale))
         .route("/api/tailscale/install", post(install_tailscale))
         .route("/api/strata/install", post(install_strata))
+        .route("/api/install/progress", get(install_progress))
         .route("/api/strata", get(strata))
+        .route("/api/models", get(models))
+        .route("/api/models/select", post(select_model))
+        .route("/api/models/catalog", get(models_catalog))
+        .route("/api/models/download", post(model_download))
+        .route("/api/models/download/pause", post(model_download_pause))
+        .route("/api/models/download/resume", post(model_download))
+        .route("/api/models/download/cancel", post(model_download_cancel))
+        .route("/api/downloads", get(downloads_list))
+        .route("/api/dialog/folder", post(dialog_folder))
+        .route("/api/accel", get(accel))
         .route("/api/updates", get(updates))
         .route("/api/connect", get(connect))
         .fallback(static_file)
@@ -193,41 +204,174 @@ async fn tailscale(State(ctx): State<Ctx>) -> Json<Value> {
     Json(json!({ "ok": true, "data": ctx.rt.tailscale_status().await }))
 }
 
-async fn install_tailscale(State(ctx): State<Ctx>) -> Json<Value> {
-    match crate::install::install_tailscale().await {
-        Ok(message) => {
-            let status = ctx.rt.tailscale_status().await;
-            Json(json!({ "ok": true, "data": status, "message": message }))
+async fn install_tailscale() -> Json<Value> {
+    let started = crate::install::claim_install(
+        crate::install::COMPONENT_TAILSCALE,
+        "获取 Tailscale 最新版本",
+    );
+    if started {
+        // Run detached from the HTTP request so switching pages or dropping the request cannot cancel it.
+        tokio::spawn(async move {
+            let _ = crate::install::install_tailscale().await;
+        });
+    }
+    Json(json!({ "ok": true, "started": started, "running": true }))
+}
+
+async fn install_progress() -> Json<Value> {
+    Json(json!({
+        "ok": true,
+        "data": {
+            "tailscale": crate::install::progress(crate::install::COMPONENT_TAILSCALE),
+            "strata": crate::install::progress(crate::install::COMPONENT_STRATA),
         }
+    }))
+}
+
+async fn models(State(ctx): State<Ctx>) -> Json<Value> {
+    Json(json!({ "ok": true, "data": ctx.rt.list_models() }))
+}
+
+async fn select_model(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("").trim();
+    if id.is_empty() {
+        return Json(json!({ "ok": false, "error": "缺少模型 id" }));
+    }
+    match ctx.rt.select_model(id) {
+        Ok(_) => Json(json!({ "ok": true, "data": snapshot_value(&ctx.rt) })),
         Err(e) => Json(json!({ "ok": false, "error": e })),
     }
 }
 
+fn body_id(body: &Value) -> &str {
+    body.get("id").and_then(Value::as_str).unwrap_or("").trim()
+}
+
+async fn models_catalog(State(ctx): State<Ctx>) -> Json<Value> {
+    let dir = ctx.rt.effective_models_dir();
+    let items = crate::catalog::items(dir.as_deref(), ctx.rt.downloads());
+    let strata_dir = crate::models::strata_data_dir();
+    let strata_items = crate::strata_catalog::items(dir.as_deref(), ctx.rt.downloads(), strata_dir.as_deref());
+    Json(json!({
+        "ok": true,
+        "data": {
+            "models_dir": dir.map(|p| crate::models::path_display(&p)),
+            "models": items,
+            "strata_models": strata_items,
+        }
+    }))
+}
+
+async fn model_download(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let id = body_id(&body);
+    if id.is_empty() {
+        return Json(json!({ "ok": false, "error": "缺少模型 id" }));
+    }
+    let Some(dir) = ctx.rt.effective_models_dir() else {
+        return Json(json!({ "ok": false, "error": "请先设置模型存储位置" }));
+    };
+    let cfg = ctx.rt.config();
+    if let Some(model) = crate::strata_catalog::find(id) {
+        return match ctx
+            .rt
+            .downloads()
+            .start_strata(&model, &dir, &cfg.hf_endpoint, &cfg.strata_bin)
+        {
+            Ok(job) => Json(json!({ "ok": true, "data": job })),
+            Err(e) => Json(json!({ "ok": false, "error": e })),
+        };
+    }
+    let Some(model) = crate::catalog::find(id) else {
+        return Json(json!({ "ok": false, "error": format!("目录中不存在模型：{id}") }));
+    };
+    match ctx.rt.downloads().start(&model, &dir, &cfg.hf_endpoint) {
+        Ok(job) => Json(json!({ "ok": true, "data": job })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn model_download_pause(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let id = body_id(&body);
+    if id.is_empty() {
+        return Json(json!({ "ok": false, "error": "缺少模型 id" }));
+    }
+    match ctx.rt.downloads().pause(id) {
+        Ok(job) => Json(json!({ "ok": true, "data": job })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn model_download_cancel(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let id = body_id(&body);
+    if id.is_empty() {
+        return Json(json!({ "ok": false, "error": "缺少模型 id" }));
+    }
+    match ctx.rt.downloads().cancel(id) {
+        Ok(job) => Json(json!({ "ok": true, "data": job })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn downloads_list(State(ctx): State<Ctx>) -> Json<Value> {
+    let jobs = ctx.rt.downloads().jobs();
+    let active = jobs.iter().any(|j| j.state.is_active());
+    Json(json!({ "ok": true, "data": { "jobs": jobs, "active": active } }))
+}
+
+async fn dialog_folder(State(_ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let initial = body.get("initial").and_then(Value::as_str);
+    match crate::dialog::pick_folder(initial).await {
+        Ok(path) => Json(json!({ "ok": true, "data": { "path": path } })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn accel(State(ctx): State<Ctx>) -> Json<Value> {
+    let cfg = ctx.rt.config();
+    let mut data = serde_json::to_value(crate::accel::presets()).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = data.as_object_mut() {
+        obj.insert("github_mirror".into(), json!(cfg.github_mirror));
+        obj.insert("hf_endpoint".into(), json!(cfg.hf_endpoint));
+        obj.insert(
+            "active_github_mirrors".into(),
+            json!(crate::accel::github_mirror_prefixes(&cfg.github_mirror)),
+        );
+    }
+    Json(json!({ "ok": true, "data": data }))
+}
+
 async fn install_strata(State(ctx): State<Ctx>) -> Json<Value> {
-    match crate::install::install_strata().await {
-        Ok(_) => {
-            let probe = ctx.rt.strata_probe().await;
-            let cfg = ctx.rt.config();
-            let (started, message) = if !probe.available {
-                (
-                    false,
+    let github_mirror = ctx.rt.config().github_mirror;
+    let started = crate::install::claim_install(
+        crate::install::COMPONENT_STRATA,
+        "获取 Strata 安装脚本",
+    );
+    if started {
+        let rt = ctx.rt.clone();
+        // Run detached from the HTTP request so page switches never cancel the download/install.
+        tokio::spawn(async move {
+            let result = crate::install::install_strata(&github_mirror).await;
+            if result.is_ok() {
+                let probe = rt.strata_probe().await;
+                let cfg = rt.config();
+                let message = if !probe.available {
                     format!(
                         "Strata 已安装，但尚未检测到可执行文件{}",
                         probe.detail.as_deref().map(|d| format!("：{d}")).unwrap_or_default()
-                    ),
-                )
-            } else if !cfg.model_path.trim().is_empty() {
-                match ctx.rt.start_service().await {
-                    Ok(_) => (true, "Strata 已安装并启动服务".to_string()),
-                    Err(e) => (false, format!("Strata 已安装，但启动服务失败：{e}")),
-                }
-            } else {
-                (false, "Strata 已安装；请选择模型后启动服务".to_string())
-            };
-            Json(json!({ "ok": true, "data": probe, "started": started, "message": message }))
-        }
-        Err(e) => Json(json!({ "ok": false, "error": e })),
+                    )
+                } else if !cfg.model_path.trim().is_empty() {
+                    match rt.start_service().await {
+                        Ok(_) => "Strata 已安装并启动服务".to_string(),
+                        Err(e) => format!("Strata 已安装，但启动服务失败：{e}"),
+                    }
+                } else {
+                    "Strata 已安装；请选择模型后启动服务".to_string()
+                };
+                crate::install::set_done_message(crate::install::COMPONENT_STRATA, &message);
+            }
+        });
     }
+    Json(json!({ "ok": true, "started": started, "running": true }))
 }
 
 async fn strata(State(ctx): State<Ctx>) -> Json<Value> {
@@ -240,7 +384,11 @@ async fn updates(State(ctx): State<Ctx>) -> Json<Value> {
         ctx.rt.tailscale_status(),
         crate::install::latest_tailscale_version(),
     );
-    let latest_strata = if strata.available { crate::install::latest_strata_version().await } else { None };
+    let latest_strata = if strata.available {
+        crate::install::latest_strata_version(&ctx.rt.config().github_mirror).await
+    } else {
+        None
+    };
     let strata_current = if strata.available { strata.version.clone() } else { None };
     let ts_current = if ts.installed { ts.version } else { None };
     let info = crate::install::UpdatesInfo {

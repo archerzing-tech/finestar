@@ -46,6 +46,11 @@ export interface AppConfig {
   internal_api_key: string | null;
   model_name: string;
   model_path: string;
+  model_profile: string;
+  model_id: string;
+  models_dir: string;
+  github_mirror: string;
+  hf_endpoint: string;
   strata_bin: string;
   strata_args: string[];
   remote_enabled: boolean;
@@ -55,6 +60,121 @@ export interface AppConfig {
   tailscale_bin: string;
   autostart_app: boolean;
   autostart_service: boolean;
+}
+
+export interface LocalModel {
+  id: string;
+  name: string;
+  format: string;
+  quant: string | null;
+  size_bytes: number;
+  path: string;
+  profile: string | null;
+  source: string;
+  ready: boolean;
+  launchable: boolean;
+  modified_at: number | null;
+}
+
+export interface ModelScan {
+  models_dir: string | null;
+  locmodel_dir: string | null;
+  strata_dir: string | null;
+  selected_id: string | null;
+  models: LocalModel[];
+}
+
+export interface GHSpeedInfo {
+  installed: boolean;
+  cli: string | null;
+  data_dir: string | null;
+  mirrors: string[];
+  hosts_pinned: boolean;
+}
+
+export interface AccelInfo {
+  github_mirror_presets: string[];
+  hf_endpoint_presets: string[];
+  default_hf_endpoint: string;
+  ghspeed: GHSpeedInfo;
+  github_mirror: string;
+  hf_endpoint: string;
+  active_github_mirrors: string[];
+}
+
+export type DownloadState =
+  | 'queued'
+  | 'downloading'
+  | 'paused'
+  | 'verifying'
+  | 'installing'
+  | 'ready'
+  | 'failed'
+  | 'cancelled';
+
+export interface DownloadJob {
+  id: string;
+  display_name: string;
+  file_name: string;
+  dest_path: string;
+  state: DownloadState;
+  total_bytes: number;
+  downloaded_bytes: number;
+  speed_bps: number;
+  eta_secs: number | null;
+  error: string | null;
+  started_at: number;
+  updated_at: number;
+}
+
+export interface CatalogModel {
+  id: string;
+  display_name: string;
+  family: string;
+  params: string;
+  quant: string;
+  file_name: string;
+  repo: string;
+  size_bytes: number;
+  license: string;
+  source_url: string;
+  capabilities: string[];
+  context_length: number;
+  min_ram_gb: number;
+  recommended_ram_gb: number;
+  description: string;
+  recommended: boolean;
+}
+
+export interface CatalogItem extends CatalogModel {
+  installed: boolean;
+  dest_path: string;
+  job: DownloadJob | null;
+}
+
+export interface StrataCatalogModel {
+  id: string;
+  display_name: string;
+  family: string;
+  model: string;
+  quant: string;
+  size_bytes: number;
+  min_vram_gb: number;
+  min_ram_gb: number;
+  description: string;
+  recommended: boolean;
+}
+
+export interface StrataCatalogItem extends StrataCatalogModel {
+  installed: boolean;
+  dest_path: string;
+  job: DownloadJob | null;
+}
+
+export interface CatalogView {
+  models_dir: string | null;
+  models: CatalogItem[];
+  strata_models: StrataCatalogItem[];
 }
 
 export interface ActionResponse {
@@ -127,27 +247,123 @@ export async function fetchTailscale(): Promise<TailscaleStatus | null> {
   }
 }
 
-export interface InstallResult<T> {
-  ok: boolean;
-  error?: string;
-  data?: T;
-  message?: string;
-  started?: boolean;
+export type InstallPhase = 'idle' | 'resolving' | 'downloading' | 'installing' | 'done' | 'failed';
+
+export interface InstallProgress {
+  component: string;
+  phase: InstallPhase;
+  message: string;
+  url: string;
+  dest: string;
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+  speed_bps: number;
+  error: string | null;
+  updated_at: number;
 }
 
-export async function installTailscale(): Promise<InstallResult<TailscaleStatus>> {
+export interface InstallProgressMap {
+  tailscale: InstallProgress | null;
+  strata: InstallProgress | null;
+}
+
+export async function fetchInstallProgress(): Promise<InstallProgressMap | null> {
   try {
-    return await request<InstallResult<TailscaleStatus>>('/api/tailscale/install', { method: 'POST', body: '{}' });
+    const res = await request<{ ok: boolean; data?: InstallProgressMap }>('/api/install/progress');
+    return res.ok && res.data ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface InstallStartResult {
+  ok: boolean;
+  error?: string;
+  message?: string;
+  started?: boolean;
+  running?: boolean;
+}
+
+export async function installTailscale(): Promise<InstallStartResult> {
+  try {
+    return await request<InstallStartResult>('/api/tailscale/install', { method: 'POST', body: '{}' });
   } catch (e) {
     return { ok: false, error: String(e) };
   }
 }
 
-export async function installStrata(): Promise<InstallResult<StrataProbe>> {
+export async function installStrata(): Promise<InstallStartResult> {
   try {
-    return await request<InstallResult<StrataProbe>>('/api/strata/install', { method: 'POST', body: '{}' });
+    return await request<InstallStartResult>('/api/strata/install', { method: 'POST', body: '{}' });
   } catch (e) {
     return { ok: false, error: String(e) };
+  }
+}
+
+export async function fetchModels(): Promise<ModelScan | null> {
+  try {
+    const res = await request<{ ok: boolean; data?: ModelScan }>('/api/models');
+    return res.ok && res.data ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function selectModel(id: string): Promise<ActionResponse> {
+  return postAction('/api/models/select', { id });
+}
+
+export async function fetchCatalog(): Promise<CatalogView | null> {
+  try {
+    const res = await request<{ ok: boolean; data?: CatalogView }>('/api/models/catalog');
+    return res.ok && res.data ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function downloadAction(path: string, id: string): Promise<{ ok: boolean; error?: string; data?: DownloadJob }> {
+  try {
+    return await request<{ ok: boolean; error?: string; data?: DownloadJob }>(path, {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    });
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function startDownload(id: string) {
+  return downloadAction('/api/models/download', id);
+}
+
+export async function pauseDownload(id: string) {
+  return downloadAction('/api/models/download/pause', id);
+}
+
+export async function cancelDownload(id: string) {
+  return downloadAction('/api/models/download/cancel', id);
+}
+
+export async function pickFolder(initial?: string): Promise<{ ok: boolean; path?: string | null; error?: string }> {
+  try {
+    const res = await request<{ ok: boolean; data?: { path: string | null }; error?: string }>('/api/dialog/folder', {
+      method: 'POST',
+      body: JSON.stringify({ initial: initial ?? '' }),
+    });
+    return { ok: res.ok, path: res.data?.path ?? null, error: res.error };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function fetchAccel(): Promise<AccelInfo | null> {
+  try {
+    const res = await request<{ ok: boolean; data?: AccelInfo }>('/api/accel');
+    return res.ok && res.data ? res.data : null;
+  } catch {
+    return null;
   }
 }
 
