@@ -1,0 +1,8 @@
+[package]
+name = "finestar-agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+finestar-core = { path = "../core" }
+serde_json.workspace = true

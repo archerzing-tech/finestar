@@ -84,7 +84,7 @@ flowchart TB
 | `G` | `18400` | `127.0.0.1` | FineGateway 本机入口；仅本机应用使用；被占用时向上探测并持久化，UI 显示实际值 |
 | `RG` | `18401` | `127.0.0.1`（Serve / Funnel 模式）；直连回退时改为 `100.x:G` | FineGateway 远程入口；同一个请求处理器，但固定标记来源为远程。Serve 与 Funnel 都转发到这里 |
 | `S` | 每次启动分配 | `127.0.0.1` | Strata 内部端口；仅 Core 与 Gateway 使用 |
-| `RS` | `8443`（自动选空闲） | Tailscale Serve 管理的 HTTPS 入口 | 仅 tailnet 可达；属于 FineStar 专用端口，绝不重置其他 Serve 配置 |
+| `RS` | `8443`（优先 443；被占用时从 8443、10000 起探测空闲端口并持久化，或由用户指定） | Tailscale Serve 管理的 HTTPS 入口 | 仅 tailnet 可达；界面始终显示实际根地址（带端口）；属于 FineStar 专用端口，绝不重置其他 Serve 配置 |
 | `R` | 无本地端口 | 无 | 远程客户端不需要本地转发进程 |
 
 两个入口共享路由、鉴权和计量实现，但使用独立监听与 handler 上下文，因此看板可以准确区分“本机 / Tailscale / 公网”，不需要根据源 IP 猜测。`RG` 被占用时同样向上探测并持久化。Funnel 开启后，经该入口的请求统一记为“公网入口”，不尝试区分请求实际来自 tailnet 还是公网。
@@ -132,6 +132,8 @@ sequenceDiagram
 | POST | `/v1/responses` | 是 | OpenAI Responses（无状态），Codex CLI 等使用 |
 | POST | `/v1/messages` | 是 | Anthropic Messages，流式/非流式 |
 | * | 其他所有路径 | 否 | 404，不提供目录、调试或管理入口 |
+
+待 M0 验证后决定是否加入白名单：`POST /v1/embeddings`（示例模型库含嵌入模型 `bge-m3`）与 `POST /v1/messages/count_tokens`（Anthropic SDK）。若 Strata 不支持嵌入接口，则从推荐与示例中移除嵌入模型，并在文档写明网关只代理生成接口。
 
 明确**不代理**：`/health`、`/metrics`、`/props`、`/status`、`/slots*`、`/api-monitor`、`/api/requests`、`/mcp`、`/settings`、`/load`、`/unload`、`/v1/load`、`/v1/unload`、`/v1/status`、`/v1/vram`。这些由本机 Core 直接访问（回环 + 内部密钥）。
 
@@ -290,7 +292,7 @@ Strata 的 Control、Engine 与 App 版本独立演进，CLI/JSON 也可能变�
 目标是用户无需预先安装 Strata：
 
 1. Runtime Manager 从 FineStar 发布的清单中获取固定版本的 Strata Control，校验官方签名/校验和，安装到 FineStar 管理的版本化运行目录（如 `runtime/strata/0.2.32/`）。
-2. 引擎包选择与下载交给 Strata 自己的启动/更新机制，保留其签名校验与硬件匹配逻辑；模型下载、空间检查与断点续传同样由 Strata 执行。
+2. 引擎包选择与下载交给 Strata 自己的启动/更新机制，保留其签名校验与硬件匹配逻辑；模型下载、空间检查、断点续传、校验与注册由 FineStar `DownloadManager` 执行（见 §6），Strata 只负责加载与推理。
 3. 若上游不能以非交互方式独立安装到任意目录，M0 的退路是：调用官方安装器，或检测用户已有的 `strata` 并只做版本检查；UI 根据分支展示对应步骤。
 4. 不修改系统 PATH，不要求管理员权限；不把模型文件复制进应用目录。
 5. 至少保留当前与上一个已验证运行时；新版本先下载、探测、试运行，再由用户确认切换。切换失败自动回到旧版本，并保留日志与能力清单差异。
@@ -365,6 +367,7 @@ trait InferenceProvider {
 
 - 内置快照随应用签名一起分发，保证离线可用与可审计。
 - 远端 manifest 用 Ed25519 验签（公钥内置），并校验 `expires_at`；验签失败时整份丢弃，回退内置快照。
+- **v1 发布方式**：只强制内置签名快照（保证离线可用）；远端 `catalog.json` 与镜像清单是可选发布物，由发布流水线用离线保存的 Ed25519 私钥签名后上传到固定 HTTPS 地址。私钥不进仓库、不进 CI；公钥随应用发布，轮换公钥需要一次应用更新并同时接受旧公钥验证的目录版本。
 - UI 不允许输入任意下载 URL 或脚本；自定义镜像只能替换 base URL，文件路径与哈希仍来自清单。
 - 目录更新失败不清空本地目录缓存；错误进入 `MODEL_CATALOG_*` 事件。
 
@@ -498,6 +501,10 @@ finestar models remove <id> [--delete-files]
 | `decode_tps` | `tokens_completion / (duration_ms - ttft_ms)`，窗口下限 50 ms | 计算 | 样本不足时不显示 |
 | `bytes_in` / `bytes_out` | 请求体与响应体字节（含 SSE 帧） | Gateway | 不适用 |
 | `bytes_rate_in/out` | 入站/出站字节速率，按桶计算；实时值来自滑动窗口 | 计算 | 样本不足显示“—” |
+| `decode_tps_live` | 当前解码速度：最近 60 秒滑动窗口内输出 Token 增量 / 时间 | Gateway 内存窗口（不计入 SQLite） | 服务未运行或样本不足显示“—” |
+| `request_rate_live` | 每秒请求数：最近 60 秒滑动窗口内推理请求数 / 秒 | Gateway 内存窗口 | 无数据时显示“—” |
+| `slots_in_use` | 当前并发槽位（已用 / 上限） | Strata `/slots`（30 秒采样 + 实时值按能力取用） | 字段缺失显示“不可用” |
+| `queue_length` | 网关等待上游可用槽位的请求数；Strata 不提供队列字段时按网关排队计数，上限未知时只显示队列数不显示分母 | Gateway 计数器 | 无定义或不可读时显示“—” |
 | `active_connections` | 当前打开的网关连接数（含非推理请求） | Gateway 计数器 | 重启后从 0 开始 |
 | `errors` | 按 4xx、401、429、5xx、上游错误、超时、流中断、客户端断开分类 | Gateway | 不适用 |
 | `health` | 网关、Strata 进程、模型加载、探测、远程入口五项状态 | 健康采样 | 标注最后采样时间 |
@@ -546,6 +553,7 @@ HTTP 推理协议本身没有统一会话概念，因此 FineStar 明确区分�
 | 数据 | 默认保留 | 说明 |
 |---|---|---|
 | `request_events` 原始元数据 | 14 天 | 可缩短；不含正文 |
+| `stats_5m` | 48 小时 | 5 分钟桶；含直方图字段，供 ≤48 小时图与分位数 |
 | `metric_samples` | 7 天 | 5–30 秒采样 |
 | `health_samples` | 30 天 | 状态变化与探测样本 |
 | `stats_hourly` | 90 天 | 按来源/端点/模型/状态分桶 |
@@ -553,7 +561,8 @@ HTTP 推理协议本身没有统一会话概念，因此 FineStar 明确区分�
 
 - 写入走有界异步通道（约 4096 条），每 500 ms 或每 100 条批量提交；队列满时丢弃并累加 `telemetry_dropped_total`，**绝不阻塞推理请求**。
 - 每小时生成小时聚合、每天生成天聚合；使用幂等 upsert，启动时补齐未完成桶；清理任务每日执行。会话数按“开始时间”归入唯一桶，跨桶不重复计数。
-- 查询按范围选择桶：≤6 小时用 1 分钟、≤48 小时用 5 分钟、≤14 天用 1 小时、更久用 1 天；单图最多约 500 个点，避免 WebView 卡顿。
+- 查询按范围选择桶：≤6 小时直接从 `request_events` 聚合（分钟点）；≤48 小时读 `stats_5m`（5 分钟桶）；≤90 天读 `stats_hourly`；更久读 `stats_daily`；单图最多约 500 个点，避免 WebView 卡顿。
+- **分位数（P50 / P95）**：`stats_5m`、`stats_hourly`、`stats_daily` 同时保存 `ttft_hist_json` 与 `duration_hist_json` 固定对数桶（边界随 schema 版本化，例如 10/20/40/80/160/320/640/1280/2560/5120/10240 ms，超出归入尾部桶）。查询时把桶计数相加，按最近秩法从桶内线性插值得到 P50 / P95；样本不足（计数 < 20）时界面显示“—”。
 - 看板 API 只通过 Tauri IPC / 本地 Agent socket 提供，不挂到 FineGateway，也不暴露给 tailnet；远程客户端无法读取使用统计。
 - 导出 CSV/JSON 带 schema 版本、时间范围、时区与“无正文”声明。
 
@@ -699,7 +708,7 @@ FineStar/
 | `sessions` | id, source, client_fp, started_at, last_seen_at, request_count, prompt_tokens, completion_tokens, error_count | 由归并规则维护，便于会话列表查询；不保存 UA 原文 |
 | `metric_samples` | ts, metric, value, unit, provider, quality (ok/unavailable) | 规范化资源与运行时指标；`unavailable` 不写成 0 |
 | `health_samples` | ts, gateway_ok, strata_ok, model_loaded, probe_ok, probe_latency_ms, remote_entry_ok, note | 健康探测与状态变化 |
-| `stats_hourly` / `stats_daily` | bucket_start, source, endpoint, model, status, requests, errors, prompt_tokens, completion_tokens, bytes_in, bytes_out, sessions, duration_sum, ttft_count, ttft_sum | 聚合桶；幂等 upsert；保留策略见 §7.5 |
+| `stats_5m` / `stats_hourly` / `stats_daily` | bucket_start, source, endpoint, model, status, requests, errors, prompt_tokens, completion_tokens, bytes_in, bytes_out, sessions, duration_sum, ttft_count, ttft_sum, duration_hist_json, ttft_hist_json | 聚合桶；幂等 upsert；直方图桶边界随 schema 版本化，保留策略见 §7.5 |
 | `model_installations` | id, model_id, revision, display_name, quant, path, size_bytes, source, license, state (ready/in_use/update_available/corrupted/installed_unverified), external, verified_at, last_used_at, installed_at | 已安装模型注册表；`external=1` 表示只引用不复制 |
 | `model_downloads` | id, model_id, revision, state (queued/downloading/paused/verifying/installing/failed/corrupted), bytes_total, bytes_done, speed_bps, mirror, chunks_json, error_class, started_at, updated_at | 下载任务与断点；应用重启后恢复为 paused |
 | `model_catalog_cache` | catalog_version, fetched_at, expires_at, signature_ok, payload_json | 远端目录缓存；验签失败不写入 |

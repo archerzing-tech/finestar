@@ -67,8 +67,11 @@
 - [02 架构设计](./02-architecture.md)：系统架构、FineGateway、观测与计量、日志、自启动、Strata / Tailscale Provider 边界、版本兼容与升级、数据模型、安全模型、里程碑
 - [03 UI 设计](./03-ui-design.md)：视觉方向、设计令牌、信息架构、看板与服务等页面线框、图表规范、日志查看器、文案、无障碍
 - [04 设计审计与落地计划](./04-design-audit-and-plan.md)：文档矛盾与缺口清单、待确认决策、D1 令牌、分阶段落地步骤
+- [05 落地执行计划](./05-implementation-plan.md)：任务编号、交付物、完成标准与当前进度
 
 ## 需要你确认的事项
+
+> 2026-12-16：以下 7 项先按各条中的默认值落地（与 `docs/04` §3 推荐一致），任何一项都可以随时改，改动会同步到文档与实现。
 
 1. **视觉方向**：已确认 **D1 仪器台**（见 `design/direction-approved.md`，截图见 `design-demos/dir-1*.png`）；D2 / D3 保留备查。
 2. **远端暴露模式**：v1 优先 Tailscale Serve（HTTPS、稳定地址），不可用时回退 Tailnet 直连 HTTP。是否接受？
