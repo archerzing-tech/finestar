@@ -1,0 +1,139 @@
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+use tokio::process::{Child, Command};
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct StrataProbe {
+    pub available: bool,
+    pub version: Option<String>,
+    pub detail: Option<String>,
+}
+
+pub struct StrataProvider {
+    pub bin: String,
+    pub args: Vec<String>,
+}
+
+impl StrataProvider {
+    pub fn new(bin: impl Into<String>, args: Vec<String>) -> Self {
+        Self { bin: bin.into(), args }
+    }
+
+    pub async fn probe(&self) -> StrataProbe {
+        let output = tokio::time::timeout(
+            Duration::from_secs(3),
+            Command::new(&self.bin).arg("--version").kill_on_drop(true).output(),
+        )
+        .await;
+        match output {
+            Ok(Ok(out)) if out.status.success() => {
+                let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                StrataProbe {
+                    available: true,
+                    version: if version.is_empty() { None } else { Some(version) },
+                    detail: None,
+                }
+            }
+            Ok(Ok(out)) => StrataProbe {
+                available: false,
+                version: None,
+                detail: Some(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+            },
+            Ok(Err(e)) => StrataProbe {
+                available: false,
+                version: None,
+                detail: Some(format!("无法执行 {}：{e}", self.bin)),
+            },
+            Err(_) => StrataProbe {
+                available: false,
+                version: None,
+                detail: Some("strata --version 超时".into()),
+            },
+        }
+    }
+
+    pub fn expanded_args(&self, model_path: &str, upstream_port: &str) -> Vec<String> {
+        self.args
+            .iter()
+            .map(|a| a.replace("{port}", upstream_port).replace("{model}", model_path))
+            .collect()
+    }
+
+    pub fn spawn(&self, args: &[String], log_path: &Path) -> Result<Child, String> {
+        if let Some(parent) = log_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let out = std::fs::File::create(log_path).map_err(|e| format!("无法创建 Strata 日志：{e}"))?;
+        let err = out.try_clone().map_err(|e| format!("无法创建 Strata 日志：{e}"))?;
+        Command::new(&self.bin)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(out))
+            .stderr(Stdio::from(err))
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| format!("无法启动 {}：{e}", self.bin))
+    }
+}
+
+pub fn upstream_port(upstream_url: &str) -> String {
+    upstream_url
+        .split("://")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|host| host.rsplit(':').next())
+        .filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or("8080")
+        .to_string()
+}
+
+pub async fn upstream_ok(client: &reqwest::Client, base: &str) -> Option<f64> {
+    let base = base.trim_end_matches('/');
+    let started = Instant::now();
+    for path in ["/health", "/v1/models"] {
+        let attempt = client.get(format!("{base}{path}")).timeout(Duration::from_secs(2)).send().await;
+        if let Ok(resp) = attempt {
+            if path == "/health" {
+                if resp.status().is_success() {
+                    return Some(started.elapsed().as_secs_f64() * 1000.0);
+                }
+            } else {
+                return Some(started.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+    }
+    None
+}
+
+pub fn strata_log_path(logs_dir: &Path, run_id: &str) -> PathBuf {
+    logs_dir.join(format!("strata-{run_id}.log"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_port_from_upstream_url() {
+        assert_eq!(upstream_port("http://127.0.0.1:8080"), "8080");
+        assert_eq!(upstream_port("http://127.0.0.1:9123/"), "9123");
+        assert_eq!(upstream_port("http://localhost"), "8080");
+    }
+
+    #[test]
+    fn expands_args() {
+        let p = StrataProvider::new("strata", vec!["serve".into(), "--port".into(), "{port}".into(), "--model".into(), "{model}".into()]);
+        let args = p.expanded_args("/m/qwen.gguf", "8080");
+        assert_eq!(args, vec!["serve", "--port", "8080", "--model", "/m/qwen.gguf"]);
+    }
+
+    #[tokio::test]
+    async fn probe_reports_missing_binary() {
+        let p = StrataProvider::new("/definitely/not/strata", vec![]);
+        let probe = p.probe().await;
+        assert!(!probe.available);
+        assert!(probe.detail.is_some());
+    }
+}

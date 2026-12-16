@@ -15,6 +15,8 @@ pub struct AppConfig {
     pub remote_enabled: bool,
     pub api_key_required: bool,
     pub language: String,
+    pub startup_timeout_secs: u64,
+    pub tailscale_bin: String,
 }
 
 impl Default for AppConfig {
@@ -40,6 +42,8 @@ impl Default for AppConfig {
             remote_enabled: false,
             api_key_required: false,
             language: "zh".into(),
+            startup_timeout_secs: 15,
+            tailscale_bin: "tailscale".into(),
         }
     }
 }
@@ -100,6 +104,12 @@ impl AppConfig {
         }
         if self.strata_bin.trim().is_empty() {
             self.strata_bin = "strata".into();
+        }
+        if self.tailscale_bin.trim().is_empty() {
+            self.tailscale_bin = "tailscale".into();
+        }
+        if self.startup_timeout_secs == 0 {
+            self.startup_timeout_secs = 15;
         }
         self
     }

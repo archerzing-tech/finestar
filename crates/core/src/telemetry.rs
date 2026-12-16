@@ -197,6 +197,7 @@ impl TelemetryHandle {
     }
 }
 
+#[derive(Clone)]
 pub struct TelemetryStore {
     pub path: PathBuf,
 }
