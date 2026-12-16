@@ -45,12 +45,14 @@ body{
 .led{ width:7px; height:7px; border-radius:50%; background:var(--local); box-shadow:0 0 0 2px rgba(240,169,74,.16); }
 .time{ font-family:var(--mono); font-size:11px; color:var(--ink-3); }
 .btn{ font:inherit; font-size:12px; color:var(--ink); background:#232629; border:1px solid #393D40;
-  padding:6px 12px; cursor:pointer; box-shadow:0 2px 0 #08090A; }
-.btn:hover{ background:#2A2E31; }
-.btn:active{ transform:translateY(2px); box-shadow:none; }
+  padding:6px 12px; cursor:pointer; box-shadow:none; }
+.btn:hover{ background:#2C3033; border-color:#454A4E; }
+.btn:active{ background:#1B1E20; }
+.btn:disabled{ opacity:.45; cursor:not-allowed; }
 .btn.ghost{ background:transparent; box-shadow:none; border-color:var(--line); color:var(--ink-2); }
-.btn.ghost:hover{ color:var(--ink); border-color:#454A4E; }
-.btn.amber{ background:#3A2C18; border-color:#6B4A22; color:#F6C078; box-shadow:0 2px 0 #08090A; }
+.btn.ghost:hover{ color:var(--ink); border-color:#454A4E; background:#1B1E20; }
+.btn.amber{ background:#E9A23C; border-color:#E9A23C; color:#1A1409; font-weight:600; box-shadow:none; }
+.btn.amber:hover{ background:#F4B455; border-color:#F4B455; }
 
 /* ---------- rail ---------- */
 .body{ flex:1; display:flex; min-height:0; }
@@ -333,14 +335,12 @@ button:focus-visible, a:focus-visible{ outline:2px solid var(--local); outline-o
   border:1px solid #2C2E31; font-family:var(--mono); font-size:11px; color:var(--ink-2); }
 .modelchip .sq{ width:6px; height:6px; background:var(--local); box-shadow:0 0 6px rgba(245,168,62,.5); }
 .modelchip b{ color:var(--ink); font-weight:400; }
-.btn{ background:linear-gradient(#2C2F32,#23262A); border:1px solid #3B4044;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.07), 0 1px 0 #07080A; }
-.btn:hover{ background:linear-gradient(#34383B,#292D30); }
-.btn.amber{ background:linear-gradient(#F7B65F,#DE952F); border-color:#8A5C1E; color:#1A1409;
-  font-weight:600; box-shadow:inset 0 1px 0 rgba(255,255,255,.45), 0 1px 0 #07080A; }
-.btn.amber:hover{ background:linear-gradient(#FFC473,#E9A23C); }
+.btn{ background:#232629; border:1px solid #3B4044; box-shadow:none; }
+.btn:hover{ background:#2C3033; border-color:#484D51; }
+.btn.amber{ background:#E9A23C; border-color:#E9A23C; color:#1A1409; font-weight:600; box-shadow:none; }
+.btn.amber:hover{ background:#F4B455; border-color:#F4B455; }
 .seg{ background:#0D0E0F; border-color:#2C2E31; box-shadow:inset 0 1px 3px rgba(0,0,0,.6); }
-.seg button.on{ background:linear-gradient(#F7B65F,#DFA038); color:#1A1409; }
+.seg button.on{ background:var(--local); color:#1A1409; }
 .rail{ background:linear-gradient(90deg,#121314,#0F1011); }
 .rail button.on{ background:linear-gradient(90deg,rgba(245,168,62,.13),rgba(245,168,62,.01)); }
 .pagehead{ height:46px; align-items:center; border-bottom:1px solid #1E2022; margin-bottom:12px; position:relative; }
@@ -545,7 +545,7 @@ button:focus-visible, a:focus-visible{ outline:2px solid var(--local); outline-o
 .btn.big{ font-size:13px; padding:9px 14px; letter-spacing:.02em; }
 .seg.mini{ height:22px; }
 .seg.mini button{ font-size:11px; padding:0 8px; letter-spacing:.02em; }
-.seg.mini button.on{ background:linear-gradient(#3A3E41,#2C3033); color:#F0EBE1; }
+.seg.mini button.on{ background:#34383B; color:#F0EBE1; }
 
 /* 总览：填满视口、停止态隐藏采样说明、中英文宽度容错 */
 #screen-overview.on{ display:flex; flex-direction:column; }
@@ -752,11 +752,13 @@ input, select, textarea{ font:inherit; }
 .rowflex{ display:flex; align-items:center; gap:8px; }
 .remoteurl{ font-family:var(--mono); font-size:13px; color:#9FE6DD; word-break:break-all; }
 
-/* copy icon buttons */
-.cpbtn{ display:inline-flex; align-items:center; justify-content:center; padding:4px 6px; line-height:0; }
+/* copy icon buttons: no border, blend into the link/code row */
+.cpbtn, .btn.ghost.cpbtn{ display:inline-flex; align-items:center; justify-content:center; padding:4px 5px; line-height:0;
+  border:0; background:transparent; box-shadow:none; color:var(--ink-3); }
+.btn.ghost.cpbtn:hover{ background:transparent; border:0; color:var(--ink); }
 .cpbadge{ display:inline-flex; align-items:center; justify-content:center; padding:3px 4px; cursor:pointer; line-height:0; margin-left:auto; }
-.badge.cpbadge{ border:1px solid #3B3F42; background:#17191B; color:var(--ink-2); }
-.badge.cpbadge:hover{ color:var(--ink); border-color:#5A6064; }
+.badge.cpbadge{ border:0; background:transparent; color:var(--ink-3); }
+.badge.cpbadge:hover{ color:var(--ink); border:0; background:transparent; }
 
 /* custom dropdown */
 .dd{ position:relative; }
