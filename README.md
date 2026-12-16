@@ -1,0 +1,67 @@
+# FineStar
+
+FineStar 是一个基于 Strata 和 Tailscale 的 LLM 推理引擎。它负责推理并提供大模型访问的推理服务，并借助 Tailscale 实现本地和远程访问。界面支持简体中文与 English。
+
+当前仓库是**最小 MVP**：本机网关、运行编排、计量看板、CLI、Tauri 2 桌面外壳与全部页面已可用。
+
+## 目录
+
+| 路径 | 内容 |
+|---|---|
+| `crates/core` | 领域模型、配置、状态机、网关、计量（SQLite）、实时指标、运行编排、Strata / Tailscale Provider、本机控制 HTTP 接口 |
+| `crates/cli` | `finestar` CLI 与后台控制进程 |
+| `crates/agent` | Linux 用户守护进程占位（后续） |
+| `apps/desktop` | React + TypeScript + Vite 前端（D1 仪器台视觉）；构建产物在 `apps/desktop/dist` |
+| `apps/desktop/src-tauri` | Tauri 2 桌面外壳（内嵌控制服务并打开本机界面） |
+| `design/`、`design-demos/` | 设计基线、令牌与原型（`dir-1.html` 为 UI 基线） |
+| `docs/` | 产品、架构、UI 设计与落地计划（`docs/05-implementation-plan.md`） |
+
+## 快速开始
+
+```bash
+# 1. 构建 Rust 二进制
+cargo build -p finestar -p finestar-desktop
+
+# 2. 构建前端（使用镜像源）
+cd apps/desktop
+npm install --registry=https://registry.npmmirror.com --no-audit --no-fund
+npm run build
+cd ../..
+
+# 3. 启动后台控制进程并打开本机界面
+./target/debug/finestar daemon start
+open http://127.0.0.1:18499
+
+# 或者启动桌面外壳（同样会内嵌控制服务）
+./target/debug/finestar-desktop
+```
+
+启动服务前，在「设置」或「模型」页填入模型名称、模型文件路径和 Strata 可执行文件，然后回到「总览」点击「启动服务」。
+
+## CLI
+
+```bash
+finestar up | down | status [--json]
+finestar stats [--range today|24h|7d|30d] [--json]
+finestar logs [--limit N] [--json]
+finestar connect [--json]
+finestar share <on|off|status>
+finestar apikey <status|show|enable|disable|rotate>
+finestar daemon <start|stop|status>
+```
+
+数据目录默认是 macOS `~/Library/Application Support/FineStar`、Linux `~/.local/share/finestar`，可用 `FINESTAR_DATA_DIR` 覆盖。控制接口端口默认 `18499`，可用 `FINESTAR_HTTP_PORT` 覆盖。
+
+## 验证
+
+```bash
+cargo test --workspace
+cd apps/desktop && npm run build
+```
+
+## 最小 MVP 暂不包含
+
+- 模型目录、下载与磁盘管理（当前手动填写模型路径）
+- Tailscale Funnel 与直连入口（远程仅 Serve）
+- 登录自启动、托盘、单实例、系统密钥链（当前密钥存于 `0600` 文件）
+- 打包签名、自动更新、Linux systemd / 守护进程

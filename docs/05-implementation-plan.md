@@ -43,7 +43,7 @@
 | 编号 | 任务 | 交付物 | 完成标准 | 状态 |
 |---|---|---|---|---|
 | P2-1 | Rust workspace + React/TS 前端骨架 + 核心领域最小实现 | `Cargo.toml`、`crates/core`、`crates/agent`、`crates/cli`、`apps/desktop` | `cargo test --workspace`、`npm run typecheck`、`npm run build` 全绿 | 完成 |
-| P2-2 | Tauri 2 外壳：窗口、托盘、单实例、密钥链、IPC | `apps/desktop/src-tauri` | macOS 可启动窗口并读回 Core 状态 | 待开始 |
+| P2-2 | Tauri 2 外壳：窗口、托盘、单实例、密钥链、IPC | `apps/desktop/src-tauri` | macOS 可启动窗口并读回 Core 状态 | 进行中（MVP：Tauri 2 外壳内嵌核心控制服务并加载本机界面；托盘、单实例、密钥链待做） |
 | P2-3 | Strata 契约夹具：安装、`--plan`、启动、状态、停止、SSE、usage、取消、两版本并存 | `scripts/fixtures/strata`、契约测试 | 真实 JSON 录制，解析测试通过 | 待开始 |
 | P2-4 | Tailscale 契约：`status --json`、Serve 单入口增删、Funnel、直连 `100.x`、未登录 / 未装 | `crates/core/src/providers/tunnel` 测试夹具 | 只动 FineStar 自有条目 | 待开始 |
 | P2-5 | 网关闭环：双入口、白名单、SSE 透传、API Key 热生效、来源归属、请求 ID、实时窗口 | `crates/core/src/gateway` | 真机 curl / SDK 流式各成功一次；管理路径均 404 | 完成（白名单、SSE 透传、Key 热生效、来源归属、请求 ID、实时窗口 + 集成测试；真实 Strata 待 M0 夹具再验） |
@@ -85,7 +85,7 @@
 ## 3. 当前进度（2026-12-16）
 
 - 已完成：P0 全部；P1-4 部分（顶栏 / 导航 / 总览中英文）；P2-1 骨架；P2-5 网关闭环；P3-1 Core 基础；P4-1 Tailscale Provider（MVP）；P3-3 运行编排（服务启停、远程开关、API Key 开关 / 轮换、快照）。
-- 最小 MVP 推进顺序：① 工程骨架与总览（已完成）→ ② 网关 / 计量 / 实时窗口（已完成）→ ③ 运行编排与 Provider（已完成）→ ④ CLI（已完成）→ ⑤ 控制 HTTP 接口 + 全部页面接入真实数据（已完成）→ ⑥ Tauri 外壳 → ⑦ 验收与文档收口。
+- 最小 MVP 推进顺序：① 工程骨架与总览（已完成）→ ② 网关 / 计量 / 实时窗口（已完成）→ ③ 运行编排与 Provider（已完成）→ ④ CLI（已完成）→ ⑤ 控制 HTTP 接口 + 全部页面接入真实数据（已完成）→ ⑥ Tauri 外壳（已完成）→ ⑦ 验收与文档收口（已完成）。
 - 设计原型补屏（P1-1–P1-6）与下载管线、Funnel、自动更新在 MVP 之后。
 - 验证命令（当前可用）：
   - `cargo test --workspace`

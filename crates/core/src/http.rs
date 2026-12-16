@@ -5,8 +5,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use finestar_core::config::AppConfig;
-use finestar_core::runtime::AppRuntime;
+use crate::config::AppConfig;
+use crate::runtime::AppRuntime;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,7 @@ pub fn resolve_ui_dir() -> Option<PathBuf> {
     let exe_dir = exe.parent()?;
     let candidates = [
         exe_dir.join("ui"),
+        exe_dir.join("../Resources/ui"),
         exe_dir.join("../../../apps/desktop/dist"),
         exe_dir.join("../../apps/desktop/dist"),
         PathBuf::from("apps/desktop/dist"),
@@ -45,35 +46,39 @@ pub fn resolve_ui_dir() -> Option<PathBuf> {
 
 pub fn spawn(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
     tokio::spawn(async move {
-        let ctx = Ctx { rt, ui_dir };
-        let app = Router::new()
-            .route("/api/snapshot", get(snapshot))
-            .route("/api/service/start", post(start))
-            .route("/api/service/stop", post(stop))
-            .route("/api/remote", post(remote))
-            .route("/api/apikey", post(apikey))
-            .route("/api/config", get(get_config).put(set_config))
-            .route("/api/stats", get(stats))
-            .route("/api/logs", get(logs))
-            .route("/api/requests", get(requests))
-            .route("/api/tailscale", get(tailscale))
-            .route("/api/strata", get(strata))
-            .route("/api/connect", get(connect))
-            .fallback(static_file)
-            .layer(axum::middleware::from_fn(cors))
-            .with_state(ctx);
-        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-        match tokio::net::TcpListener::bind(addr).await {
-            Ok(listener) => {
-                if let Err(e) = axum::serve(listener, app).await {
-                    eprintln!("control http server error: {e}");
-                }
-            }
-            Err(e) => {
-                eprintln!("control http bind 127.0.0.1:{port} failed: {e}");
+        serve(rt, port, ui_dir).await;
+    });
+}
+
+pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
+    let ctx = Ctx { rt, ui_dir };
+    let app = Router::new()
+        .route("/api/snapshot", get(snapshot))
+        .route("/api/service/start", post(start))
+        .route("/api/service/stop", post(stop))
+        .route("/api/remote", post(remote))
+        .route("/api/apikey", post(apikey))
+        .route("/api/config", get(get_config).put(set_config))
+        .route("/api/stats", get(stats))
+        .route("/api/logs", get(logs))
+        .route("/api/requests", get(requests))
+        .route("/api/tailscale", get(tailscale))
+        .route("/api/strata", get(strata))
+        .route("/api/connect", get(connect))
+        .fallback(static_file)
+        .layer(axum::middleware::from_fn(cors))
+        .with_state(ctx);
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    match tokio::net::TcpListener::bind(addr).await {
+        Ok(listener) => {
+            if let Err(e) = axum::serve(listener, app).await {
+                eprintln!("control http server error: {e}");
             }
         }
-    });
+        Err(e) => {
+            eprintln!("control http bind 127.0.0.1:{port} failed: {e}");
+        }
+    }
 }
 
 async fn cors(req: Request, next: Next) -> Response {

@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod config;
 pub mod gateway;
+pub mod http;
 pub mod live;
 pub mod logs;
 pub mod providers;

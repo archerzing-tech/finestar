@@ -1,6 +1,5 @@
-mod http;
-
 use finestar_core::config::AppConfig;
+use finestar_core::http;
 use finestar_core::runtime::{AppPaths, AppRuntime, Snapshot};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
