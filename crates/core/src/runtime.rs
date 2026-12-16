@@ -72,6 +72,8 @@ pub struct Snapshot {
     pub remote: RemoteView,
     pub api_key_required: bool,
     pub api_key_preview: Option<String>,
+    pub autostart_app: bool,
+    pub autostart_service: bool,
     pub public_enabled: bool,
     pub live: Option<LiveSnapshot>,
     pub resources: Option<ResourcesView>,
@@ -253,6 +255,8 @@ impl AppRuntime {
             remote,
             api_key_required: cfg.api_key_required && secrets.api_key.is_some(),
             api_key_preview: secrets.api_key.as_deref().map(mask_key),
+            autostart_app: cfg.autostart_app,
+            autostart_service: cfg.autostart_service,
             public_enabled: false,
             live,
             resources,
@@ -707,6 +711,44 @@ impl AppRuntime {
         }
         self.logs.log("INFO", "app", "API_KEY_ROTATED", "api key rotated");
         Ok(key)
+    }
+
+    pub fn set_autostart(&self, enabled: bool) -> Result<Snapshot, String> {
+        crate::autostart::set_enabled(enabled)?;
+        let mut cfg = self.config();
+        cfg.autostart_app = enabled;
+        self.persist_config(&cfg)?;
+        *self.config.write().unwrap_or_else(|e| e.into_inner()) = cfg;
+        self.logs.log(
+            "INFO",
+            "autostart",
+            if enabled { "AUTOSTART_ENABLED" } else { "AUTOSTART_DISABLED" },
+            "login launch updated",
+        );
+        Ok(self.snapshot())
+    }
+
+    pub fn autostart_enabled(&self) -> bool {
+        crate::autostart::is_enabled()
+    }
+
+    pub async fn maybe_autostart_service(&self) {
+        let cfg = self.config();
+        if !cfg.autostart_service {
+            return;
+        }
+        if cfg.model_path.trim().is_empty() {
+            return;
+        }
+        if self.machine.lock().unwrap_or_else(|e| e.into_inner()).state() != ServiceState::Unprepared
+            && self.machine.lock().unwrap_or_else(|e| e.into_inner()).state() != ServiceState::Stopped
+        {
+            return;
+        }
+        self.logs.log("INFO", "autostart", "AUTOSTART_SERVICE", "starting service on launch");
+        if let Err(e) = self.start_service().await {
+            self.logs.log("ERROR", "autostart", "AUTOSTART_SERVICE_FAILED", e);
+        }
     }
 
     pub fn raw_api_key(&self) -> Option<String> {

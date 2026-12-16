@@ -29,13 +29,13 @@ impl TailscaleProvider {
     }
 
     async fn run(&self, args: &[&str]) -> Result<std::process::Output, String> {
-        tokio::time::timeout(
-            Duration::from_secs(6),
-            Command::new(&self.bin).args(args).kill_on_drop(true).output(),
-        )
-        .await
-        .map_err(|_| format!("{} {} 超时", self.bin, args.first().copied().unwrap_or("")))?
-        .map_err(|e| format!("无法执行 {}：{e}", self.bin))
+        let mut cmd = Command::new(&self.bin);
+        cmd.args(args).kill_on_drop(true);
+        crate::process::tokio_no_window(&mut cmd);
+        tokio::time::timeout(Duration::from_secs(6), cmd.output())
+            .await
+            .map_err(|_| format!("{} {} 超时", self.bin, args.first().copied().unwrap_or("")))?
+            .map_err(|e| format!("无法执行 {}：{e}", self.bin))
     }
 
     pub async fn status(&self) -> TailscaleStatus {

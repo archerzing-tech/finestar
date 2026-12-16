@@ -17,6 +17,10 @@ pub struct AppConfig {
     pub language: String,
     pub startup_timeout_secs: u64,
     pub tailscale_bin: String,
+    #[serde(default)]
+    pub autostart_app: bool,
+    #[serde(default)]
+    pub autostart_service: bool,
 }
 
 impl Default for AppConfig {
@@ -44,6 +48,8 @@ impl Default for AppConfig {
             language: "zh".into(),
             startup_timeout_secs: 15,
             tailscale_bin: "tailscale".into(),
+            autostart_app: false,
+            autostart_service: false,
         }
     }
 }

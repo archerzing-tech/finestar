@@ -1,11 +1,13 @@
 use finestar_core::config::AppConfig;
 use finestar_core::http;
+use finestar_core::process::tokio_no_window;
 use finestar_core::runtime::{AppPaths, AppRuntime, Snapshot};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::process::Command;
 
 fn data_dir() -> PathBuf {
@@ -28,17 +30,53 @@ fn data_dir() -> PathBuf {
     }
 }
 
-fn socket_path() -> PathBuf {
-    data_dir().join("control.sock")
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ControlFile {
+    port: u16,
+    token: String,
 }
 
-async fn client_request(cmd: Value) -> Result<Value, String> {
-    let stream = UnixStream::connect(socket_path())
+fn control_path() -> PathBuf {
+    data_dir().join("control.json")
+}
+
+fn read_control() -> Option<ControlFile> {
+    let bytes = std::fs::read(control_path()).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_control(cf: &ControlFile) -> Result<(), String> {
+    let path = control_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("无法创建数据目录：{e}"))?;
+    }
+    let data = serde_json::to_vec(cf).map_err(|e| format!("序列化控制文件失败：{e}"))?;
+    std::fs::write(&path, data).map_err(|e| format!("写入控制文件失败：{e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+fn new_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+async fn send_request(cf: &ControlFile, mut cmd: Value) -> Result<Value, String> {
+    let stream = TcpStream::connect(("127.0.0.1", cf.port))
         .await
         .map_err(|_| "服务控制进程未运行，请先执行 finestar up".to_string())?;
-    let (read_half, mut write_half) = stream.into_split();
+    if let Some(obj) = cmd.as_object_mut() {
+        obj.insert("token".into(), Value::String(cf.token.clone()));
+    }
     let mut line = cmd.to_string();
     line.push('\n');
+    let (read_half, mut write_half) = stream.into_split();
     write_half
         .write_all(line.as_bytes())
         .await
@@ -52,8 +90,20 @@ async fn client_request(cmd: Value) -> Result<Value, String> {
     serde_json::from_str(response.trim()).map_err(|e| format!("无法解析响应：{e}"))
 }
 
+async fn client_request(cmd: Value) -> Result<Value, String> {
+    let cf = read_control().ok_or_else(|| "服务控制进程未运行，请先执行 finestar up".to_string())?;
+    send_request(&cf, cmd).await
+}
+
+async fn daemon_alive() -> bool {
+    let Some(cf) = read_control() else {
+        return false;
+    };
+    TcpStream::connect(("127.0.0.1", cf.port)).await.is_ok()
+}
+
 async fn ensure_daemon() -> Result<(), String> {
-    if UnixStream::connect(socket_path()).await.is_ok() {
+    if daemon_alive().await {
         return Ok(());
     }
     let dir = data_dir();
@@ -62,7 +112,11 @@ async fn ensure_daemon() -> Result<(), String> {
     if let Some(parent) = log_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path).map_err(|e| format!("无法打开守护日志：{e}"))?;
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .map_err(|e| format!("无法打开守护日志：{e}"))?;
     let log_err = log.try_clone().map_err(|e| format!("无法打开守护日志：{e}"))?;
     let exe = std::env::current_exe().map_err(|e| format!("无法定位可执行文件：{e}"))?;
     let mut cmd = Command::new(exe);
@@ -70,10 +124,11 @@ async fn ensure_daemon() -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(log_err));
+    tokio_no_window(&mut cmd);
     cmd.spawn().map_err(|e| format!("无法启动服务控制进程：{e}"))?;
-    for _ in 0..60 {
+    for _ in 0..80 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        if UnixStream::connect(socket_path()).await.is_ok() {
+        if daemon_alive().await {
             return Ok(());
         }
     }
@@ -190,12 +245,11 @@ async fn handle_cmd(rt: &AppRuntime, req: &Value) -> Value {
 }
 
 async fn daemon_main() {
-    let paths = AppPaths::under(data_dir());
-    let _ = std::fs::create_dir_all(&paths.data_dir);
-    if UnixStream::connect(socket_path()).await.is_ok() {
+    if daemon_alive().await {
         return;
     }
-    let _ = std::fs::remove_file(socket_path());
+    let paths = AppPaths::under(data_dir());
+    let _ = std::fs::create_dir_all(&paths.data_dir);
     let rt = match AppRuntime::bootstrap(paths) {
         Ok(rt) => std::sync::Arc::new(rt),
         Err(e) => {
@@ -203,21 +257,32 @@ async fn daemon_main() {
             return;
         }
     };
-    let listener = match UnixListener::bind(socket_path()) {
+    let listener = match TcpListener::bind(("127.0.0.1", 0)).await {
         Ok(l) => l,
         Err(e) => {
             eprintln!("bind failed: {e}");
             return;
         }
     };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(socket_path(), std::fs::Permissions::from_mode(0o600));
+    let port = match listener.local_addr() {
+        Ok(a) => a.port(),
+        Err(e) => {
+            eprintln!("addr failed: {e}");
+            return;
+        }
+    };
+    let token = new_token();
+    if let Err(e) = write_control(&ControlFile { port, token: token.clone() }) {
+        eprintln!("{e}");
+        return;
     }
-    rt.log("INFO", "app", "DAEMON_START", format!("pid={}", std::process::id()));
+    rt.log("INFO", "app", "DAEMON_START", format!("pid={} port={port}", std::process::id()));
     let ui_dir = http::resolve_ui_dir();
     http::spawn(rt.clone(), http::default_http_port(), ui_dir);
+    let boot_rt = rt.clone();
+    tokio::spawn(async move {
+        boot_rt.maybe_autostart_service().await;
+    });
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     loop {
         tokio::select! {
@@ -228,6 +293,7 @@ async fn daemon_main() {
                     Err(_) => continue,
                 };
                 let rt = rt.clone();
+                let token = token.clone();
                 let shutdown_tx = shutdown_tx.clone();
                 tokio::spawn(async move {
                     let (read_half, mut write_half) = stream.into_split();
@@ -237,6 +303,10 @@ async fn daemon_main() {
                         return;
                     }
                     let req: Value = serde_json::from_str(line.trim()).unwrap_or(Value::Null);
+                    if req["token"].as_str() != Some(token.as_str()) {
+                        let _ = write_half.write_all(b"{\"ok\":false,\"error\":\"unauthorized\"}\n").await;
+                        return;
+                    }
                     if req["cmd"] == "shutdown" {
                         let _ = write_half.write_all(b"{\"ok\":true}\n").await;
                         let _ = shutdown_tx.send(());
@@ -251,7 +321,7 @@ async fn daemon_main() {
         }
     }
     let _ = rt.stop_service().await;
-    let _ = std::fs::remove_file(socket_path());
+    let _ = std::fs::remove_file(control_path());
     rt.log("INFO", "app", "DAEMON_STOP", "bye");
 }
 
@@ -314,7 +384,7 @@ async fn main() {
                 "stop" => match client_request(json!({"cmd":"shutdown"})).await {
                     Ok(_) => {
                         for _ in 0..20 {
-                            if UnixStream::connect(socket_path()).await.is_err() {
+                            if !daemon_alive().await {
                                 break;
                             }
                             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -324,7 +394,7 @@ async fn main() {
                     Err(e) => eprintln!("{e}"),
                 },
                 "status" => {
-                    let alive = UnixStream::connect(socket_path()).await.is_ok();
+                    let alive = daemon_alive().await;
                     println!("控制进程：{}", if alive { "运行中" } else { "未运行" });
                     if !alive {
                         std::process::exit(1);

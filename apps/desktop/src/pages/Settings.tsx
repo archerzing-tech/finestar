@@ -7,6 +7,7 @@ import {
   postAction,
   rotateApiKey,
   saveConfig,
+  setAutostart,
   showApiKey,
   type AppConfig,
   type StrataProbe,
@@ -119,6 +120,32 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
     }
     const key = await showApiKey();
     if (key) setRevealed(key);
+  };
+
+  const toggleBootApp = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    setBusy(true);
+    const res = await setAutostart(!snapshot.autostart_app);
+    setBusy(false);
+    if (res.data) onSnapshot(res.data);
+    if (!res.ok && res.error) onToast(res.error);
+  };
+
+  const toggleBootService = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    const current = await fetchConfig();
+    if (!current) return;
+    setBusy(true);
+    const res = await saveConfig({ ...current, autostart_service: !snapshot.autostart_service });
+    setBusy(false);
+    if (res.data) onSnapshot(res.data);
+    if (!res.ok && res.error) onToast(t('toast.saveFailed', { error: res.error }));
   };
 
   const copyDiag = () => {
@@ -269,6 +296,36 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                 FineStar {snapshot.version} · {snapshot.host_name} · {snapshot.platform}
               </span>
             </div>
+          </div>
+        </div>
+
+        <div className="panel" style={{ gridColumn: 'span 12' }}>
+          <div className="ph">
+            <h2>{t('set.bootTitle')}</h2>
+            <span className="en">STARTUP</span>
+          </div>
+          <div>
+            <div className="kv">
+              <span className="k">{t('set.bootApp')}</span>
+              <span className="v" style={{ fontFamily: 'inherit', color: 'var(--ink-2)' }}>
+                {t('set.bootAppHint')}
+              </span>
+              <button className={`sw${snapshot.autostart_app ? ' on' : ''}`} disabled={busy} onClick={toggleBootApp} aria-label={t('set.bootApp')}>
+                <i />
+              </button>
+            </div>
+            <div className="kv">
+              <span className="k">{t('set.bootService')}</span>
+              <span className="v" style={{ fontFamily: 'inherit', color: 'var(--ink-2)' }}>
+                {t('set.bootServiceHint')}
+              </span>
+              <button className={`sw${snapshot.autostart_service ? ' on' : ''}`} disabled={busy} onClick={toggleBootService} aria-label={t('set.bootService')}>
+                <i />
+              </button>
+            </div>
+          </div>
+          <div className="note" style={{ margin: '0 12px 10px', paddingTop: 8 }}>
+            {t('set.bootNote')}
           </div>
         </div>
       </div>

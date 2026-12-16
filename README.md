@@ -50,7 +50,9 @@ finestar apikey <status|show|enable|disable|rotate>
 finestar daemon <start|stop|status>
 ```
 
-数据目录默认是 macOS `~/Library/Application Support/FineStar`、Linux `~/.local/share/finestar`，可用 `FINESTAR_DATA_DIR` 覆盖。控制接口端口默认 `18499`，可用 `FINESTAR_HTTP_PORT` 覆盖。
+数据目录默认是 macOS `~/Library/Application Support/FineStar`、Linux `~/.local/share/finestar`、Windows `%APPDATA%\FineStar`，可用 `FINESTAR_DATA_DIR` 覆盖。控制接口端口默认 `18499`，可用 `FINESTAR_HTTP_PORT` 覆盖。
+
+跨平台说明：CLI 后台控制通道使用本机回环 TCP（令牌写入数据目录 `control.json`）；Windows 下启动 Strata、Tailscale、后台进程与注册表操作均使用无窗口模式，不会弹出控制台窗口。桌面外壳支持托盘、单实例、关闭到托盘与登录自启动（macOS LaunchAgent / Linux XDG autostart / Windows 当前用户 Run 键）。
 
 ## 验证
 
@@ -63,5 +65,5 @@ cd apps/desktop && npm run build
 
 - 模型目录、下载与磁盘管理（当前手动填写模型路径）
 - Tailscale Funnel 与直连入口（远程仅 Serve）
-- 登录自启动、托盘、单实例、系统密钥链（当前密钥存于 `0600` 文件）
+- 系统密钥链（当前密钥存于数据目录 `secrets.json`，Unix 下权限 `0600`）
 - 打包签名、自动更新、Linux systemd / 守护进程

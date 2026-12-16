@@ -72,6 +72,8 @@ export interface ServiceSnapshot {
   };
   api_key_required: boolean;
   api_key_preview?: string | null;
+  autostart_app: boolean;
+  autostart_service: boolean;
   public_enabled: boolean;
   live: LiveMetrics | null;
   resources: Resources | null;

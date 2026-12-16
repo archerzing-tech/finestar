@@ -2,9 +2,14 @@
 
 use finestar_core::runtime::{AppPaths, AppRuntime};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+static EXITING: AtomicBool = AtomicBool::new(false);
 
 fn data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("FINESTAR_DATA_DIR") {
@@ -28,6 +33,73 @@ fn data_dir() -> PathBuf {
     }
 }
 
+fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn build_tray<R: tauri::Runtime>(app: &tauri::App<R>, rt: Arc<AppRuntime>) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
+    let start_item = MenuItem::with_id(app, "start", "启动服务", true, None::<&str>)?;
+    let stop_item = MenuItem::with_id(app, "stop", "停止服务", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出 FineStar", true, None::<&str>)?;
+    let sep_a = PredefinedMenuItem::separator(app)?;
+    let sep_b = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(
+        app,
+        &[&show_item, &sep_a, &start_item, &stop_item, &sep_b, &quit_item],
+    )?;
+    let rt_start = rt.clone();
+    let rt_stop = rt.clone();
+    let mut builder = TrayIconBuilder::with_id("main")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .tooltip("FineStar")
+        .on_menu_event(move |app, event| match event.id.as_ref() {
+            "show" => show_main(app),
+            "start" => {
+                let rt = rt_start.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = rt.start_service().await;
+                });
+            }
+            "stop" => {
+                let rt = rt_stop.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = rt.stop_service().await;
+                });
+            }
+            "quit" => {
+                EXITING.store(true, Ordering::SeqCst);
+                let app_exit = app.clone();
+                let rt = rt.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = rt.stop_service().await;
+                    app_exit.exit(0);
+                });
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
 fn main() {
     let paths = AppPaths::under(data_dir());
     let rt = match AppRuntime::bootstrap(paths) {
@@ -39,13 +111,23 @@ fn main() {
     };
     let port = finestar_core::http::default_http_port();
     let ui_dir = finestar_core::http::resolve_ui_dir();
+    let rt_http = rt.clone();
     tauri::async_runtime::spawn(async move {
-        finestar_core::http::serve(rt, port, ui_dir).await;
+        finestar_core::http::serve(rt_http, port, ui_dir).await;
+    });
+    let rt_boot = rt.clone();
+    tauri::async_runtime::spawn(async move {
+        rt_boot.maybe_autostart_service().await;
     });
 
     let url: tauri::Url = format!("http://127.0.0.1:{port}/").parse().expect("local control url");
+    let rt_setup = rt.clone();
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }))
         .setup(move |app| {
+            let _ = build_tray(app, rt_setup);
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 for _ in 0..80 {
@@ -64,6 +146,14 @@ fn main() {
                 });
             });
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if !EXITING.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .run(tauri::generate_context!())
         .expect("error while running FineStar");

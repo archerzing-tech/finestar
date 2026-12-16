@@ -41,6 +41,8 @@ export interface AppConfig {
   language: string;
   startup_timeout_secs: number;
   tailscale_bin: string;
+  autostart_app: boolean;
+  autostart_service: boolean;
 }
 
 export interface ActionResponse {
@@ -145,6 +147,10 @@ export async function saveConfig(cfg: AppConfig): Promise<ActionResponse> {
   } catch (e) {
     return { ok: false, error: String(e) };
   }
+}
+
+export async function setAutostart(enabled: boolean): Promise<ActionResponse> {
+  return postAction('/api/autostart', { enabled });
 }
 
 export async function rotateApiKey(): Promise<{ ok: boolean; key?: string; error?: string }> {

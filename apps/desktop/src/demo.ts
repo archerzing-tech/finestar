@@ -81,6 +81,9 @@ export function demoSnapshot(mode: DemoMode): ServiceSnapshot {
       detail: mode === 'running' ? 'Serve · 8443' : null,
     },
     api_key_required: false,
+    api_key_preview: null,
+    autostart_app: false,
+    autostart_service: false,
     public_enabled: false,
     live: mode === 'running' ? live() : null,
     resources:

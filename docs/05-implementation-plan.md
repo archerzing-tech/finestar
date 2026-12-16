@@ -43,7 +43,7 @@
 | 编号 | 任务 | 交付物 | 完成标准 | 状态 |
 |---|---|---|---|---|
 | P2-1 | Rust workspace + React/TS 前端骨架 + 核心领域最小实现 | `Cargo.toml`、`crates/core`、`crates/agent`、`crates/cli`、`apps/desktop` | `cargo test --workspace`、`npm run typecheck`、`npm run build` 全绿 | 完成 |
-| P2-2 | Tauri 2 外壳：窗口、托盘、单实例、密钥链、IPC | `apps/desktop/src-tauri` | macOS 可启动窗口并读回 Core 状态 | 进行中（MVP：Tauri 2 外壳内嵌核心控制服务并加载本机界面；托盘、单实例、密钥链待做） |
+| P2-2 | Tauri 2 外壳：窗口、托盘、单实例、密钥链、IPC | `apps/desktop/src-tauri` | macOS 可启动窗口并读回 Core 状态 | 进行中（窗口、托盘菜单、单实例、关闭到托盘、登录自启动已完成；系统密钥链待做） |
 | P2-3 | Strata 契约夹具：安装、`--plan`、启动、状态、停止、SSE、usage、取消、两版本并存 | `scripts/fixtures/strata`、契约测试 | 真实 JSON 录制，解析测试通过 | 待开始 |
 | P2-4 | Tailscale 契约：`status --json`、Serve 单入口增删、Funnel、直连 `100.x`、未登录 / 未装 | `crates/core/src/providers/tunnel` 测试夹具 | 只动 FineStar 自有条目 | 待开始 |
 | P2-5 | 网关闭环：双入口、白名单、SSE 透传、API Key 热生效、来源归属、请求 ID、实时窗口 | `crates/core/src/gateway` | 真机 curl / SDK 流式各成功一次；管理路径均 404 | 完成（白名单、SSE 透传、Key 热生效、来源归属、请求 ID、实时窗口 + 集成测试；真实 Strata 待 M0 夹具再验） |
@@ -71,7 +71,7 @@
 | P4-1 | Tailscale Provider：探测、Serve / 直连发布与撤销、状态与健康 | 验收 2、4、10 | 进行中（MVP：状态探测、Serve 发布 / 撤销 + 夹具测试；Funnel、直连延后） |
 | P4-2 | 远程页主机：未开启 / 不可用 / 已开启 / Funnel 确认框 / 公网标识 | 验收 7 | 待开始 |
 | P4-3 | 远程页客户端：保存主机、测试连通、失败分类、设为当前 | 验收 2 | 待开始 |
-| P4-4 | 链路公网态、托盘状态、退出确认、崩溃清理、自启动恢复 | 验收 5、7、11 | 待开始 |
+| P4-4 | 链路公网态、托盘状态、退出确认、崩溃清理、自启动恢复 | 验收 5、7、11 | 进行中（托盘菜单 / 退出前停服、登录自启动与服务自恢复已做；公网态与退出确认框待做） |
 
 ### P5 · M3 交付与 Linux
 
@@ -86,7 +86,8 @@
 
 - 已完成：P0 全部；P1-4 部分（顶栏 / 导航 / 总览中英文）；P2-1 骨架；P2-5 网关闭环；P3-1 Core 基础；P4-1 Tailscale Provider（MVP）；P3-3 运行编排（服务启停、远程开关、API Key 开关 / 轮换、快照）。
 - 最小 MVP 推进顺序：① 工程骨架与总览（已完成）→ ② 网关 / 计量 / 实时窗口（已完成）→ ③ 运行编排与 Provider（已完成）→ ④ CLI（已完成）→ ⑤ 控制 HTTP 接口 + 全部页面接入真实数据（已完成）→ ⑥ Tauri 外壳（已完成）→ ⑦ 验收与文档收口（已完成）。
-- 设计原型补屏（P1-1–P1-6）与下载管线、Funnel、自动更新在 MVP 之后。
+- 已完成（MVP 后追加）：应用图标；桌面外壳托盘 / 单实例 / 关闭到托盘 / 登录自启动；登录后自动启动模型服务；跨平台后台控制通道（本机回环 TCP + 令牌）与 Windows 无控制台窗口启动子进程。
+- 设计原型补屏（P1-1–P1-6）与下载管线、Funnel、自动更新、系统密钥链在 MVP 之后。
 - 验证命令（当前可用）：
   - `cargo test --workspace`
   - `cd apps/desktop && npm run typecheck && npm run build`

@@ -58,6 +58,7 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/service/stop", post(stop))
         .route("/api/remote", post(remote))
         .route("/api/apikey", post(apikey))
+        .route("/api/autostart", get(get_autostart).post(set_autostart))
         .route("/api/config", get(get_config).put(set_config))
         .route("/api/stats", get(stats))
         .route("/api/logs", get(logs))
@@ -141,6 +142,18 @@ async fn apikey(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> 
         },
         "show" => Json(json!({ "ok": true, "data": { "key": ctx.rt.raw_api_key() } })),
         _ => Json(json!({ "ok": true, "data": { "required": ctx.rt.config().api_key_required, "preview": snapshot_value(&ctx.rt)["api_key_preview"] } })),
+    }
+}
+
+async fn get_autostart(State(ctx): State<Ctx>) -> Json<Value> {
+    Json(json!({ "enabled": ctx.rt.config().autostart_app, "active": ctx.rt.autostart_enabled() }))
+}
+
+async fn set_autostart(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let enabled = body.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+    match ctx.rt.set_autostart(enabled) {
+        Ok(_) => Json(json!({ "ok": true, "data": snapshot_value(&ctx.rt) })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
     }
 }
 

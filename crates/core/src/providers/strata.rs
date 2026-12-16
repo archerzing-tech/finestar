@@ -22,11 +22,10 @@ impl StrataProvider {
     }
 
     pub async fn probe(&self) -> StrataProbe {
-        let output = tokio::time::timeout(
-            Duration::from_secs(3),
-            Command::new(&self.bin).arg("--version").kill_on_drop(true).output(),
-        )
-        .await;
+        let mut version_cmd = Command::new(&self.bin);
+        version_cmd.arg("--version").kill_on_drop(true);
+        crate::process::tokio_no_window(&mut version_cmd);
+        let output = tokio::time::timeout(Duration::from_secs(3), version_cmd.output()).await;
         match output {
             Ok(Ok(out)) if out.status.success() => {
                 let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -67,14 +66,14 @@ impl StrataProvider {
         }
         let out = std::fs::File::create(log_path).map_err(|e| format!("无法创建 Strata 日志：{e}"))?;
         let err = out.try_clone().map_err(|e| format!("无法创建 Strata 日志：{e}"))?;
-        Command::new(&self.bin)
-            .args(args)
+        let mut cmd = Command::new(&self.bin);
+        cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::from(out))
             .stderr(Stdio::from(err))
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| format!("无法启动 {}：{e}", self.bin))
+            .kill_on_drop(true);
+        crate::process::tokio_no_window(&mut cmd);
+        cmd.spawn().map_err(|e| format!("无法启动 {}：{e}", self.bin))
     }
 }
 

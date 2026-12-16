@@ -1,8 +1,10 @@
 pub mod auth;
+pub mod autostart;
 pub mod config;
 pub mod gateway;
 pub mod http;
 pub mod live;
+pub mod process;
 pub mod logs;
 pub mod providers;
 pub mod runtime;
