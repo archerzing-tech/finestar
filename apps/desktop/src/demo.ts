@@ -1,4 +1,4 @@
-import type { LiveMetrics, RequestRow, ServiceSnapshot } from './types';
+import type { LiveMetrics, RequestRow, ServiceSnapshot, StatsTotals } from './types';
 
 export type DemoMode = 'first' | 'stopped' | 'running';
 
@@ -96,4 +96,74 @@ export function demoSnapshot(mode: DemoMode): ServiceSnapshot {
     error: null,
   };
   return base;
+}
+
+export function demoStats(range: string): StatsTotals {
+  const base: Record<string, { req: number; tokIn: number; tokOut: number; ses: number; tps: number; p50: number; p95: number; up: number }> = {
+    today: { req: 1284, tokIn: 2_000_000, tokOut: 400_000, ses: 37, tps: 41.2, p50: 800, p95: 1100, up: 0.998 },
+    '24h': { req: 1391, tokIn: 2_100_000, tokOut: 500_000, ses: 41, tps: 40.8, p50: 820, p95: 1200, up: 0.997 },
+    '7d': { req: 9420, tokIn: 14_800_000, tokOut: 3_000_000, ses: 286, tps: 39.4, p50: 900, p95: 1300, up: 0.995 },
+    '30d': { req: 38140, tokIn: 58_000_000, tokOut: 13_200_000, ses: 1204, tps: 38.1, p50: 950, p95: 1400, up: 0.993 },
+  };
+  const b = base[range] ?? base.today;
+  const dayPattern = [14, 9, 7, 5, 4, 7, 18, 30, 42, 54, 60, 66, 58, 50, 66, 78, 90, 98, 106, 112, 108, 92, 68, 42];
+  let hourly: { hour: string; local: number; tailnet: number; public: number }[];
+  if (range === '7d') {
+    hourly = ['12-10', '12-11', '12-12', '12-13', '12-14', '12-15', '12-16'].map((h, i) => {
+      const total = [1180, 1320, 1480, 1260, 1420, 1560, 1200][i];
+      const local = Math.round(total * 0.62);
+      return { hour: h, local, tailnet: total - local, public: 0 };
+    });
+  } else if (range === '30d') {
+    hourly = Array.from({ length: 30 }, (_, i) => {
+      const total = 1000 + Math.round(250 * Math.sin(i / 3) + 150 * Math.cos(i / 5)) + i * 8;
+      const local = Math.round(total * 0.62);
+      return { hour: `11-${String(17 + i).padStart(2, '0')}`, local, tailnet: total - local, public: 0 };
+    });
+  } else {
+    const scale = range === '24h' ? 1.08 : 1;
+    hourly = dayPattern.map((v, i) => {
+      const total = Math.round(v * scale);
+      const local = Math.round(total * 0.62);
+      return { hour: `${String(i).padStart(2, '0')}:00`, local, tailnet: total - local, public: 0 };
+    });
+  }
+  const remote = Math.round(b.req * 0.38);
+  const local = b.req - remote;
+  return {
+    requests: b.req,
+    success: b.req - Math.max(0, Math.round(b.req * 0.018)),
+    errors: Math.max(0, Math.round(b.req * 0.018)),
+    prompt_tokens: b.tokIn,
+    completion_tokens: b.tokOut,
+    estimated_ratio: 0.03,
+    sessions: b.ses,
+    decode_tps: b.tps,
+    ttft_p50_ms: b.p50,
+    ttft_p95_ms: b.p95,
+    availability: b.up,
+    local_requests: local,
+    tailnet_requests: remote,
+    public_requests: 0,
+    hourly,
+    endpoints: [
+      { endpoint: '/v1/chat/completions', count: Math.round(b.req * 0.88) },
+      { endpoint: '/v1/messages', count: Math.round(b.req * 0.09) },
+      { endpoint: '/v1/responses', count: Math.round(b.req * 0.03) },
+    ],
+    top_errors: [
+      { status: 502, endpoint: '/v1/chat/completions', count: 1 },
+      { status: 400, endpoint: '/v1/messages', count: 18 },
+      { status: 503, endpoint: '/v1/responses', count: 4 },
+    ],
+    health: [
+      { name: 'gateway', ok: true, detail: 'ok' },
+      { name: 'strata', ok: true, detail: 'pid 4182' },
+      { name: 'model', ok: true, detail: 'loaded' },
+      { name: 'probe', ok: true, detail: '12 tok · 0.7s' },
+      { name: 'remote_entry', ok: true, detail: 'Serve · 8443' },
+    ],
+    range,
+    generated_at: '2026-12-16 14:32:10',
+  };
 }

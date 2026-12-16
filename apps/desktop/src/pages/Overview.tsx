@@ -181,7 +181,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
     : 0;
 
   return (
-    <section className="screen">
+    <section className="screen" id="screen-overview">
       <div className="pagehead">
         <h1>{t('ov.title')}</h1>
         <span className="tag">STATION · 01</span>
@@ -376,7 +376,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
             <div className="note">
               {running && live
                 ? t('sens.noteRunning', {
-                    tps: live.decode_tps ?? '—',
+                    tps: live.decode_tps !== null ? live.decode_tps.toFixed(1) : '—',
                     ttft: fmtMs(live.ttft_ms),
                     streams: live.active_streams ?? '—',
                   })

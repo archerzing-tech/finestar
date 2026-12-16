@@ -71,6 +71,7 @@ export interface ServiceSnapshot {
     detail: string | null;
   };
   api_key_required: boolean;
+  api_key_preview?: string | null;
   public_enabled: boolean;
   live: LiveMetrics | null;
   resources: Resources | null;

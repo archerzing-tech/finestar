@@ -1,11 +1,23 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from './i18n';
 import { demoSnapshot, type DemoMode } from './demo';
+import { fetchConfig, fetchSnapshot, postAction, saveConfig } from './api';
 import Overview from './pages/Overview';
-import Placeholder from './pages/Placeholder';
-import type { Lang, Page } from './types';
+import Board from './pages/Board';
+import Models from './pages/Models';
+import Remote from './pages/Remote';
+import Connect from './pages/Connect';
+import Activity from './pages/Activity';
+import Settings from './pages/Settings';
+import type { Lang, Page, ServiceSnapshot } from './types';
 
 const NAV: Page[] = ['overview', 'board', 'models', 'remote', 'connect', 'activity', 'settings'];
+const STARTING = ['preparing', 'starting', 'loading_model'];
+
+function initialPage(): Page {
+  const h = window.location.hash.replace('#', '');
+  return NAV.includes(h as Page) ? (h as Page) : 'overview';
+}
 
 function initialLang(): Lang {
   const stored = localStorage.getItem('finestar.lang');
@@ -14,44 +26,139 @@ function initialLang(): Lang {
 }
 
 export default function App() {
-  const [page, setPage] = useState<Page>('overview');
+  const [page, setPageState] = useState<Page>(initialPage);
   const [lang, setLang] = useState<Lang>(initialLang);
   const [demoMode, setDemoMode] = useState<DemoMode>('running');
   const [toast, setToast] = useState('');
-  const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const [real, setReal] = useState<boolean | null>(null);
+  const [live, setLive] = useState<ServiceSnapshot | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  const snapshot = useMemo(() => demoSnapshot(demoMode), [demoMode]);
+  const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const setPage = (p: Page) => {
+    setPageState(p);
+    window.history.replaceState(null, '', `#${p}`);
+  };
+
+  useEffect(() => {
+    const onHash = () => setPageState(initialPage());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const s = await fetchSnapshot();
+      if (!alive) return;
+      if (s) {
+        setLive(s);
+        setReal(true);
+      } else {
+        setReal(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (real !== true) return;
+    let alive = true;
+    const timer = window.setInterval(async () => {
+      const s = await fetchSnapshot();
+      if (!alive) return;
+      if (s) {
+        setLive(s);
+      } else {
+        setReal(false);
+        setLive(null);
+      }
+    }, 1500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [real]);
+
+  const snapshot = real === true && live ? live : demoSnapshot(demoMode);
   const running = snapshot.state === 'available';
+  const starting = STARTING.includes(snapshot.state);
 
   const showToast = (msg: string) => {
     setToast(msg);
     window.clearTimeout((window as unknown as { __toastT?: number }).__toastT);
-    (window as unknown as { __toastT?: number }).__toastT = window.setTimeout(() => setToast(''), 2400);
+    (window as unknown as { __toastT?: number }).__toastT = window.setTimeout(() => setToast(''), 2800);
   };
 
   const copy = (value: string) => {
     navigator.clipboard?.writeText(value).catch(() => undefined);
-    showToast(t('toast.copied', { value }));
+    showToast(t('toast.copied', { value: value.length > 60 ? `${value.slice(0, 60)}…` : value }));
   };
 
-  const toggleLang = () => {
-    const next: Lang = lang === 'zh' ? 'en' : 'zh';
+  const changeLang = (next: Lang) => {
     setLang(next);
     localStorage.setItem('finestar.lang', next);
+    if (real === true) {
+      fetchConfig().then((cfg) => {
+        if (cfg && cfg.language !== next) {
+          saveConfig({ ...cfg, language: next }).then((res) => {
+            if (res.data) setLive(res.data);
+          });
+        }
+      });
+    }
   };
 
-  const start = () => {
-    setDemoMode('running');
-    showToast(t('toast.started'));
+  const toggleLang = () => changeLang(lang === 'zh' ? 'en' : 'zh');
+
+  const start = async () => {
+    if (busy) return;
+    if (real === false) {
+      setDemoMode('running');
+      showToast(t('toast.started'));
+      return;
+    }
+    if (real !== true) return;
+    setBusy(true);
+    const res = await postAction('/api/service/start');
+    setBusy(false);
+    if (res.data) setLive(res.data);
+    if (res.ok) showToast(t('toast.started'));
+    else showToast(res.error ?? t('svc.unavailableTitle'));
   };
 
-  const stop = () => {
-    setDemoMode('stopped');
-    showToast(t('toast.stopped'));
+  const stop = async () => {
+    if (busy) return;
+    if (real === false) {
+      setDemoMode('stopped');
+      showToast(t('toast.stopped'));
+      return;
+    }
+    if (real !== true) return;
+    setBusy(true);
+    const res = await postAction('/api/service/stop');
+    setBusy(false);
+    if (res.data) setLive(res.data);
+    if (res.ok) showToast(t('toast.stopped'));
+    else showToast(res.error ?? 'stop failed');
   };
 
-  const titleKey: I18nKey = running ? 'top.running' : 'top.stopped';
-  const powerLabel = running ? t('power.stop') : t('power.start');
+  const diagnostics = () => {
+    const text = [
+      `FineStar ${snapshot.version} · ${snapshot.host_name} · ${snapshot.platform}`,
+      `state=${snapshot.state} model=${snapshot.model_name}`,
+      `local=${snapshot.local_base_url} remote=${snapshot.remote_base_url ?? 'off'}`,
+      `api_key=${snapshot.api_key_required ? 'required' : 'off'} error=${snapshot.error ?? 'none'}`,
+      '',
+      ...snapshot.logs.slice(0, 20).map((l) => `${l.ts} ${l.level} ${l.component} ${l.event} ${l.message}`),
+    ].join('\n');
+    copy(text);
+  };
+
+  const titleKey: I18nKey = running ? 'top.running' : starting ? 'top.starting' : 'top.stopped';
+  const powerLabel = running ? t('power.stop') : starting || busy ? t('power.starting') : t('power.start');
 
   return (
     <div className="app">
@@ -72,22 +179,26 @@ export default function App() {
           <i />
           {snapshot.host_name}
         </div>
+        {snapshot.model_name && (
+          <div className="modelchip">
+            <span className="sq" />
+            <b>{snapshot.model_name}</b>
+          </div>
+        )}
         <div className="spacer" />
         <div className="statusline">
           <span className={`led${running ? '' : ' off'}`} />
           <b>{t(titleKey)}</b>
           <span>·</span>
           <span>{snapshot.api_key_required ? t('top.keyRequired') : t('top.nokey')}</span>
-          <span>·</span>
-          <span style={{ fontFamily: 'var(--mono)', fontSize: 11 }}>{snapshot.local_base_url.split(':')[2]?.split('/')[0]}</span>
         </div>
-        <button className="btn ghost" onClick={running ? stop : start}>
+        <button className="btn ghost" disabled={starting || busy} onClick={running ? stop : start}>
           {powerLabel}
         </button>
         <button className="btn ghost" onClick={toggleLang} aria-label="Language">
           {lang === 'zh' ? 'EN' : '中'}
         </button>
-        <button className="btn ghost" onClick={() => showToast(lang === 'zh' ? '导出诊断包：日志、版本与配置，已脱敏' : 'Export diagnostics: logs, versions and config, redacted')}>
+        <button className="btn ghost" onClick={diagnostics}>
           {t('top.diag')}
         </button>
       </div>
@@ -97,7 +208,7 @@ export default function App() {
           {NAV.map((item, idx) => (
             <button
               key={item}
-              className={page === item || (item === 'settings' && page === 'settings') ? (page === item ? 'on' : '') : ''}
+              className={page === item ? 'on' : ''}
               onClick={() => setPage(item)}
               title={t(`nav.${item}` as I18nKey)}
               data-divider={idx === 6}
@@ -109,19 +220,31 @@ export default function App() {
         </nav>
 
         <main className="main">
-          {page === 'overview' ? (
+          {page === 'overview' && (
             <Overview
               snapshot={snapshot}
               lang={lang}
-              demoMode={demoMode}
+              demoMode={real === false ? demoMode : null}
               onDemoMode={setDemoMode}
               onStart={start}
               onStop={stop}
               onGo={setPage}
               onCopy={copy}
             />
-          ) : (
-            <Placeholder title={t(`nav.${page}` as I18nKey)} text={t('placeholder.soon')} />
+          )}
+          {page === 'board' && <Board snapshot={snapshot} lang={lang} demo={real === false} onCopy={copy} />}
+          {page === 'models' && (
+            <Models snapshot={snapshot} lang={lang} demo={real === false} onToast={showToast} onSnapshot={setLive} onGo={setPage} />
+          )}
+          {page === 'remote' && (
+            <Remote snapshot={snapshot} lang={lang} demo={real === false} onCopy={copy} onToast={showToast} onSnapshot={setLive} />
+          )}
+          {page === 'connect' && (
+            <Connect snapshot={snapshot} lang={lang} demo={real === false} onCopy={copy} onToast={showToast} onSnapshot={setLive} />
+          )}
+          {page === 'activity' && <Activity snapshot={snapshot} lang={lang} demo={real === false} onCopy={copy} />}
+          {page === 'settings' && (
+            <Settings snapshot={snapshot} lang={lang} demo={real === false} onLang={changeLang} onToast={showToast} onCopy={copy} onSnapshot={setLive} />
           )}
         </main>
       </div>

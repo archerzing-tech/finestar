@@ -1,3 +1,5 @@
+mod http;
+
 use finestar_core::config::AppConfig;
 use finestar_core::runtime::{AppPaths, AppRuntime, Snapshot};
 use serde_json::{json, Value};
@@ -215,6 +217,8 @@ async fn daemon_main() {
         let _ = std::fs::set_permissions(socket_path(), std::fs::Permissions::from_mode(0o600));
     }
     rt.log("INFO", "app", "DAEMON_START", format!("pid={}", std::process::id()));
+    let ui_dir = http::resolve_ui_dir();
+    http::spawn(rt.clone(), http::default_http_port(), ui_dir);
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     loop {
         tokio::select! {
