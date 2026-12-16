@@ -10,6 +10,7 @@ pub struct TailscaleStatus {
     pub logged_in: bool,
     pub dns_name: Option<String>,
     pub ipv4: Option<String>,
+    pub version: Option<String>,
     pub detail: Option<String>,
 }
 
@@ -57,6 +58,14 @@ impl TailscaleProvider {
         Self { bin: bin.into() }
     }
 
+    async fn cli_version(&self) -> Option<String> {
+        let out = self.run(&["version"]).await.ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        crate::install::extract_version(&String::from_utf8_lossy(&out.stdout))
+    }
+
     async fn run(&self, args: &[&str]) -> Result<std::process::Output, String> {
         let mut cmd = Command::new(resolve_bin(&self.bin));
         cmd.args(args).kill_on_drop(true);
@@ -85,6 +94,7 @@ impl TailscaleProvider {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
             return TailscaleStatus {
                 installed: true,
+                version: self.cli_version().await,
                 detail: Some(if stderr.is_empty() { "Tailscale 未运行或未登录".into() } else { stderr }),
                 ..Default::default()
             };
@@ -107,6 +117,10 @@ impl TailscaleProvider {
             .and_then(Value::as_str)
             .map(|d| d.trim_end_matches('.').to_string())
             .filter(|d| !d.is_empty());
+        let version = parsed
+            .get("Version")
+            .and_then(Value::as_str)
+            .and_then(crate::install::extract_version);
         let ipv4 = parsed
             .get("Self")
             .and_then(|s| s.get("TailscaleIPs"))
@@ -119,6 +133,7 @@ impl TailscaleProvider {
             logged_in: running && dns.is_some(),
             dns_name: dns,
             ipv4,
+            version,
             detail: if running { None } else { Some(format!("Tailscale 状态：{}", if backend.is_empty() { "Unknown" } else { backend })) },
         }
     }
@@ -166,12 +181,13 @@ mod tests {
     #[tokio::test]
     async fn parses_running_status() {
         let bin = fake_bin("ts-ok", r#"cat <<'EOF'
-{"BackendState":"Running","Self":{"DNSName":"studio-mac.otter-mesh.ts.net.","TailscaleIPs":["100.101.102.103","fd7a::1"]}}
+{"BackendState":"Running","Version":"1.104.4-t938213198-gd38c96d6a","Self":{"DNSName":"studio-mac.otter-mesh.ts.net.","TailscaleIPs":["100.101.102.103","fd7a::1"]}}
 EOF"#);
         let status = TailscaleProvider::new(bin).status().await;
         assert!(status.installed && status.running && status.logged_in);
         assert_eq!(status.dns_name.as_deref(), Some("studio-mac.otter-mesh.ts.net"));
         assert_eq!(status.ipv4.as_deref(), Some("100.101.102.103"));
+        assert_eq!(status.version.as_deref(), Some("1.104.4"));
     }
 
     #[tokio::test]

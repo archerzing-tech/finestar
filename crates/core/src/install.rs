@@ -1,4 +1,6 @@
 use futures_util::StreamExt;
+use serde::Serialize;
+use std::cmp::Ordering;
 use std::path::Path;
 use std::process::{Output, Stdio};
 use std::time::Duration;
@@ -180,5 +182,153 @@ pub async fn install_strata() -> Result<String, String> {
         Ok("Strata 已安装并启动".into())
     } else {
         Err("当前系统不支持自动安装 Strata，请手动打开 https://github.com/Niko1221/Strata/releases/latest".into())
+    }
+}
+
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ComponentUpdate {
+    pub current: Option<String>,
+    pub latest: Option<String>,
+    pub update_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct UpdatesInfo {
+    pub strata: ComponentUpdate,
+    pub tailscale: ComponentUpdate,
+}
+
+pub fn extract_version(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                i += 1;
+            }
+            let cand = text[start..i].trim_end_matches('.');
+            if cand.contains('.')
+                && cand.split('.').all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+            {
+                return Some(cand.to_string());
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+fn version_parts(version: &str) -> Vec<u64> {
+    extract_version(version)
+        .unwrap_or_default()
+        .split('.')
+        .filter_map(|part| part.parse::<u64>().ok())
+        .collect()
+}
+
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    let latest = version_parts(latest);
+    let current = version_parts(current);
+    if latest.is_empty() || current.is_empty() {
+        return false;
+    }
+    let count = latest.len().max(current.len());
+    for index in 0..count {
+        match latest.get(index).copied().unwrap_or(0).cmp(&current.get(index).copied().unwrap_or(0)) {
+            Ordering::Greater => return true,
+            Ordering::Less => return false,
+            Ordering::Equal => {}
+        }
+    }
+    false
+}
+
+pub fn component_update(current: Option<String>, latest: Option<String>) -> ComponentUpdate {
+    let current = current.as_deref().and_then(extract_version);
+    let latest = latest.as_deref().and_then(extract_version);
+    let update_available = match (&latest, &current) {
+        (Some(latest), Some(current)) => is_newer(latest, current),
+        _ => false,
+    };
+    ComponentUpdate { current, latest, update_available }
+}
+
+fn version_client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent("FineStar/0.1")
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .build()
+        .ok()
+}
+
+pub async fn latest_tailscale_version() -> Option<String> {
+    let client = version_client()?;
+    let resp = client
+        .get("https://pkgs.tailscale.com/stable/?mode=json")
+        .header("accept", "application/json")
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body = resp.text().await.ok()?;
+    let parsed: serde_json::Value = serde_json::from_str(&body).ok()?;
+    parsed.get("Version").and_then(|v| v.as_str()).and_then(extract_version)
+}
+
+pub async fn latest_strata_version() -> Option<String> {
+    let client = version_client()?;
+    let resp = client
+        .get("https://api.github.com/repos/Niko1221/Strata/releases/latest")
+        .header("accept", "application/vnd.github+json")
+        .send()
+        .await
+        .ok()?;
+    if resp.status().is_success() {
+        if let Ok(body) = resp.text().await {
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&body) {
+                if let Some(version) = parsed.get("tag_name").and_then(|v| v.as_str()).and_then(extract_version) {
+                    return Some(version);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn extracts_versions_from_cli_output() {
+        assert_eq!(extract_version("strata 0.2.32"), Some("0.2.32".into()));
+        assert_eq!(extract_version("v0.10.0"), Some("0.10.0".into()));
+        assert_eq!(extract_version("1.104.4-t938213198-gd38c96d6a"), Some("1.104.4".into()));
+        assert_eq!(extract_version("no version here"), None);
+    }
+
+    #[test]
+    fn compares_semantic_versions() {
+        assert!(is_newer("0.2.32", "0.2.9"));
+        assert!(is_newer("1.106.6", "1.104.4"));
+        assert!(!is_newer("1.104.4", "1.104.4"));
+        assert!(!is_newer("1.100.0", "1.104.4"));
+    }
+
+    #[test]
+    fn flags_update_only_when_both_versions_known() {
+        let update = component_update(Some("strata 0.2.9".into()), Some("0.2.32".into()));
+        assert_eq!(update.current.as_deref(), Some("0.2.9"));
+        assert_eq!(update.latest.as_deref(), Some("0.2.32"));
+        assert!(update.update_available);
+
+        let unknown = component_update(None, Some("0.2.32".into()));
+        assert!(!unknown.update_available);
     }
 }

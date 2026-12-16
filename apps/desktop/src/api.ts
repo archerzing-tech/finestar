@@ -6,6 +6,7 @@ export interface TailscaleStatus {
   logged_in: boolean;
   dns_name: string | null;
   ipv4: string | null;
+  version: string | null;
   detail: string | null;
 }
 
@@ -13,6 +14,17 @@ export interface StrataProbe {
   available: boolean;
   version: string | null;
   detail: string | null;
+}
+
+export interface VersionInfo {
+  current: string | null;
+  latest: string | null;
+  update_available: boolean;
+}
+
+export interface UpdatesInfo {
+  strata: VersionInfo;
+  tailscale: VersionInfo;
 }
 
 export interface ConnectInfo {
@@ -142,6 +154,15 @@ export async function installStrata(): Promise<InstallResult<StrataProbe>> {
 export async function fetchStrata(): Promise<StrataProbe | null> {
   try {
     const res = await request<{ ok: boolean; data?: StrataProbe }>('/api/strata');
+    return res.ok && res.data ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchUpdates(): Promise<UpdatesInfo | null> {
+  try {
+    const res = await request<{ ok: boolean; data?: UpdatesInfo }>('/api/updates');
     return res.ok && res.data ? res.data : null;
   } catch {
     return null;

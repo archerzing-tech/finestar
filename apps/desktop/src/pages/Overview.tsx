@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { translate, type I18nKey } from '../i18n';
 import CopyButton from '../CopyButton';
 import type { Lang, Page, RequestRow, ServiceSnapshot } from '../types';
@@ -316,7 +317,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
             <div className="r">{t('sens.sample')}</div>
           </div>
           <div className="pb">
-            <div className={`sens${res ? '' : ' off'}`}>
+            <div className={`sens${res ? '' : ' off'}`} style={{ '--sens-empty': JSON.stringify(t('sens.empty')) } as CSSProperties}>
               <div className="sitem">
                 <div className="k">{t('sens.gpu')}</div>
                 <div className="v">

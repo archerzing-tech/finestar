@@ -333,6 +333,10 @@ const zh = {
   'mod.installDone': 'Strata 已安装，请选择模型后启动服务',
   'mod.installFail': 'Strata 安装失败',
   'mod.setHint': '修改模型后，如果服务正在运行，需要重启服务生效。',
+  'upd.title': '版本更新',
+  'upd.available': '发现新版本 {latest}，建议更新',
+  'upd.update': '更新',
+  'upd.updating': '正在更新…',
 } as const;
 
 const en: Record<keyof typeof zh, string> = {
@@ -668,6 +672,10 @@ const en: Record<keyof typeof zh, string> = {
   'mod.installDone': 'Strata installed. Choose a model, then start the service.',
   'mod.installFail': 'Strata install failed',
   'mod.setHint': 'If the service is running when you change the model, restart it to apply.',
+  'upd.title': 'Update',
+  'upd.available': 'New version {latest} is available',
+  'upd.update': 'Update',
+  'upd.updating': 'Updating…',
 };
 
 export type I18nKey = keyof typeof zh;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
-import { fetchTailscale, installTailscale, postAction, type TailscaleStatus } from '../api';
+import { fetchTailscale, fetchUpdates, installTailscale, postAction, type TailscaleStatus, type UpdatesInfo } from '../api';
 import CopyButton from '../CopyButton';
 import type { Lang, ServiceSnapshot } from '../types';
 
@@ -18,13 +18,15 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
   const [ts, setTs] = useState<TailscaleStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [updates, setUpdates] = useState<UpdatesInfo | null>(null);
 
   const loadTs = async () => {
     if (demo) {
-      setTs({ installed: true, running: true, logged_in: true, dns_name: 'studio-mac.otter-mesh.ts.net', ipv4: '100.101.102.103', detail: null });
+      setTs({ installed: true, running: true, logged_in: true, dns_name: 'studio-mac.otter-mesh.ts.net', ipv4: '100.101.102.103', version: '1.104.4', detail: null });
       return;
     }
     setTs(await fetchTailscale());
+    fetchUpdates().then(setUpdates);
   };
 
   useEffect(() => {
@@ -41,6 +43,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
     setInstalling(false);
     if (res.data) setTs(res.data);
     else await loadTs();
+    fetchUpdates().then(setUpdates);
     if (res.ok) onToast(res.message ?? t('rem.installDone'));
     else onToast(`${t('rem.installFail')}${res.error ? `：${res.error}` : ''}`);
   };
@@ -157,6 +160,10 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
           ) : (
             <div style={{ paddingTop: 4 }}>
               <div className="kv">
+                <span className="k">{t('mod.version')}</span>
+                <span className="v">{ts.version ?? '—'}</span>
+              </div>
+              <div className="kv">
                 <span className="k">{t('rem.tsInstalled')}</span>
                 <span className="v" style={{ color: ts.installed ? '#8FBF6A' : '#E08A78' }}>
                   {ts.installed ? t('rem.tsInstalled') : t('rem.tsNotInstalled')}
@@ -188,6 +195,17 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
                   <span className="v" style={{ color: '#E6BF6E' }}>
                     {ts.detail}
                   </span>
+                </div>
+              )}
+              {updates?.tailscale.update_available && (
+                <div className="kv">
+                  <span className="k">{t('upd.title')}</span>
+                  <span className="v" style={{ color: '#E6BF6E', fontFamily: 'inherit' }}>
+                    {t('upd.available', { latest: updates.tailscale.latest ?? '' })}
+                  </span>
+                  <button className="btn amber" disabled={installing} onClick={install} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                    {installing ? t('upd.updating') : t('upd.update')}
+                  </button>
                 </div>
               )}
             </div>

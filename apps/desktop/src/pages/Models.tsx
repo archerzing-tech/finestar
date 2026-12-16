@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
-import { fetchConfig, fetchStrata, installStrata as installStrataApi, saveConfig, type StrataProbe } from '../api';
+import { fetchConfig, fetchStrata, fetchUpdates, installStrata as installStrataApi, saveConfig, type StrataProbe, type UpdatesInfo } from '../api';
 import type { Lang, Page, ServiceSnapshot } from '../types';
 
 interface Props {
@@ -19,6 +19,7 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
   const [saving, setSaving] = useState(false);
   const [strata, setStrata] = useState<StrataProbe | null>(null);
   const [installing, setInstalling] = useState(false);
+  const [updates, setUpdates] = useState<UpdatesInfo | null>(null);
 
   useEffect(() => {
     setName(snapshot.model_name);
@@ -28,6 +29,7 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
   useEffect(() => {
     if (demo) return;
     fetchStrata().then(setStrata);
+    fetchUpdates().then(setUpdates);
   }, [demo]);
 
   const install = async () => {
@@ -40,6 +42,7 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
     setInstalling(false);
     if (res.data) setStrata(res.data);
     else fetchStrata().then(setStrata);
+    fetchUpdates().then(setUpdates);
     if (res.ok) onToast(res.message ?? t('mod.installDone'));
     else onToast(`${t('mod.installFail')}${res.error ? `：${res.error}` : ''}`);
   };
@@ -121,6 +124,17 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
               <span className="k">{t('mod.version')}</span>
               <span className="v">{strata?.version ?? strata?.detail ?? '—'}</span>
             </div>
+            {updates?.strata.update_available && strata?.available && (
+              <div className="kv">
+                <span className="k">{t('upd.title')}</span>
+                <span className="v" style={{ color: '#E6BF6E', fontFamily: 'inherit' }}>
+                  {t('upd.available', { latest: updates.strata.latest ?? '' })}
+                </span>
+                <button className="btn amber" disabled={installing} onClick={install} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                  {installing ? t('upd.updating') : t('upd.update')}
+                </button>
+              </div>
+            )}
           </div>
           {strata && !strata.available && (
             <div className="pb" style={{ paddingBottom: 4 }}>

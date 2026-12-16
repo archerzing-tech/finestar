@@ -67,6 +67,7 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/tailscale/install", post(install_tailscale))
         .route("/api/strata/install", post(install_strata))
         .route("/api/strata", get(strata))
+        .route("/api/updates", get(updates))
         .route("/api/connect", get(connect))
         .fallback(static_file)
         .layer(axum::middleware::from_fn(cors))
@@ -231,6 +232,22 @@ async fn install_strata(State(ctx): State<Ctx>) -> Json<Value> {
 
 async fn strata(State(ctx): State<Ctx>) -> Json<Value> {
     Json(json!({ "ok": true, "data": ctx.rt.strata_probe().await }))
+}
+
+async fn updates(State(ctx): State<Ctx>) -> Json<Value> {
+    let (strata, ts, latest_tailscale) = tokio::join!(
+        ctx.rt.strata_probe(),
+        ctx.rt.tailscale_status(),
+        crate::install::latest_tailscale_version(),
+    );
+    let latest_strata = if strata.available { crate::install::latest_strata_version().await } else { None };
+    let strata_current = if strata.available { strata.version.clone() } else { None };
+    let ts_current = if ts.installed { ts.version } else { None };
+    let info = crate::install::UpdatesInfo {
+        strata: crate::install::component_update(strata_current, latest_strata),
+        tailscale: crate::install::component_update(ts_current, latest_tailscale),
+    };
+    Json(json!({ "ok": true, "data": info }))
 }
 
 async fn connect(State(ctx): State<Ctx>) -> Json<Value> {

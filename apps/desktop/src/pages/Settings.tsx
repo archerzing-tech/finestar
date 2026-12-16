@@ -4,6 +4,7 @@ import {
   fetchConfig,
   fetchStrata,
   fetchTailscale,
+  fetchUpdates,
   installStrata as installStrataApi,
   installTailscale,
   postAction,
@@ -14,6 +15,7 @@ import {
   type AppConfig,
   type StrataProbe,
   type TailscaleStatus,
+  type UpdatesInfo,
 } from '../api';
 import CopyButton from '../CopyButton';
 import Select from '../Select';
@@ -42,6 +44,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   const [busy, setBusy] = useState(false);
   const [installingTs, setInstallingTs] = useState(false);
   const [installingStrata, setInstallingStrata] = useState(false);
+  const [updates, setUpdates] = useState<UpdatesInfo | null>(null);
 
   useEffect(() => {
     if (demo) return;
@@ -53,6 +56,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
     });
     fetchStrata().then(setStrata);
     fetchTailscale().then(setTs);
+    fetchUpdates().then(setUpdates);
   }, [demo]);
 
   const update = <K extends keyof AppConfig>(key: K, value: AppConfig[K]) => {
@@ -164,6 +168,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
     setInstallingTs(false);
     if (res.data) setTs(res.data);
     else fetchTailscale().then(setTs);
+    fetchUpdates().then(setUpdates);
     if (res.ok) onToast(res.message ?? t('rem.installDone'));
     else onToast(`${t('rem.installFail')}${res.error ? `：${res.error}` : ''}`);
   };
@@ -178,6 +183,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
     setInstallingStrata(false);
     if (res.data) setStrata(res.data);
     else fetchStrata().then(setStrata);
+    fetchUpdates().then(setUpdates);
     if (res.ok) onToast(res.message ?? t('mod.installDone'));
     else onToast(`${t('mod.installFail')}${res.error ? `：${res.error}` : ''}`);
   };
@@ -315,25 +321,41 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
             <span className="en">DIAG</span>
           </div>
           <div>
-            <div className="kv">
+            <div className="kv" style={{ flexWrap: 'wrap' }}>
               <span className="k">{t('set.strataProbe')}</span>
-              <span className="v" style={{ color: strata?.available ? '#8FBF6A' : strata ? '#E08A78' : 'var(--ink-3)' }}>
-                {strata ? (strata.available ? `${t('set.strataOk')} · ${strata.version ?? ''}` : `${t('set.strataMissing')} · ${strata.detail ?? ''}`) : '—'}
+              <span className="v" style={{ minWidth: 200, color: strata?.available ? (updates?.strata.update_available ? '#E6BF6E' : '#8FBF6A') : strata ? '#E08A78' : 'var(--ink-3)' }}>
+                {strata
+                  ? strata.available
+                    ? `${t('set.strataOk')} · ${strata.version ?? ''}${updates?.strata.update_available ? ` · ${t('upd.available', { latest: updates.strata.latest ?? '' })}` : ''}`
+                    : `${t('set.strataMissing')} · ${strata.detail ?? ''}`
+                  : '—'}
               </span>
               {strata && !strata.available && (
                 <button className="btn amber" disabled={installingStrata} onClick={installStrata} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
                   {installingStrata ? t('mod.installingStrata') : t('mod.installStrata')}
                 </button>
               )}
+              {strata?.available && updates?.strata.update_available && (
+                <button className="btn amber" disabled={installingStrata} onClick={installStrata} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                  {installingStrata ? t('upd.updating') : t('upd.update')}
+                </button>
+              )}
             </div>
-            <div className="kv">
+            <div className="kv" style={{ flexWrap: 'wrap' }}>
               <span className="k">{t('set.tailscaleState')}</span>
-              <span className="v" style={{ color: ts?.installed ? (ts.running ? '#8FBF6A' : '#E6BF6E') : ts ? '#E08A78' : 'var(--ink-3)' }}>
-                {ts ? `${ts.installed ? (ts.running ? 'Running' : 'Stopped') : t('rem.tsNotInstalled')}${ts.dns_name ? ` · ${ts.dns_name}` : ''}${ts.detail ? ` · ${ts.detail}` : ''}` : '—'}
+              <span className="v" style={{ minWidth: 200, color: ts?.installed ? (updates?.tailscale.update_available ? '#E6BF6E' : ts.running ? '#8FBF6A' : '#E6BF6E') : ts ? '#E08A78' : 'var(--ink-3)' }}>
+                {ts
+                  ? `${ts.installed ? (ts.running ? 'Running' : 'Stopped') : t('rem.tsNotInstalled')}${ts.version ? ` · ${ts.version}` : ''}${ts.dns_name ? ` · ${ts.dns_name}` : ''}${ts.detail ? ` · ${ts.detail}` : ''}${updates?.tailscale.update_available ? ` · ${t('upd.available', { latest: updates.tailscale.latest ?? '' })}` : ''}`
+                  : '—'}
               </span>
               {ts && !ts.installed && (
                 <button className="btn amber" disabled={installingTs} onClick={installTs} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
                   {installingTs ? t('rem.installing') : t('rem.installBtn')}
+                </button>
+              )}
+              {ts?.installed && updates?.tailscale.update_available && (
+                <button className="btn amber" disabled={installingTs} onClick={installTs} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                  {installingTs ? t('upd.updating') : t('upd.update')}
                 </button>
               )}
             </div>
