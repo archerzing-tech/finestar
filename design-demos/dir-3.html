@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>FineStar · 方向三 观测周刊</title>
+<style>
+  *{ box-sizing:border-box; margin:0; padding:0; }
+  html,body{ height:100%; }
+  body{ background:#2A2723; color:#14130F; font-family:"PingFang SC","Helvetica Neue",sans-serif; -webkit-font-smoothing:antialiased; overflow:hidden; }
+  :root{
+    --paper:#FBFAF5; --ink:#14130F; --ink-2:#4E4A3F; --ink-3:#7A7466;
+    --rule:#14130F; --rule-2:#C9C3B2; --yellow:#FFE94A; --red:#B33A28; --blue:#2C4C8B;
+    --serif:"Songti SC","STSong",serif; --cond:"Avenir Next Condensed","DIN Condensed","Helvetica Neue",sans-serif;
+  }
+  .app{ height:872px; display:flex; flex-direction:column; background:var(--paper); position:relative; }
+
+  /* masthead */
+  .mast{ height:66px; flex:0 0 66px; display:flex; align-items:flex-end; gap:20px; padding:0 30px 8px; border-bottom:3px solid var(--rule); position:relative; }
+  .mast::after{ content:""; position:absolute; left:30px; right:30px; bottom:-7px; height:1px; background:var(--rule); }
+  .logo{ display:flex; align-items:baseline; gap:10px; }
+  .logo svg{ align-self:center; }
+  .logo b{ font-family:var(--serif); font-weight:700; font-size:24px; letter-spacing:.06em; }
+  .logo span{ font-family:var(--cond); font-size:11px; letter-spacing:.22em; text-transform:uppercase; color:var(--ink-2); }
+  .mast .issue{ margin-left:auto; display:flex; align-items:baseline; gap:16px; font-family:var(--cond); font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-2); }
+  .mast .issue b{ color:var(--ink); font-weight:600; }
+
+  .body{ flex:1; display:flex; min-height:0; }
+
+  /* contents rail */
+  .toc{ width:170px; flex:0 0 170px; border-right:1px solid var(--rule); padding:14px 0 0 30px; display:flex; flex-direction:column; }
+  .toc .h{ font-family:var(--cond); font-size:10px; letter-spacing:.22em; text-transform:uppercase; color:var(--ink-3); margin-bottom:10px; }
+  .toc button{ display:flex; align-items:baseline; gap:9px; font:inherit; text-align:left; background:none; border:0; padding:6px 0; cursor:pointer; color:var(--ink-2); }
+  .toc button .n{ font-family:var(--cond); font-size:10px; letter-spacing:.1em; color:var(--ink-3); width:16px; }
+  .toc button .t{ font-family:var(--serif); font-size:14px; letter-spacing:.04em; }
+  .toc button:hover .t{ text-decoration:underline; text-underline-offset:3px; }
+  .toc button.on{ color:var(--ink); }
+  .toc button.on .t{ font-weight:700; }
+  .toc button.on .n{ color:var(--ink); }
+  .toc .meta{ margin-top:auto; padding-bottom:14px; font-size:11px; line-height:1.8; color:var(--ink-3); border-top:1px solid var(--rule-2); padding-top:10px; margin-right:18px; }
+  .toc .meta b{ display:block; color:var(--ink); font-weight:600; font-size:12px; margin-bottom:2px; }
+
+  main{ flex:1; min-width:0; display:flex; flex-direction:column; }
+  .screen{ display:none; flex-direction:column; height:100%; padding:12px 30px 0; }
+  .screen.on{ display:flex; }
+
+  /* kicker + headline */
+  .kicker{ display:flex; align-items:center; gap:10px; font-family:var(--cond); font-size:10px; letter-spacing:.2em; text-transform:uppercase; color:var(--ink-2); }
+  .kicker .swatch{ width:16px; height:8px; background:var(--ink); }
+  .kicker .r{ margin-left:auto; display:flex; gap:14px; }
+  .kicker button{ font:inherit; font-family:var(--cond); font-size:10px; letter-spacing:.16em; text-transform:uppercase; background:none; border:0; color:var(--ink-3); cursor:pointer; padding:2px 0; border-bottom:1px solid transparent; }
+  .kicker button.on{ color:var(--ink); border-bottom-color:var(--ink); }
+  h1.head{ font-family:var(--serif); font-weight:700; font-size:44px; line-height:1.12; letter-spacing:-.01em; margin-top:8px; }
+  h1.head mark{ background:linear-gradient(180deg,transparent 12%,var(--yellow) 12%,var(--yellow) 88%,transparent 88%); color:inherit; padding:0 3px; }
+  .deck{ font-size:13px; line-height:1.65; color:var(--ink-2); margin-top:7px; max-width:820px; }
+  .deck b{ color:var(--ink); font-weight:600; }
+
+  /* spread */
+  .spread{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:0; margin-top:12px; border-top:1px solid var(--rule); }
+  .band3{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:0; margin-top:14px; border-top:2px solid var(--rule); }
+  .band3 .b{ padding:8px 20px 0 0; border-right:1px solid var(--rule-2); }
+  .band3 .b + .b{ padding-left:20px; }
+  .band3 .b:last-child{ border-right:0; padding-right:0; }
+  .band3 .row2{ display:flex; align-items:center; gap:9px; font-family:var(--cond); font-size:11px; letter-spacing:.05em; margin-bottom:5px; }
+  .band3 .row2 .n{ width:74px; text-transform:uppercase; }
+  .band3 .row2 .t{ flex:1; height:10px; background:#EDEAE0; position:relative; }
+  .band3 .row2 .t i{ position:absolute; left:0; top:0; bottom:0; background:var(--ink); }
+  .band3 .row2 b{ width:38px; text-align:right; }
+  .tokbar{ display:flex; height:16px; border:2px solid var(--ink); margin-bottom:6px; }
+  .tokbar i{ display:block; height:100%; }
+  .kv{ display:flex; gap:22px; font-family:var(--cond); font-size:11px; letter-spacing:.06em; }
+  .kv div span{ display:block; font-size:9px; letter-spacing:.14em; color:var(--ink-3); text-transform:uppercase; }
+  .col{ padding:10px 20px 0 0; border-right:1px solid var(--rule-2); min-width:0; }
+  .col + .col{ padding-left:20px; }
+  .col:last-child{ border-right:0; padding-right:0; }
+  .ch{ display:flex; align-items:baseline; gap:8px; border-bottom:2px solid var(--rule); padding-bottom:5px; margin-bottom:8px; }
+  .ch h2{ font-family:var(--cond); font-size:12px; letter-spacing:.18em; text-transform:uppercase; font-weight:600; }
+  .ch .no{ font-family:var(--serif); font-size:12px; color:var(--ink-3); }
+  .ch .r{ margin-left:auto; font-family:var(--cond); font-size:10px; letter-spacing:.1em; color:var(--ink-3); }
+
+  /* 3x3 numbers */
+  .nums{ display:grid; grid-template-columns:1fr 1fr 1fr; border-top:2px solid var(--rule); border-left:2px solid var(--rule); }
+  .nums .c{ border-right:2px solid var(--rule); border-bottom:2px solid var(--rule); padding:7px 8px 6px; min-height:62px; }
+  .nums .k{ font-family:var(--cond); font-size:9px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-2); }
+  .nums .v{ font-family:var(--cond); font-weight:700; font-size:22px; line-height:1.1; margin-top:2px; }
+  .nums .v small{ font-size:10px; font-weight:400; color:var(--ink-2); margin-left:2px; }
+  .nums .s{ font-size:10px; color:var(--ink-3); margin-top:1px; }
+  .nums .c.y{ background:var(--yellow); }
+  .nums .c.d{ background:var(--ink); color:var(--paper); }
+  .nums .c.d .k,.nums .c.d .s{ color:#BDB8AA; }
+  .hand{ font-family:var(--serif); font-style:italic; font-size:12px; color:var(--red); transform:rotate(-1.6deg); display:inline-block; margin-top:7px; }
+  .hand.b{ color:var(--blue); }
+  .hand::before{ content:""; display:inline-block; width:12px; height:1px; background:currentColor; vertical-align:middle; margin-right:5px; }
+  .caption{ font-size:11px; line-height:1.6; color:var(--ink-3); margin-top:8px; }
+  .caption b{ color:var(--ink-2); font-weight:600; }
+
+  /* heatmap */
+  .heat{ margin-top:2px; }
+  .heat .hours{ display:grid; grid-template-columns:34px repeat(24,1fr); gap:2px; font-family:var(--cond); font-size:8px; color:var(--ink-3); margin-bottom:3px; }
+  .heat .row{ display:grid; grid-template-columns:34px repeat(24,1fr); gap:2px; align-items:center; margin-bottom:2px; position:relative; }
+  .heat .row .d{ font-size:10px; color:var(--ink-2); font-family:var(--serif); }
+  .heat .row i{ height:11px; background:#EDEAE0; }
+  .heat .row i.l1{ background:#D8D3C2; } .heat .row i.l2{ background:#A9A28C; } .heat .row i.l3{ background:#6B6555; } .heat .row i.l4{ background:var(--ink); }
+  .heat .row.today .d{ font-weight:700; color:var(--ink); }
+  .heat .scale{ display:flex; align-items:center; gap:4px; font-family:var(--cond); font-size:9px; color:var(--ink-3); margin-top:6px; }
+  .heat .scale i{ width:11px; height:8px; }
+  .heat .todayline{ position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--red); }
+
+  /* route */
+  .route{ position:relative; margin:6px 0 2px; height:62px; }
+  .route .line{ position:absolute; left:14px; right:14px; top:16px; height:3px; background:var(--ink); }
+  .route .stop{ position:absolute; top:6px; width:22px; height:22px; border-radius:50%; background:var(--paper); border:3px solid var(--ink); display:flex; align-items:center; justify-content:center; font-family:var(--cond); font-size:10px; font-weight:700; }
+  .route .lab{ position:absolute; top:34px; font-size:10px; color:var(--ink-2); line-height:1.35; }
+  .route .lab b{ display:block; color:var(--ink); font-size:11px; font-weight:600; }
+  .route .branch{ position:absolute; left:0; right:0; top:16px; height:26px; border-top:2px dashed var(--rule-2); }
+
+  /* bars */
+  .sbars{ margin-top:4px; }
+  .sbar{ display:flex; align-items:center; gap:8px; margin-bottom:5px; font-family:var(--cond); font-size:11px; letter-spacing:.06em; }
+  .sbar .n{ width:58px; text-transform:uppercase; }
+  .sbar .t{ flex:1; height:12px; background:#EDEAE0; position:relative; }
+  .sbar .t i{ position:absolute; left:0; top:0; bottom:0; background:var(--ink); }
+  .sbar .t i.h{ background:repeating-linear-gradient(45deg,var(--ink) 0 2px,transparent 2px 5px); }
+  .sbar b{ width:34px; text-align:right; font-weight:600; }
+
+  /* bottom band */
+  .band{ margin-top:10px; border-top:2px solid var(--rule); display:grid; grid-template-columns:1.45fr 1fr; gap:0; }
+  .band .b{ padding:8px 20px 0 0; }
+  .band .b + .b{ border-left:1px solid var(--rule-2); padding-left:20px; padding-right:0; }
+  table.t{ width:100%; border-collapse:collapse; font-size:11px; }
+  table.t th{ font-family:var(--cond); font-size:9px; letter-spacing:.12em; text-transform:uppercase; text-align:left; color:var(--ink-3); padding:4px 6px 4px 0; border-bottom:1px solid var(--rule); font-weight:500; }
+  table.t td{ padding:6px 6px 6px 0; border-bottom:1px solid var(--rule-2); color:var(--ink-2); }
+  table.t td.n{ font-family:var(--cond); font-size:12px; color:var(--ink); }
+  table.t tr:last-child td{ border-bottom:0; }
+  .err{ display:flex; gap:9px; padding:6px 0; border-bottom:1px solid var(--rule-2); font-size:11px; align-items:baseline; }
+  .err:last-child{ border-bottom:0; }
+  .err .code{ font-family:var(--cond); font-weight:700; font-size:12px; color:var(--red); width:28px; flex:none; }
+  .err .m{ color:var(--ink-2); flex:1; }
+  .err .t2{ font-family:var(--cond); font-size:10px; color:var(--ink-3); }
+  .foot{ margin-top:auto; display:flex; align-items:center; gap:12px; border-top:1px solid var(--rule); padding:5px 0 6px; font-family:var(--cond); font-size:9px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-3); }
+  .foot .r{ margin-left:auto; }
+
+  /* overview */
+  .front{ display:grid; grid-template-columns:1.15fr .85fr; gap:0; flex:1; min-height:0; margin-top:10px; border-top:1px solid var(--rule); }
+  .front .l{ padding:12px 24px 0 0; border-right:1px solid var(--rule-2); }
+  .front .r{ padding:12px 0 0 24px; }
+  .stamp{ display:inline-block; white-space:nowrap; border:3px solid var(--ink); padding:6px 14px; font-family:var(--serif); font-weight:700; font-size:26px; letter-spacing:.08em; transform:rotate(-2deg); }
+  .addr{ margin-top:14px; }
+  .addr .row{ display:flex; align-items:baseline; gap:12px; padding:8px 0; border-bottom:1px solid var(--rule-2); }
+  .addr .k{ font-family:var(--cond); font-size:10px; letter-spacing:.14em; text-transform:uppercase; width:56px; color:var(--ink-3); }
+  .addr code{ font-family:"SF Mono",Menlo,monospace; font-size:12px; color:var(--ink); }
+  .addr .b{ font-family:var(--cond); font-size:9px; letter-spacing:.1em; border:1px solid var(--rule); padding:0 3px; color:var(--ink-2); }
+  .datanums{ display:grid; grid-template-columns:1fr 1fr; border-top:2px solid var(--rule); border-left:2px solid var(--rule); margin-top:12px; }
+  .datanums .c{ border-right:2px solid var(--rule); border-bottom:2px solid var(--rule); padding:7px 9px; }
+  .datanums .k{ font-family:var(--cond); font-size:9px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-2); }
+  .datanums .v{ font-family:var(--cond); font-weight:700; font-size:20px; }
+  .datanums .v small{ font-size:10px; color:var(--ink-2); font-weight:400; }
+
+  /* activity */
+  .ledger{ margin-top:8px; border-top:2px solid var(--rule); }
+  .lrow{ display:flex; gap:14px; padding:7px 0; border-bottom:1px solid var(--rule-2); font-size:11px; align-items:baseline; }
+  .lrow .t{ font-family:var(--cond); font-size:12px; width:52px; flex:none; }
+  .lrow .lv{ font-family:var(--cond); font-size:9px; letter-spacing:.12em; width:42px; flex:none; color:var(--ink-3); }
+  .lrow .lv.e{ color:var(--red); }
+  .lrow .c{ font-family:var(--cond); font-size:9px; letter-spacing:.1em; width:74px; flex:none; color:var(--ink-3); text-transform:uppercase; }
+  .lrow .ev{ font-family:"SF Mono",Menlo,monospace; font-size:10px; width:186px; flex:none; }
+  .lrow .m{ flex:1; color:var(--ink-2); }
+  .lrow .id{ font-family:"SF Mono",Menlo,monospace; font-size:9px; color:var(--ink-3); }
+  .tabs{ display:flex; gap:16px; margin-top:6px; }
+  .tabs button{ font-family:var(--cond); font-size:10px; letter-spacing:.16em; text-transform:uppercase; background:none; border:0; border-bottom:1px solid transparent; padding:2px 0 4px; color:var(--ink-3); cursor:pointer; }
+  .tabs button.on{ color:var(--ink); border-bottom-color:var(--ink); }
+
+  /* 模型 */
+  .md-grid{ display:grid; grid-template-columns:1.5fr 1fr; gap:0; margin-top:11px; border-top:2px solid var(--rule); }
+  .md-grid > .c{ padding:9px 22px 0 0; border-right:1px solid var(--rule-2); min-width:0; }
+  .md-grid > .c + .c{ padding-left:22px; padding-right:0; border-right:0; }
+  .md-row{ display:flex; gap:11px; align-items:flex-start; padding:8px 0 7px; border-bottom:1px solid var(--rule-2); }
+  .md-row:last-child{ border-bottom:0; }
+  .md-row .no{ font-family:var(--cond); font-size:9px; letter-spacing:.1em; color:var(--ink-3); width:15px; flex:none; padding-top:3px; }
+  .md-row .tag{ font-family:var(--cond); font-size:9px; letter-spacing:.1em; border:1px solid var(--rule); padding:1px 4px; flex:none; margin-top:2px; white-space:nowrap; }
+  .md-row .tag.r{ background:var(--ink); border-color:var(--ink); color:var(--paper); }
+  .md-row .tag.u{ border-color:var(--blue); color:var(--blue); }
+  .md-row .tag.t{ border-color:var(--red); color:var(--red); }
+  .md-row .b{ flex:1; min-width:0; }
+  .md-row .nm{ font-family:var(--serif); font-size:14px; font-weight:700; letter-spacing:.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .md-row .sp{ font-family:var(--cond); font-size:10px; letter-spacing:.05em; color:var(--ink-3); margin-top:2px; }
+  .md-row .cp{ font-family:var(--cond); font-size:10px; letter-spacing:.05em; color:var(--ink-2); margin-top:2px; }
+  .md-row .rt{ width:94px; flex:none; text-align:right; }
+  .md-row .sz{ font-family:var(--cond); font-weight:700; font-size:17px; line-height:1.1; }
+  .md-row .sz small{ font-weight:400; font-size:9px; color:var(--ink-2); margin-left:2px; letter-spacing:.04em; }
+  .md-row .go{ font-family:var(--cond); font-size:9px; letter-spacing:.12em; text-transform:uppercase; background:none; border:1px solid var(--rule); padding:1px 6px; margin-top:4px; cursor:pointer; color:var(--ink); }
+  .md-row .go:hover{ background:var(--ink); color:var(--paper); }
+  .md-row .go.off{ border-color:var(--rule-2); color:var(--ink-3); cursor:default; background:none; }
+
+  .dlbig{ display:flex; align-items:flex-end; gap:12px; margin-top:2px; }
+  .dlbig .pc{ font-family:var(--cond); font-weight:700; font-size:46px; line-height:.95; letter-spacing:-.01em; }
+  .dlbig .pc small{ font-size:14px; font-weight:400; color:var(--ink-2); }
+  .dlbig .meta{ font-family:var(--cond); font-size:10px; letter-spacing:.06em; color:var(--ink-2); line-height:1.6; padding-bottom:5px; }
+  .ticks{ display:flex; gap:2px; height:16px; margin:8px 0 5px; }
+  .ticks i{ flex:1; background:#EDEAE0; }
+  .ticks i.on{ background:var(--ink); }
+  .ticks i.part{ background:repeating-linear-gradient(90deg,var(--ink) 0 2px,#EDEAE0 2px 4px); }
+  .dlacts{ display:flex; gap:14px; font-family:var(--cond); font-size:9px; letter-spacing:.14em; text-transform:uppercase; }
+  .dlacts button{ font:inherit; background:none; border:0; border-bottom:1px solid var(--ink); color:var(--ink); padding:1px 0 2px; cursor:pointer; }
+
+  .mbar{ display:flex; align-items:center; gap:9px; font-family:var(--cond); font-size:10px; letter-spacing:.06em; margin-bottom:4px; }
+  .mbar .n{ width:38px; }
+  .mbar .t{ flex:1; height:9px; background:#EDEAE0; position:relative; }
+  .mbar .t i{ position:absolute; top:0; bottom:0; left:0; background:#A9A28C; }
+  .mbar b{ width:38px; text-align:right; font-weight:600; }
+  .mbar.on .n{ font-weight:700; }
+  .mbar.on .t i{ background:var(--ink); }
+  .mdkv{ display:flex; gap:8px; font-family:var(--cond); font-size:10px; letter-spacing:.05em; padding:3px 0; color:var(--ink-2); }
+  .mdkv .k{ width:44px; flex:none; color:var(--ink-3); font-size:9px; letter-spacing:.12em; text-transform:uppercase; }
+  .disk2{ display:flex; height:14px; border:1.5px solid var(--rule); margin:5px 0 5px; }
+  .disk2 i{ height:100%; }
+  .disk2 .u{ background:var(--ink); }
+  .disk2 .o{ background:repeating-linear-gradient(45deg,var(--ink) 0 2px,transparent 2px 5px); }
+  .disk2 .d{ background:var(--yellow); border-left:1px solid var(--rule); border-right:1px solid var(--rule); }
+  table.t.tbl-m th, table.t.tbl-m td{ padding-right:14px; }
+  table.t.tbl-m th:nth-child(3), table.t.tbl-m td:nth-child(3){ width:82px; text-align:left; }
+  table.t.tbl-m th:nth-child(4), table.t.tbl-m td:nth-child(4){ width:76px; }
+  table.t.tbl-m th:nth-child(5), table.t.tbl-m td:nth-child(5){ width:74px; }
+  .toast{ position:fixed; left:50%; bottom:44px; transform:translateX(-50%) translateY(6px); opacity:0; background:#14130F; color:#FBFAF5;
+    font-size:12px; padding:8px 14px; pointer-events:none; transition:.18s; }
+  .toast.on{ opacity:1; transform:translateX(-50%) translateY(0); }
+  button:focus-visible, a:focus-visible{ outline:2px solid var(--blue); outline-offset:2px; }
+
+  .strip{ height:28px; display:flex; align-items:center; gap:14px; padding:0 16px; background:#1B1916; border-top:1px solid #3A362F;
+    font-size:11px; color:#8C8678; }
+  .strip b{ color:#E6E1D4; font-weight:500; } .strip .sep{ color:#4A463E; }
+  .strip a{ color:#8C8678; text-decoration:none; padding:2px 6px; border:1px solid #3A362F; }
+  .strip a.on{ color:#FBFAF5; border-color:#6B6555; }
+  .strip .right{ margin-left:auto; font-family:var(--cond); letter-spacing:.1em; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="mast">
+    <div class="logo">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .8 9.5 6.5 15.2 8 9.5 9.5 8 15.2 6.5 9.5.8 8 6.5 6.5Z" fill="#14130F"/></svg>
+      <b>FineStar 观测周刊</b><span>The Local Inference Review</span>
+    </div>
+    <div class="issue"><span>第 <b>51</b> 周</span><span>2026.12.16</span><span>主机 <b>studio-mac</b></span><span>GMT+8</span></div>
+  </div>
+
+  <div class="body">
+    <nav class="toc" aria-label="本期目录">
+      <div class="h">本期目录 / Contents</div>
+      <button data-go="overview"><span class="n">01</span><span class="t">总览</span></button>
+      <button data-go="board" class="on"><span class="n">02</span><span class="t">看板</span></button>
+      <button data-go="models"><span class="n">03</span><span class="t">模型</span></button>
+      <button data-go="remote"><span class="n">04</span><span class="t">远程访问</span></button>
+      <button data-go="connect"><span class="n">05</span><span class="t">连接</span></button>
+      <button data-go="activity"><span class="n">06</span><span class="t">活动</span></button>
+      <button data-go="settings"><span class="n">07</span><span class="t">设置</span></button>
+      <div class="meta">
+        <b>服务运行中</b>
+        qwen3.8-flash-next<br>
+        6h 12m · 无需密钥<br>
+        远程入口 Serve · 已发布
+      </div>
+    </nav>
+
+    <main>
+      <!-- 看板 -->
+      <section class="screen on" id="screen-board">
+        <div class="kicker">
+          <span class="swatch"></span><span>统计 · 今日</span>
+          <div class="r" id="rangeTabs">
+            <button class="on" data-toast="本原型只演示「今日」，其余范围在完整版里有独立数据集">今日</button>
+            <button data-toast="本原型只演示「今日」，其余范围在完整版里有独立数据集">24 小时</button>
+            <button data-toast="本原型只演示「今日」，其余范围在完整版里有独立数据集">7 天</button>
+            <button data-toast="本原型只演示「今日」，其余范围在完整版里有独立数据集">30 天</button>
+            <button data-toast="导出 CSV / JSON，仅元数据与聚合">导出</button>
+          </div>
+        </div>
+
+        <h1 class="head">这一周，<mark>1,284</mark> 次调用</h1>
+        <div class="deck">本机 <b>62%</b>，Tailscale 私网 <b>38%</b>；Token <b>2.4M</b>，其中 <b>3%</b> 为估算。23 次失败集中在一个 400 参数错误上；两次降级，均已恢复。公网入口未开启，因此本期没有公网流量。</div>
+
+        <div class="spread">
+          <div class="col">
+            <div class="ch"><span class="no">Ⅰ</span><h2>本周数字</h2><div class="r">示例数据</div></div>
+            <div class="nums">
+              <div class="c"><div class="k">请求</div><div class="v">1,284</div><div class="s">成功 1,261</div></div>
+              <div class="c y"><div class="k">解码</div><div class="v">41.2<small>tok/s</small></div><div class="s">并发 1 / 4</div></div>
+              <div class="c"><div class="k">会话</div><div class="v">37</div><div class="s">较昨日 +6</div></div>
+              <div class="c"><div class="k">Token</div><div class="v">2.4<small>M</small></div><div class="s">入 2.0 · 出 0.4</div></div>
+              <div class="c d"><div class="k">可用率</div><div class="v">99.8<small>%</small></div><div class="s">2 次降级</div></div>
+              <div class="c"><div class="k">首字 P95</div><div class="v">1.1<small>s</small></div><div class="s">P50 0.8s</div></div>
+              <div class="c"><div class="k">网络出</div><div class="v">8.4<small>GB</small></div><div class="s">入 1.2 GB</div></div>
+              <div class="c"><div class="k">活跃连接</div><div class="v">2</div><div class="s">流 1</div></div>
+              <div class="c"><div class="k">估算占比</div><div class="v">3<small>%</small></div><div class="s">上游无 usage</div></div>
+            </div>
+            <span class="hand">周二晚上最忙，18–21 点占全天三成</span>
+            <div class="caption"><b>口径：</b>请求数只算 Chat / Responses / Messages，模型列表探测（14 次）单列。Token 优先用上游 usage，缺失才估算，估算值不与精确值混算。</div>
+          </div>
+
+          <div class="col">
+            <div class="ch"><span class="no">Ⅱ</span><h2>本周节律</h2><div class="r">24 × 7 · 每格 1 小时</div></div>
+            <div class="heat" id="heat">
+              <div class="hours"><span></span><span>0</span><span></span><span></span><span></span><span>4</span><span></span><span></span><span></span><span>8</span><span></span><span></span><span></span><span>12</span><span></span><span></span><span></span><span>16</span><span></span><span></span><span></span><span>20</span><span></span><span></span><span>24</span></div>
+            </div>
+            <div class="heat scale" style="margin-top:2px">
+              <span style="font-family:var(--serif);font-size:10px">少</span>
+              <i style="background:#EDEAE0"></i><i style="background:#D8D3C2"></i><i style="background:#A9A28C"></i><i style="background:#6B6555"></i><i style="background:var(--ink)"></i>
+              <span style="font-family:var(--serif);font-size:10px">多</span>
+              <span style="margin-left:auto;font-family:var(--serif);font-size:10px">红框 = 今天 14:00</span>
+            </div>
+            <span class="hand b">午后到午夜是高峰，凌晨几乎空着</span>
+            <div class="caption">横轴是一天 24 小时，纵轴是周一到周日；颜色越深请求越多。这个图能看出「什么时候该关掉模型省电」。</div>
+
+            <div class="ch" style="margin-top:12px"><span class="no">Ⅲ</span><h2>来源构成</h2><div class="r">不含公网</div></div>
+            <div class="sbars">
+              <div class="sbar"><span class="n">本机</span><span class="t"><i style="width:62%"></i></span><b>62%</b></div>
+              <div class="sbar"><span class="n">Tailscale</span><span class="t"><i style="width:38%"></i></span><b>38%</b></div>
+              <div class="sbar"><span class="n">公网</span><span class="t" style="background:repeating-linear-gradient(45deg,#EDEAE0 0 3px,#F7F5ED 3px 6px)"><i class="h" style="width:0"></i></span><b style="color:var(--ink-3)">未开</b></div>
+            </div>
+            <div class="caption">Funnel 默认关闭。开启后这一行才会出现公网数据，并用斜纹标出公网入口。</div>
+          </div>
+
+          <div class="col">
+            <div class="ch"><span class="no">Ⅳ</span><h2>请求路径</h2><div class="r">全部正常</div></div>
+            <div class="route">
+              <div class="line"></div>
+              <div class="stop" style="left:2px">1</div>
+              <div class="lab" style="left:0"><b>客户端</b>codex · claude · curl</div>
+              <div class="stop" style="left:calc(50% - 11px)">2</div>
+              <div class="lab" style="left:calc(50% - 44px)"><b>FineGateway</b>127.0.0.1:18400</div>
+              <div class="stop" style="right:2px">3</div>
+              <div class="lab" style="right:0;text-align:right"><b>Strata</b>127.0.0.1:51283</div>
+            </div>
+            <div class="caption" style="border-top:1px solid var(--rule-2);padding-top:6px">远程设备不直接连 Strata：Tailscale 只把 18400 暴露给 tailnet，管理接口不出本机。</div>
+
+            <div class="ch" style="margin-top:12px"><span class="no">Ⅴ</span><h2>会话与勘误</h2><div class="r">最近 3 条 · 错误 23</div></div>
+            <table class="t">
+              <thead><tr><th>时间</th><th>客户端</th><th>来源</th><th style="text-align:right">Token</th></tr></thead>
+              <tbody>
+                <tr><td class="n">14:32</td><td>codex-4f2a</td><td>本机</td><td class="n" style="text-align:right">18.4k</td></tr>
+                <tr><td class="n">14:18</td><td>claude-9c1e</td><td>Tailscale</td><td class="n" style="text-align:right">6.1k</td></tr>
+                <tr><td class="n">13:57</td><td>openai-77b0</td><td>本机</td><td class="n" style="text-align:right">312</td></tr>
+              </tbody>
+            </table>
+            <div class="err" style="margin-top:4px"><span class="code">502</span><span class="m">Strata 流中断，已记录上游错误</span><span class="t2">14:31 × 1</span></div>
+            <div class="err"><span class="code">400</span><span class="m">messages 为空，客户端参数问题</span><span class="t2">14:22 × 18</span></div>
+            <span class="hand">参数错误占失败的大头</span>
+          </div>
+        </div>
+
+        <div class="band3">
+          <div class="b">
+            <div class="ch" style="margin-bottom:6px"><h2>端点分布</h2><div class="r">生成请求 1,270</div></div>
+            <div class="row2"><span class="n">Chat</span><span class="t"><i style="width:88%"></i></span><b>88%</b></div>
+            <div class="row2"><span class="n">Messages</span><span class="t"><i style="width:9%"></i></span><b>9%</b></div>
+            <div class="row2"><span class="n">Responses</span><span class="t"><i style="width:3%"></i></span><b>3%</b></div>
+            <div class="caption">模型 qwen3.8-flash-next 占 100%。模型列表探测 14 次不在这张图里。</div>
+          </div>
+          <div class="b">
+            <div class="ch" style="margin-bottom:6px"><h2>Token 构成</h2><div class="r">合计 2.4M</div></div>
+            <div class="tokbar"><i style="width:83%;background:var(--ink)"></i><i style="width:14%;background:#8C8574"></i><i style="width:3%;background:var(--yellow)"></i></div>
+            <div class="kv"><div><span>输入</span>2.0M</div><div><span>输出</span>0.4M</div><div><span>估算</span>3%</div></div>
+            <div class="caption">黄色段是上游没有返回 usage、由分词器估算的部分。估算值单独计数，不和精确值混在一起。</div>
+          </div>
+          <div class="b">
+            <div class="ch" style="margin-bottom:6px"><h2>网络与并发</h2><div class="r">仅网关</div></div>
+            <div class="kv" style="gap:26px">
+              <div><span>入站累计</span>1.2 GB</div>
+              <div><span>出站累计</span>8.4 GB</div>
+              <div><span>当前速率</span>4.8 MB/s</div>
+              <div><span>活跃</span>2 连接 / 1 流</div>
+            </div>
+            <div class="caption">只统计经过 FineGateway 的流量，不冒充整机或整个 tailnet 的流量。</div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <span>FineStar · 本地推理观测</span>
+          <span>数据来自 FineGateway 与本机采样，不含提示词与回答</span>
+          <span class="r">02 / 07</span>
+        </div>
+      </section>
+
+      <!-- 总览 -->
+      <section class="screen" id="screen-overview">
+        <div class="kicker"><span class="swatch"></span><span>本期头条 · 服务现状</span><div class="r"><span>01 / 07</span></div></div>
+        <div class="front">
+          <div class="l">
+            <div style="display:flex; align-items:flex-start; gap:22px">
+              <div class="stamp">运行中</div>
+              <div style="padding-top:2px">
+                <h1 class="head" style="font-size:30px;margin-top:0">模型已加载 4 小时 33 分</h1>
+                <div class="deck" style="margin-top:6px">qwen3.8-flash-next · Strata 0.2.32 · Metal 引擎。本机与 Tailscale 私网同时可用，API Key 未启用，公网入口未开启。</div>
+              </div>
+            </div>
+
+            <div class="addr">
+              <div class="row"><span class="k">本机</span><code>http://127.0.0.1:18400/v1</code><span class="b">OpenAI</span><span class="b">Anthropic</span></div>
+              <div class="row"><span class="k">私网</span><code>https://studio-mac.otter-mesh.ts.net/v1</code><span class="b">Serve</span></div>
+              <div class="row"><span class="k">回退</span><code>http://100.101.102.103:18400/v1</code><span class="b">100.x</span></div>
+              <div class="row"><span class="k">API Key</span><span style="font-size:12px">无需密钥</span><span class="b" style="cursor:pointer" data-toast="在设置中开启 API Key">开启</span></div>
+            </div>
+
+            <div class="ch" style="margin-top:16px"><h2>链路</h2><div class="r">本机不经过 Tailscale</div></div>
+            <div class="route" style="height:70px">
+              <div class="line"></div>
+              <div class="stop" style="left:2px">1</div><div class="lab" style="left:0"><b>客户端</b>本机 / 远程</div>
+              <div class="stop" style="left:34%">2</div><div class="lab" style="left:calc(34% - 26px)"><b>Gateway</b>18400</div>
+              <div class="stop" style="left:66%">3</div><div class="lab" style="left:calc(66% - 20px)"><b>Strata</b>51283</div>
+              <div class="stop" style="right:2px;border-style:dashed">4</div><div class="lab" style="right:0;text-align:right"><b>Tailscale</b>Serve 443</div>
+            </div>
+
+            <div class="ch" style="margin-top:10px"><h2>近 24 小时节律</h2><div class="r">每 30 分钟 · 峰值 19:30</div></div>
+            <svg id="rhythm" width="100%" height="86" viewBox="0 0 620 86" preserveAspectRatio="none" aria-label="今日每半小时请求量柱状图，峰值在 19:30 附近">
+              <line x1="0" y1="0" x2="620" y2="0" stroke="#C9C3B2"/>
+              <line x1="0" y1="43" x2="620" y2="43" stroke="#E2DDCE"/>
+              <line x1="0" y1="85" x2="620" y2="85" stroke="#14130F"/>
+            </svg>
+            <div style="display:flex;justify-content:space-between;font-family:var(--cond);font-size:9px;letter-spacing:.08em;color:var(--ink-3);margin-top:2px">
+              <span>14:30</span><span>18</span><span>22</span><span>02</span><span>06</span><span>10</span><span>14:30</span>
+            </div>
+            <div class="caption" style="margin-top:6px"><b>读法：</b>最后一根红色柱子是现在（14:30）。过去 24 小时里 19:30 前后最忙，凌晨几乎没有请求，这也是关闭模型省电的窗口。</div>
+
+            <div class="ch" style="margin-top:12px"><h2>观察笔记</h2><div class="r">编辑室</div></div>
+            <div style="font-size:12px;line-height:1.85;color:var(--ink-2)">
+              <div>① 23 次失败里 18 次是同一个参数错误，客户端把 <span style="font-family:'SF Mono',monospace;font-size:11px">messages</span> 发成了空数组。</div>
+              <div>② 两次降级（上游流中断、模型加载中）都在 30 秒内自愈，没有影响后续请求。</div>
+              <div>③ 公网入口从安装到现在一直是关闭状态，来源只有本机与私网。</div>
+            </div>
+            <span class="hand b">参数错误是客户端的事，不是服务的事</span>
+          </div>
+
+          <div class="r">
+            <div class="ch"><h2>资源</h2><div class="r">5 秒采样</div></div>
+            <div class="datanums">
+              <div class="c"><div class="k">GPU</div><div class="v">62<small>%</small></div></div>
+              <div class="c"><div class="k">统一内存</div><div class="v">6.8<small> / 16 GB</small></div></div>
+              <div class="c"><div class="k">槽位</div><div class="v">1<small> / 4</small></div></div>
+              <div class="c"><div class="k">上下文</div><div class="v">8.2<small>k tok</small></div></div>
+            </div>
+            <span class="hand">显存还有余量，可以开第二个槽</span>
+
+            <div class="ch" style="margin-top:14px"><h2>最近请求</h2><div class="r">不含正文</div></div>
+            <table class="t">
+              <thead><tr><th>时间</th><th>端点</th><th>状态</th><th>耗时</th><th style="text-align:right">Token</th></tr></thead>
+              <tbody>
+                <tr><td class="n">14:32:05</td><td>/v1/chat/completions</td><td class="n">200</td><td class="n">2.1s</td><td class="n" style="text-align:right">1.2k / 860</td></tr>
+                <tr><td class="n">14:31:58</td><td>/v1/chat/completions</td><td class="n" style="color:var(--red)">502</td><td class="n">8.4s</td><td class="n" style="text-align:right">3.8k / 2.4k</td></tr>
+                <tr><td class="n">14:31:40</td><td>/v1/messages</td><td class="n">200</td><td class="n">5.2s</td><td class="n" style="text-align:right">2.1k / 1.1k</td></tr>
+                <tr><td class="n">14:30:57</td><td>/v1/models</td><td class="n">200</td><td class="n">12ms</td><td class="n" style="text-align:right">—</td></tr>
+                <tr><td class="n">14:30:12</td><td>/v1/responses</td><td class="n" style="color:var(--red)">503</td><td class="n">0.3s</td><td class="n" style="text-align:right">642 / 0</td></tr>
+              </tbody>
+            </table>
+
+            <div class="ch" style="margin-top:14px"><h2>日志摘录</h2><div class="r">全部 6 类来源</div></div>
+            <div class="lrow" style="padding:5px 0"><span class="t">14:31:58</span><span class="lv e">ERROR</span><span class="c">strata</span><span class="ev">STRATA_STREAM_ABORTED</span></div>
+            <div class="lrow" style="padding:5px 0"><span class="t">14:31:40</span><span class="lv">WARN</span><span class="c">tailscale</span><span class="ev">TS_ENTRY_REBUILT</span></div>
+            <div class="lrow" style="padding:5px 0"><span class="t">14:30:12</span><span class="lv">INFO</span><span class="c">autostart</span><span class="ev">AUTOSTART_OK</span></div>
+            <div class="lrow" style="padding:5px 0"><span class="t">09:58:31</span><span class="lv">INFO</span><span class="c">strata</span><span class="ev">MODEL_LOADED</span></div>
+            <div class="caption" style="margin-top:6px">完整日志在 <b>活动 → 日志</b>；文件在 <b>~/Library/Logs/FineStar/</b>，保留 14 天，按来源分文件，写入前已脱敏。</div>
+            <span class="hand">每次启动有一个 run_id，能串起整条启动链</span>
+          </div>
+        </div>
+        <div class="foot"><span>FineStar · 本地推理观测</span><span>示例数据</span><span class="r">01 / 07</span></div>
+      </section>
+
+      <!-- 模型 -->
+      <section class="screen" id="screen-models">
+        <div class="kicker"><span class="swatch"></span><span>模型 · 本地选型与下载</span><div class="r"><span>03 / 07</span></div></div>
+        <h1 class="head" style="font-size:36px">这台机器，<mark>适合跑什么</mark></h1>
+        <div class="deck">推荐由硬件算出：统一内存 16 GB、当前可用 9.2 GB、磁盘 84 GB。每条都经 Strata 0.2.32 只读校验，附理由，不用自己猜量化与上下文。</div>
+
+        <div class="md-grid">
+          <div class="c">
+            <div class="ch"><h2>选型建议</h2><div class="no">01</div><div class="r">目录 2026.12.14 · 适配 v3 · 4 条</div></div>
+
+            <div class="md-row">
+              <span class="no">01</span><span class="tag r">推荐</span>
+              <div class="b">
+                <div class="nm">qwen3.8-coder-7b</div>
+                <div class="sp">7B · Q4_K_M · 32k · Apache-2.0</div>
+                <div class="cp">中文 / 代码 / 工具调用 · 预计占用 5.1 GB，余量 4.1 GB</div>
+              </div>
+              <div class="rt"><div class="sz">4.2<small>GB</small></div><button class="go" data-toast="开始下载 qwen3.8-coder-7b · 自动选源 · 可随时暂停">下载</button></div>
+            </div>
+
+            <div class="md-row">
+              <span class="no">02</span><span class="tag u">使用中</span>
+              <div class="b">
+                <div class="nm">qwen3.8-flash-next</div>
+                <div class="sp">4B · Q4_K_M · 32k · 当前服务</div>
+                <div class="cp">中文 / 通用 / 长上下文 · 已安装，正在被本机与私网调用</div>
+              </div>
+              <div class="rt"><div class="sz">2.8<small>GB</small></div><button class="go off">已安装</button></div>
+            </div>
+
+            <div class="md-row">
+              <span class="no">03</span><span class="tag">可运行</span>
+              <div class="b">
+                <div class="nm">llama-3.3-8b-instruct</div>
+                <div class="sp">8B · Q4_K_M · 8k · Llama 3.3 Community</div>
+                <div class="cp">英文 / 通用 · 预计占用 6.2 GB，余量 3.0 GB · 正在下载</div>
+              </div>
+              <div class="rt"><div class="sz">4.9<small>GB</small></div><button class="go" data-toast="已加入队列；当前任务完成后自动开始">加入队列</button></div>
+            </div>
+
+            <div class="md-row">
+              <span class="no">04</span><span class="tag t">紧张</span>
+              <div class="b">
+                <div class="nm">mistral-nemo-12b</div>
+                <div class="sp">12B · Q4_K_M · 128k · Apache-2.0</div>
+                <div class="cp">多语 / 长上下文 · 预计 8.8 GB，建议 24 GB 内存；可能变慢</div>
+              </div>
+              <div class="rt"><div class="sz">7.1<small>GB</small></div><button class="go" data-toast="可用内存不足，运行可能变慢；仍然可以下载">仍然下载</button></div>
+            </div>
+
+            <div class="caption" style="margin-top:7px"><b>排序依据：</b>预计占用 ≤ 可用内存 70% 且已验证；70–90% 为可运行；超过 90% 标为紧张。与引擎判定冲突时以引擎为准，并在条目上写明。</div>
+          </div>
+
+          <div class="c">
+            <div class="ch"><h2>正在下载</h2><div class="no">02</div><div class="r">队列 1 / 1</div></div>
+            <div style="font-family:var(--serif);font-size:15px;font-weight:700">llama-3.3-8b-instruct</div>
+            <div class="dlbig">
+              <div class="pc">62<small>%</small></div>
+              <div class="meta">2.9 / 4.9 GB<br>18.4 MB/s · 剩余 1m 48s<br>校验未开始</div>
+            </div>
+            <div class="ticks" id="mdTicks"></div>
+            <div class="dlacts"><button data-toast="已暂停；2.9 GB 分片保留，下次从断点继续">暂停</button><button data-toast="取消后保留分片，可随时继续">取消</button><button data-toast="下载完成后自动校验 SHA-256，再注册进模型库">校验规则</button></div>
+
+            <div class="ch" style="margin-top:14px"><h2>换源与代理</h2><div class="no">03</div><div class="r">自动</div></div>
+            <div class="mbar on"><span class="n">上海</span><span class="t"><i style="width:92%"></i></span><b>18 ms</b></div>
+            <div class="mbar"><span class="n">官方</span><span class="t"><i style="width:40%"></i></span><b>42 ms</b></div>
+            <div class="mbar"><span class="n">广州</span><span class="t"><i style="width:16%"></i></span><b>96 ms</b></div>
+            <div style="margin-top:7px">
+              <div class="mdkv"><span class="k">代理</span><span>跟随系统 · HTTP 127.0.0.1:7890</span></div>
+              <div class="mdkv"><span class="k">并发</span><span>4 分片（1–8）</span></div>
+              <div class="mdkv"><span class="k">限速</span><span>关闭</span></div>
+            </div>
+            <div class="caption">速度低于 2 MB/s 持续 30 秒，会提示换源；失败保留分片，换源不重下；代理失败可本次直连。</div>
+            <span class="hand">换源只换主机，文件与哈希仍来自清单</span>
+          </div>
+        </div>
+
+        <div class="band" style="margin-top:12px">
+          <div class="b">
+            <div class="ch"><h2>已安装</h2><div class="no">04</div><div class="r">切换模型需重启服务</div></div>
+            <table class="t tbl-m">
+              <thead><tr><th>模型</th><th>量化</th><th>体积</th><th>状态</th><th>最后使用</th><th style="text-align:right">操作</th></tr></thead>
+              <tbody>
+                <tr><td class="n">qwen3.8-flash-next</td><td class="n">Q4_K_M</td><td class="n">2.8 GB</td><td style="color:var(--blue)">使用中</td><td class="n">刚刚</td><td class="n" style="text-align:right">校验 · 详情</td></tr>
+                <tr><td class="n">bge-m3</td><td class="n">F16</td><td class="n">0.6 GB</td><td>就绪</td><td class="n">3 天前</td><td class="n" style="text-align:right">设为当前 · 删除</td></tr>
+              </tbody>
+            </table>
+            <div class="caption" style="margin-top:5px">删除默认只移除记录；删除受管文件要二次确认，显示路径与释放空间。</div>
+          </div>
+          <div class="b">
+            <div class="ch"><h2>磁盘</h2><div class="no">05</div><div class="r">已用 8.1 GB / 可用 84 GB</div></div>
+            <div class="disk2"><i class="u" style="width:42%"></i><i class="d" style="width:36%"></i><i class="o" style="width:22%"></i></div>
+            <div class="kv">
+              <div><span>模型</span>3.4 GB</div>
+              <div><span>下载中</span>2.9 GB</div>
+              <div><span>旧版本</span>1.8 GB</div>
+              <div><span>合计已用</span>8.1 GB</div>
+            </div>
+            <div class="caption" style="margin-top:7px">下载前检查总量 × 1.1 + 解压峰值；不足时先给出可清理的旧版本，而不是下到一半失败。</div>
+            <span class="hand b">旧版本留着回滚，清不清由你定</span>
+          </div>
+        </div>
+
+        <div class="foot"><span>FineStar · 观测周刊</span><span>示例数据</span><span class="r">03 / 07</span></div>
+      </section>
+
+      <!-- 活动 -->
+      <section class="screen" id="screen-activity">
+        <div class="kicker"><span class="swatch"></span><span>活动 · 记录与日志</span><div class="r"><span>06 / 07</span></div></div>
+        <h1 class="head" style="font-size:32px">今天发生了什么</h1>
+        <div class="deck">逐请求只记录元数据，不保存提示词与回答。日志按来源分开，事件码稳定，方便你在应用里搜，也方便把它复制给别人。</div>
+        <div class="tabs" id="actTabs"><button class="on" data-tab="req">请求</button><button data-tab="log">日志</button>
+          <span style="margin-left:auto;font-family:var(--cond);font-size:10px;letter-spacing:.12em;color:var(--ink-3)">保留 14 天 · 单文件 20 MB</span>
+        </div>
+
+        <div id="tab-req">
+          <div class="ledger">
+            <div class="lrow"><span class="t">14:32:05</span><span class="c">本机</span><span class="ev">/v1/chat/completions</span><span class="m">200 · 2.1s · 首字 0.78s · 流完成</span><span class="id">1,204 / 860 · 9f2c4a17</span></div>
+            <div class="lrow"><span class="t">14:31:58</span><span class="c">Tailscale</span><span class="ev">/v1/chat/completions</span><span class="m">502 · 8.4s · 首字 1.10s · 中断</span><span class="id">3,812 / 2,410 · 3a1d88b0</span></div>
+            <div class="lrow"><span class="t">14:31:40</span><span class="c">本机</span><span class="ev">/v1/messages</span><span class="m">200 · 5.2s · 首字 0.90s · 流完成</span><span class="id">2,106 / 1,142 · 7c05e2f1</span></div>
+            <div class="lrow"><span class="t">14:30:57</span><span class="c">本机</span><span class="ev">/v1/models</span><span class="m">200 · 12ms · 模型列表探测（不计入请求数）</span><span class="id">b41e0092</span></div>
+            <div class="lrow"><span class="t">14:30:12</span><span class="c">Tailscale</span><span class="ev">/v1/responses</span><span class="m">503 · 0.3s · 模型加载中，稍后重试</span><span class="id">642 / 0 · c88a3f10</span></div>
+            <div class="lrow"><span class="t">14:29:52</span><span class="c">本机</span><span class="ev">/v1/chat/completions</span><span class="m">200 · 3.4s · 首字 0.82s · 流完成</span><span class="id">1,880 / 1,120 · 5d21c8e3</span></div>
+            <div class="lrow"><span class="t">14:28:30</span><span class="c">Tailscale</span><span class="ev">/v1/chat/completions</span><span class="m">200 · 6.1s · 首字 1.42s · 流完成</span><span class="id">2,640 / 1,980 · 44ba70f9</span></div>
+            <div class="lrow"><span class="t">14:27:11</span><span class="c">本机</span><span class="ev">/v1/messages</span><span class="m">200 · 4.0s · 首字 0.95s · 流完成</span><span class="id">1,512 / 704 · a0c3e517</span></div>
+            <div class="lrow"><span class="t">14:25:48</span><span class="c">本机</span><span class="ev">/v1/chat/completions</span><span class="m">200 · 1.9s · 首字 0.71s · 流完成</span><span class="id">980 / 642 · 2f9b40ac</span></div>
+            <div class="lrow"><span class="t">14:24:02</span><span class="c">Tailscale</span><span class="ev">/v1/chat/completions</span><span class="m">200 · 7.6s · 首字 1.55s · 流完成</span><span class="id">3,204 / 2,106 · 8e17dd35</span></div>
+            <div class="lrow"><span class="t">14:22:19</span><span class="c">本机</span><span class="ev">/v1/chat/completions</span><span class="m">400 · 0.02s · messages 为空 · 未进入推理</span><span class="id">0 / 0 · 6c40ba91</span></div>
+            <div class="lrow"><span class="t">14:20:55</span><span class="c">本机</span><span class="ev">/v1/chat/completions</span><span class="m">200 · 2.6s · 首字 0.88s · 流完成</span><span class="id">1,340 / 912 · 1d7ae604</span></div>
+            <div class="lrow"><span class="t">14:18:33</span><span class="c">Tailscale</span><span class="ev">/v1/messages</span><span class="m">200 · 5.9s · 首字 1.31s · 流完成</span><span class="id">2,012 / 1,388 · 9b52ec80</span></div>
+            <div class="lrow"><span class="t">14:16:04</span><span class="c">本机</span><span class="ev">/v1/models</span><span class="m">200 · 11ms · 探测请求（不计入请求数）</span><span class="id">— · 71c9aa20</span></div>
+          </div>
+        </div>
+
+        <div id="tab-log" style="display:none">
+          <div class="ledger">
+            <div class="lrow"><span class="t">14:32:05</span><span class="lv">INFO</span><span class="c">gateway</span><span class="ev">REQUEST_OK</span><span class="m">200 /v1/chat/completions 2.1s</span><span class="id">req=9f2c</span></div>
+            <div class="lrow"><span class="t">14:31:58</span><span class="lv e">ERROR</span><span class="c">strata</span><span class="ev">STRATA_STREAM_ABORTED</span><span class="m">上游流中断，已取消请求</span><span class="id">run=3a1d</span></div>
+            <div class="lrow"><span class="t">14:31:40</span><span class="lv">WARN</span><span class="c">tailscale</span><span class="ev">TS_ENTRY_REBUILT</span><span class="m">Tailscale 版本变化，已重建入口</span><span class="id">run=3a1d</span></div>
+            <div class="lrow"><span class="t">14:30:12</span><span class="lv">INFO</span><span class="c">autostart</span><span class="ev">AUTOSTART_OK</span><span class="m">登录启动完成（应用 + 服务）1.8s</span><span class="id">run=3a1d</span></div>
+            <div class="lrow"><span class="t">14:29:47</span><span class="lv">INFO</span><span class="c">updater</span><span class="ev">RUNTIME_VERIFIED</span><span class="m">strata 0.2.32 能力清单已验证</span><span class="id">run=3a1d</span></div>
+            <div class="lrow"><span class="t">14:24:02</span><span class="lv">WARN</span><span class="c">gateway</span><span class="ev">TTFT_SLOW</span><span class="m">首字 1.55s 超过 1.2s 阈值，未中断</span><span class="id">req=8e17</span></div>
+            <div class="lrow"><span class="t">14:22:19</span><span class="lv">WARN</span><span class="c">gateway</span><span class="ev">BAD_REQUEST</span><span class="m">messages 为空，已返回 400</span><span class="id">req=6c40</span></div>
+            <div class="lrow"><span class="t">14:16:04</span><span class="lv">INFO</span><span class="c">tailscale</span><span class="ev">SERVE_OK</span><span class="m">入口 :443 指向 127.0.0.1:18401</span><span class="id">run=3a1d</span></div>
+            <div class="lrow"><span class="t">09:58:31</span><span class="lv">INFO</span><span class="c">strata</span><span class="ev">MODEL_LOADED</span><span class="m">qwen3.8-flash-next 加载 42.6s · 4.2 GB</span><span class="id">run=3a1d</span></div>
+            <div class="lrow"><span class="t">09:58:09</span><span class="lv">INFO</span><span class="c">app</span><span class="ev">APP_START</span><span class="m">FineStar 0.3.0 · 登录启动</span><span class="id">run=3a1d</span></div>
+          </div>
+        </div>
+        <div class="band3">
+          <div class="b">
+            <div class="ch" style="margin-bottom:6px"><h2>今日错误构成</h2><div class="r">23 次</div></div>
+            <div class="row2"><span class="n">400 参数</span><span class="t"><i style="width:78%;background:var(--red)"></i></span><b>18</b></div>
+            <div class="row2"><span class="n">503 加载</span><span class="t"><i style="width:17%;background:var(--red)"></i></span><b>4</b></div>
+            <div class="row2"><span class="n">502 流断</span><span class="t"><i style="width:5%;background:var(--red)"></i></span><b>1</b></div>
+            <div class="caption">18 次同一个参数错误，建议在客户端侧修；4 次 503 发生在模型加载窗口，属预期。</div>
+          </div>
+          <div class="b">
+            <div class="ch" style="margin-bottom:6px"><h2>日志来源</h2><div class="r">今日 2,148 行</div></div>
+            <div class="kv" style="gap:18px;flex-wrap:wrap">
+              <div><span>gateway</span>1,284</div>
+              <div><span>strata</span>612</div>
+              <div><span>tailscale</span>148</div>
+              <div><span>app</span>96</div>
+              <div><span>updater</span>6</div>
+              <div><span>autostart</span>2</div>
+            </div>
+            <div class="caption">每类来源一个文件，同一天可以按 run_id 串起来看。</div>
+          </div>
+          <div class="b">
+            <div class="ch" style="margin-bottom:6px"><h2>保留与导出</h2><div class="r">本机</div></div>
+            <div style="font-size:11px;line-height:1.8;color:var(--ink-2)">
+              保留 <b>14 天</b>，单文件上限 20 MB，超出滚动删除最旧文件。<br>
+              导出诊断包会带上版本、能力清单、最近 200 行日志与指标快照，不含提示词与回答。
+            </div>
+            <div style="display:flex;gap:8px;margin-top:6px">
+              <span class="b" style="cursor:pointer;font-family:var(--cond);font-size:9px;letter-spacing:.1em;border:1px solid var(--rule);padding:2px 5px" data-toast="已复制当前筛选范围的脱敏片段">复制片段</span>
+              <span class="b" style="cursor:pointer;font-family:var(--cond);font-size:9px;letter-spacing:.1em;border:1px solid var(--rule);padding:2px 5px" data-toast="导出 JSON（元数据与聚合）">导出 JSON</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="caption" style="margin-top:8px">来源：app / gateway / strata / tailscale / updater / autostart。日志目录 <b>~/Library/Logs/FineStar/</b>，应用内「活动 → 日志」读的是同一批文件。</div>
+        <div class="foot"><span>FineStar · 本地推理观测</span><span>示例数据</span><span class="r">06 / 07</span></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="strip">
+  <b>方向 3 · 观测周刊</b><span class="sep">/</span>东亚 #12 日式生活杂志密排 · 借：粗黑线格、黄色马克、红蓝手写注解、24×7 热力图 · form：统计本来就是按周按小时读的
+  <span class="sep">/</span>界面内为示例数据
+  <span class="right"><a href="dir-1.html">1</a> <a href="dir-2.html">2</a> <a href="dir-3.html" class="on">3</a></span>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+  // 24×7 热力图
+  (function(){
+    var heat=document.getElementById('heat');
+    var days=['周一','周二','周三','周四','周五','周六','周日'];
+    // 每天的高峰中心（小时），周末更晚
+    var peak=[11,14,19,10,15,21,16];
+    for(var d=0; d<7; d++){
+      var row=document.createElement('div');
+      row.className='row'+(d===2?' today':'');
+      var lab=document.createElement('span'); lab.className='d'; lab.textContent=days[d]; row.appendChild(lab);
+      for(var h=0; h<24; h++){
+        var cell=document.createElement('i');
+        var base = Math.exp(-Math.pow(h-peak[d],2)/18);
+        var noise = ((d*7+h*13)%11)/40;
+        var v = base + noise;
+        var lv = v>0.75?4 : v>0.55?3 : v>0.35?2 : v>0.18?1 : 0;
+        if(lv) cell.className='l'+lv;
+        row.appendChild(cell);
+      }
+      heat.appendChild(row);
+    }
+    // 今天 14 点那一格加红框
+    var todayRow=heat.querySelectorAll('.row')[2];
+    var cell=todayRow.querySelectorAll('i')[14];
+    if(cell){ cell.style.outline='1.5px solid var(--red)'; cell.style.outlineOffset='1px'; }
+  })();
+
+  // 今日节律：48 根半小时柱，最后一根是当前时段
+  (function(){
+    var svg=document.getElementById('rhythm'); if(!svg) return;
+    var vals=[], i;
+    for(i=0;i<48;i++){
+      var h=(14.5+i/2)%24;                       // 从昨天 14:30 到现在
+      var v=Math.exp(-Math.pow(h-19.4,2)/22)+0.62*Math.exp(-Math.pow(h-10.6,2)/13);
+      v+=((i*7)%5)/34;
+      if(h<6) v*=0.45;
+      vals.push(Math.min(1,Math.max(0.05,v)));
+    }
+    vals.forEach(function(v,idx){
+      var r=document.createElementNS('http://www.w3.org/2000/svg','rect');
+      var x=idx*12.9+1.4;
+      var h=Math.max(2,v*80);
+      r.setAttribute('x',x); r.setAttribute('y',85-h);
+      r.setAttribute('width',9.4); r.setAttribute('height',h);
+      r.setAttribute('fill', idx===47 ? '#B33A28' : '#14130F');
+      svg.appendChild(r);
+    });
+  })();
+
+  // 下载刻度
+  (function(){
+    var host=document.getElementById('mdTicks'); if(!host) return;
+    var n=44, on=Math.round(0.62*n);
+    for(var i=0;i<n;i++){
+      var b=document.createElement('i');
+      if(i<on) b.className='on';
+      else if(i===on) b.className='part';
+      host.appendChild(b);
+    }
+  })();
+
+  // 导航
+  document.querySelectorAll('.toc [data-go]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var go=b.dataset.go;
+      if(!document.getElementById('screen-'+go)){ showToast('本原型只包含 看板 / 总览 / 活动 / 模型'); return; }
+      document.querySelectorAll('.toc [data-go]').forEach(function(x){x.classList.remove('on')});
+      b.classList.add('on');
+      document.querySelectorAll('.screen').forEach(function(s){s.classList.remove('on')});
+      document.getElementById('screen-'+go).classList.add('on');
+    });
+  });
+
+  document.querySelectorAll('#actTabs button').forEach(function(b){
+    b.addEventListener('click',function(){
+      document.querySelectorAll('#actTabs button').forEach(function(x){x.classList.remove('on')});
+      b.classList.add('on');
+      document.getElementById('tab-req').style.display=b.dataset.tab==='req'?'':'none';
+      document.getElementById('tab-log').style.display=b.dataset.tab==='log'?'':'none';
+    });
+  });
+
+  var toast=document.getElementById('toast'), tid;
+  function showToast(m){ toast.textContent=m; toast.classList.add('on'); clearTimeout(tid); tid=setTimeout(function(){toast.classList.remove('on')},2200); }
+  document.querySelectorAll('[data-toast]').forEach(function(el){
+    el.addEventListener('click',function(e){ e.preventDefault(); showToast(el.dataset.toast); });
+  });
+
+  // 深链：#overview / #activity / #models 便于并排审稿
+  if(location.hash){
+    var target=document.querySelector('[data-go="'+location.hash.slice(1)+'"]');
+    if(target) target.click();
+  }
+</script>
+</body>
+</html>

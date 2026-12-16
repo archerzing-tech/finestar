@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>FineStar · 六张缩略图</title>
+<style>
+  :root{ color-scheme: light; }
+  *{ box-sizing:border-box; margin:0; padding:0; }
+  body{
+    background:#101112; color:#EDE9E3; font-family:"PingFang SC","Helvetica Neue",sans-serif;
+    padding:36px 40px 56px; min-width:1440px;
+  }
+  h1{ font-size:15px; font-weight:600; letter-spacing:.04em; margin-bottom:4px; }
+  .sub{ font-size:12px; color:#8B8880; margin-bottom:26px; }
+  .grid{ display:grid; grid-template-columns:repeat(3,480px); gap:28px 32px; }
+  .cell{ }
+  .thumb{ width:480px; height:300px; overflow:hidden; position:relative; border:1px solid #2A2C2E; }
+  .cap{ margin-top:9px; display:flex; justify-content:space-between; font-size:11px; color:#8B8880; letter-spacing:.02em; }
+  .cap b{ color:#D8D4CC; font-weight:600; }
+  .num{ font-family:"DIN Alternate","Helvetica Neue",sans-serif; }
+
+  /* 1 TE */
+  .te{ background:#17181A; padding:0; }
+  .te .bezel{ height:22px; background:#0F1011; border-bottom:1px solid #2C2E30; display:flex; align-items:center; padding:0 8px; gap:5px; }
+  .te .dot{ width:5px; height:5px; border-radius:50%; background:#3A3D40; }
+  .te .rail{ position:absolute; left:0; top:22px; bottom:0; width:34px; background:#131416; border-right:1px solid #2C2E30; }
+  .te .rail i{ display:block; width:14px; height:14px; margin:12px auto; border:1.4px solid #4A4E51; border-radius:2px; }
+  .te .rail i.on{ border-color:#F0A94A; background:rgba(240,169,74,.14); }
+  .te .main{ margin-left:34px; padding:10px 10px 0; display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .te .m{ border:1px solid #33363A; background:#1B1D1F; padding:7px 8px 5px; }
+  .te .m .l{ font-size:8px; letter-spacing:.14em; color:#7E8286; text-transform:uppercase; }
+  .te .m .v{ font-family:"DIN Alternate",sans-serif; font-size:26px; color:#EDEAE3; line-height:1.1; }
+  .te .m .v span{ font-size:9px; color:#8A8E91; margin-left:3px; }
+  .te .scale{ display:flex; gap:2px; margin-top:5px; align-items:flex-end; height:9px; }
+  .te .scale b{ display:block; width:2px; background:#3C4044; height:4px; }
+  .te .scale b.on{ background:#F0A94A; height:8px; }
+  .te .tape{ grid-column:span 3; border:1px solid #33363A; background:#1B1D1F; padding:6px 8px; }
+  .te .bars{ display:flex; align-items:flex-end; gap:2px; height:44px; }
+  .te .bars i{ flex:1; background:#3A3E42; }
+  .te .bars i.b{ background:#2FB3A8; }
+  .te .bars i.a{ background:#F0A94A; }
+
+  /* 2 Ikeda */
+  .ik{ background:#07080A; padding:12px 16px; }
+  .ik .nav{ display:flex; gap:14px; font-size:8px; letter-spacing:.18em; color:#6A6E73; text-transform:uppercase; }
+  .ik .nav b{ color:#F2F2F0; font-weight:400; }
+  .ik .huge{ margin-top:26px; font-family:"Helvetica Neue",sans-serif; font-weight:200; font-size:62px; line-height:.92; color:#F2F2F0; letter-spacing:-.03em; }
+  .ik .lbl{ font-size:8px; letter-spacing:.18em; color:#7A7E83; margin-top:8px; }
+  .ik .sky{ position:absolute; left:16px; right:16px; bottom:16px; height:104px; border-top:1px solid rgba(255,255,255,.14); }
+  .ik .sky i{ position:absolute; border-radius:50%; background:#E9E7E2; }
+  .ik .sky i.t{ background:#5B8FF9; }
+  .ik .sky .lane{ position:absolute; left:0; right:0; border-bottom:1px solid rgba(255,255,255,.07); }
+
+  /* 3 Raycast */
+  .rc{ background:#0B0B0C; display:flex; }
+  .rc .side{ width:128px; border-right:1px solid #1C1D1F; padding:12px 10px; }
+  .rc .side .w{ font-size:10px; color:#F4F1EC; margin-bottom:14px; letter-spacing:.06em; }
+  .rc .side a{ display:block; font-size:9px; color:#7A7772; padding:5px 0; }
+  .rc .side a.on{ color:#F4F1EC; }
+  .rc .body{ flex:1; padding:14px; }
+  .rc .cmd{ border:1px solid #26272A; border-radius:6px; padding:7px 9px; font-family:"SF Mono",Menlo,monospace; font-size:9px; color:#8F8C86; }
+  .rc .cmd b{ color:#F4F1EC; font-weight:400; }
+  .rc .k{ font-family:"DIN Alternate",sans-serif; font-size:30px; color:#F4F1EC; margin-top:14px; }
+  .rc .k small{ font-size:8px; color:#7A7772; letter-spacing:.14em; display:block; font-family:"PingFang SC",sans-serif; margin-bottom:2px; }
+  .rc .row{ display:flex; gap:10px; margin-top:12px; }
+  .rc .b{ font-size:9px; padding:5px 10px; border-radius:999px; border:1px solid #2A2B2E; color:#B9B5AE; }
+  .rc .b.p{ background:#F4F1EC; color:#0B0B0C; border-color:#F4F1EC; }
+
+  /* 4 iStat */
+  .is{ background:#0C0D0E; padding:8px; display:grid; grid-template-columns:1fr 1fr 1fr; grid-template-rows:88px 88px 1fr; gap:6px; }
+  .is .p{ background:#151719; border:1px solid #232628; padding:6px; position:relative; }
+  .is .l{ font-size:7px; letter-spacing:.12em; color:#6E7478; text-transform:uppercase; }
+  .is .ring{ width:54px; height:54px; border-radius:50%; border:5px solid #2A3033; border-top-color:#2FB3A8; border-right-color:#2FB3A8; display:flex; align-items:center; justify-content:center; margin:6px auto 0; }
+  .is .ring b{ font-family:"DIN Alternate",sans-serif; font-size:15px; color:#E7E9E6; font-weight:400; }
+  .is .spark{ display:flex; align-items:flex-end; gap:1px; height:22px; margin-top:auto; position:absolute; left:6px; right:6px; bottom:6px; }
+  .is .spark i{ flex:1; background:#2FB3A8; }
+  .is .big{ font-family:"DIN Alternate",sans-serif; font-size:20px; color:#E7E9E6; }
+
+  /* 5 Candy */
+  .cd{ background:#F7FBEF; padding:14px 16px; }
+  .cd .bar{ display:flex; justify-content:space-between; font-size:9px; color:#5B6B4A; }
+  .cd .hero{ margin-top:16px; background:#fff; border:2px solid #DCE9C6; border-radius:16px; padding:14px; }
+  .cd .hero .l{ font-size:9px; color:#7C8B68; letter-spacing:.08em; }
+  .cd .hero .s{ font-size:19px; font-weight:800; color:#2F3A1F; margin-top:4px; letter-spacing:-.01em; }
+  .cd .btn{ margin-top:10px; display:inline-block; background:#58CC02; color:#fff; font-size:12px; font-weight:800; padding:9px 18px; border-radius:12px; box-shadow:0 4px 0 #46A302; }
+  .cd .stats{ display:flex; gap:8px; margin-top:12px; }
+  .cd .st{ flex:1; background:#fff; border:2px solid #E6EFD8; border-radius:12px; padding:8px; }
+  .cd .st b{ font-family:"DIN Alternate",sans-serif; font-size:18px; color:#2F3A1F; }
+  .cd .st span{ display:block; font-size:8px; color:#7C8B68; }
+
+  /* 6 Magazine */
+  .mg{ background:#FBFAF5; color:#14130F; padding:10px 12px; }
+  .mg .mast{ display:flex; justify-content:space-between; align-items:baseline; border-bottom:2px solid #14130F; padding-bottom:3px; }
+  .mg .mast b{ font-family:"Songti SC",serif; font-size:15px; letter-spacing:.06em; }
+  .mg .mast span{ font-family:"Avenir Next Condensed",sans-serif; font-size:7px; letter-spacing:.1em; }
+  .mg h2{ font-family:"Songti SC",serif; font-size:25px; line-height:1.15; margin-top:8px; letter-spacing:-.01em; }
+  .mg mark{ background:#FFE94A; padding:0 2px; }
+  .mg .deck{ font-size:8.5px; color:#4A473E; margin-top:4px; }
+  .mg .cols{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-top:8px; border-top:1px solid #14130F; padding-top:6px; }
+  .mg .cell{ border-top:2px solid #14130F; padding-top:3px; }
+  .mg .cell u{ font-family:"Avenir Next Condensed",sans-serif; font-size:6.5px; letter-spacing:.1em; text-decoration:none; color:#5A564B; }
+  .mg .heat{ display:grid; grid-template-columns:repeat(12,1fr); gap:1px; margin-top:4px; }
+  .mg .heat i{ height:5px; background:#E7E3D6; }
+  .mg .heat i.h{ background:#14130F; }
+  .mg .heat i.m{ background:#B9B29C; }
+  .mg .hand{ font-family:"Kaiti SC","Songti SC",serif; color:#C0392B; font-size:8px; transform:rotate(-2deg); margin-top:4px; }
+  .mg .hand.b{ color:#2C4C8B; }
+  .mg .route{ display:flex; align-items:center; gap:3px; margin-top:5px; }
+  .mg .route em{ width:11px; height:11px; border-radius:50%; background:#14130F; color:#FBFAF5; font-size:6px; display:flex; align-items:center; justify-content:center; font-style:normal; }
+  .mg .route s{ flex:1; height:1px; background:#14130F; text-decoration:none; }
+</style>
+</head>
+<body>
+<h1>FineStar · 六个候选（缩略图）</h1>
+<div class="sub">480×300 一格，真字体真配色真骨架。上线做完整版的是 1、2、6；3、4、5 留作备选。</div>
+
+<div class="grid">
+
+  <!-- 1 -->
+  <div class="cell">
+    <div class="thumb te">
+      <div class="bezel"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+      <div class="rail"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+      <div class="main">
+        <div class="m"><div class="l">Requests</div><div class="v">1,284<span>次</span></div>
+          <div class="scale"><b></b><b></b><b class="on"></b><b class="on"></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div></div>
+        <div class="m"><div class="l">Tokens</div><div class="v">2.4<span>M</span></div>
+          <div class="scale"><b></b><b class="on"></b><b class="on"></b><b class="on"></b><b class="on"></b><b class="on"></b><b class="on"></b><b class="on"></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div></div>
+        <div class="m"><div class="l">Decode</div><div class="v">41.2<span>tok/s</span></div>
+          <div class="scale"><b></b><b></b><b></b><b></b><b class="on"></b><b class="on"></b><b class="on"></b><b class="on"></b><b class="on"></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div></div>
+        <div class="tape">
+          <div class="bars">
+            <i style="height:22%"></i><i class="a" style="height:38%"></i><i class="a" style="height:52%"></i><i class="b" style="height:66%"></i><i class="a" style="height:80%"></i><i class="b" style="height:58%"></i><i class="a" style="height:44%"></i><i class="b" style="height:72%"></i><i class="a" style="height:90%"></i><i style="height:54%"></i><i class="b" style="height:62%"></i><i class="a" style="height:76%"></i><i class="b" style="height:48%"></i><i class="a" style="height:34%"></i><i class="b" style="height:56%"></i><i class="a" style="height:68%"></i><i style="height:30%"></i><i class="b" style="height:42%"></i>
+          </div>
+        </div>
+        <div style="grid-column:span 3;display:flex;gap:6px;margin-top:2px">
+          <div style="flex:1;border:1px solid #33363A;padding:5px 7px;display:flex;align-items:center;gap:6px"><span style="width:6px;height:6px;border-radius:50%;background:#F0A94A"></span><span style="font-size:8px;color:#A8ABAD">网关</span><span style="width:6px;height:6px;border-radius:50%;background:#F0A94A"></span><span style="font-size:8px;color:#A8ABAD">Strata</span><span style="width:6px;height:6px;border-radius:50%;background:#F0A94A"></span><span style="font-size:8px;color:#A8ABAD">模型</span><span style="width:6px;height:6px;border-radius:50%;background:#F0A94A"></span><span style="font-size:8px;color:#A8ABAD">探测</span><span style="width:6px;height:6px;border-radius:50%;background:#2FB3A8"></span><span style="font-size:8px;color:#A8ABAD">入口</span><span style="margin-left:auto;font-size:8px;color:#7E8286">24h 2 次降级</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><span><b>1 · 仪器台</b>　Teenage Engineering</span><span>最佳设计师</span></div>
+  </div>
+
+  <!-- 2 -->
+  <div class="cell">
+    <div class="thumb ik">
+      <div class="nav"><b>看板</b><span>总览</span><span>服务</span><span>远程</span><span>活动</span><span>设置</span></div>
+      <div class="huge">1,284</div>
+      <div class="lbl">REQUESTS · TODAY · 2.4M TOKENS · 37 SESSIONS</div>
+      <div class="sky">
+        <div class="lane" style="top:24px"></div><div class="lane" style="top:54px"></div>
+        <i style="left:4%;top:14px;width:3px;height:3px"></i>
+        <i style="left:9%;top:18px;width:4px;height:4px"></i>
+        <i class="t" style="left:14%;top:8px;width:2px;height:2px"></i>
+        <i style="left:21%;top:22px;width:5px;height:5px"></i>
+        <i class="t" style="left:27%;top:50px;width:3px;height:3px"></i>
+        <i style="left:33%;top:12px;width:2px;height:2px"></i>
+        <i style="left:38%;top:26px;width:6px;height:6px"></i>
+        <i class="t" style="left:44%;top:46px;width:4px;height:4px"></i>
+        <i style="left:49%;top:16px;width:3px;height:3px"></i>
+        <i style="left:55%;top:20px;width:4px;height:4px"></i>
+        <i class="t" style="left:61%;top:52px;width:2px;height:2px"></i>
+        <i style="left:66%;top:10px;width:5px;height:5px"></i>
+        <i style="left:72%;top:24px;width:3px;height:3px"></i>
+        <i class="t" style="left:78%;top:48px;width:3px;height:3px"></i>
+        <i style="left:83%;top:18px;width:2px;height:2px"></i>
+        <i style="left:88%;top:28px;width:4px;height:4px"></i>
+        <i style="left:93%;top:12px;width:3px;height:3px"></i>
+        <i style="left:97%;top:20px;width:2px;height:2px"></i>
+      </div>
+    </div>
+    <div class="cap"><span><b>2 · 夜间天文台</b>　池田亮司</span><span>最佳设计师</span></div>
+  </div>
+
+  <!-- 3 -->
+  <div class="cell">
+    <div class="thumb rc">
+      <div class="side">
+        <div class="w">FineStar</div>
+        <a class="on">看板</a><a>总览</a><a>服务</a><a>远程访问</a><a>连接</a><a>活动</a><a>设置</a>
+      </div>
+      <div class="body">
+        <div class="cmd"><b>⌘K</b>　启动服务 / 复制本机地址 / 打开看板</div>
+        <div class="k"><small>今日请求</small>1,284</div>
+        <div class="row"><span class="b p">复制本机地址</span><span class="b">查看看板</span></div>
+        <div style="display:flex;gap:14px;margin-top:16px;border-top:1px solid #1C1D1F;padding-top:10px">
+          <div style="flex:1"><div style="font-size:7px;letter-spacing:.14em;color:#6E6B66">TOKENS</div><div style="font-family:'DIN Alternate';font-size:18px;color:#F4F1EC">2.4M</div></div>
+          <div style="flex:1"><div style="font-size:7px;letter-spacing:.14em;color:#6E6B66">DECODE</div><div style="font-family:'DIN Alternate';font-size:18px;color:#F4F1EC">41.2</div></div>
+          <div style="flex:1"><div style="font-size:7px;letter-spacing:.14em;color:#6E6B66">P95 TTFT</div><div style="font-family:'DIN Alternate';font-size:18px;color:#F4F1EC">1.1s</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><span><b>3 · 命令面板</b>　Raycast 参照</span><span>现实参照</span></div>
+  </div>
+
+  <!-- 4 -->
+  <div class="cell">
+    <div class="thumb is">
+      <div class="p"><div class="l">GPU</div><div class="ring"><b>62%</b></div></div>
+      <div class="p"><div class="l">Memory</div><div class="ring"><b>97%</b></div></div>
+      <div class="p"><div class="l">Network</div><div class="big">4.8<span style="font-size:8px">MB/s</span></div>
+        <div class="spark"><i style="height:30%"></i><i style="height:55%"></i><i style="height:40%"></i><i style="height:80%"></i><i style="height:62%"></i><i style="height:92%"></i><i style="height:48%"></i><i style="height:70%"></i><i style="height:36%"></i><i style="height:58%"></i></div></div>
+      <div class="p"><div class="l">Slots</div><div class="big">1 / 4</div></div>
+      <div class="p"><div class="l">Cores</div><div class="big">10</div></div>
+      <div class="p"><div class="l">Uptime</div><div class="big">6h 12m</div></div>
+      <div class="p" style="grid-column:span 2"><div class="l">Requests / hour</div>
+        <div class="spark" style="position:static;margin-top:6px;height:40px"><i style="height:30%"></i><i style="height:48%"></i><i style="height:36%"></i><i style="height:70%"></i><i style="height:88%"></i><i style="height:60%"></i><i style="height:42%"></i><i style="height:76%"></i><i style="height:54%"></i><i style="height:34%"></i><i style="height:64%"></i><i style="height:92%"></i><i style="height:44%"></i><i style="height:58%"></i><i style="height:72%"></i><i style="height:38%"></i></div></div>
+      <div class="p"><div class="l">Health</div><div class="big" style="font-size:14px;margin-top:4px">5 / 5</div><div style="font-size:7px;color:#2FB3A8;margin-top:2px">全部正常</div></div>
+    </div>
+    <div class="cap"><span><b>4 · 传感器阵列</b>　iStat Menus 参照</span><span>现实参照</span></div>
+  </div>
+
+  <!-- 5 -->
+  <div class="cell">
+    <div class="thumb cd">
+      <div class="bar"><span>FineStar</span><span>studio-mac</span></div>
+      <div class="hero">
+        <div class="l">模型服务</div>
+        <div class="s">已就绪，可以用了</div>
+        <div class="btn">打开连接</div>
+      </div>
+      <div class="stats">
+        <div class="st"><b>41.2</b><span>tok/s</span></div>
+        <div class="st"><b>1,284</b><span>今日请求</span></div>
+        <div class="st"><b>2.4M</b><span>Token</span></div>
+      </div>
+    </div>
+    <div class="cap"><span><b>5 · 家电化</b>　Friendly Candy #4</span><span>轮盘</span></div>
+  </div>
+
+  <!-- 6 -->
+  <div class="cell">
+    <div class="thumb mg">
+      <div class="mast"><b>FineStar 观测周刊</b><span>第 51 周 · 2026.12.16</span></div>
+      <h2>这一周，<mark>1,284</mark> 次调用</h2>
+      <div class="deck">本机 62%，私网 38%。Token 2.4M，其中 3% 为估算。两次降级，均已恢复。</div>
+      <div class="cols">
+        <div class="cell"><u>WEEKLY NUMBERS</u>
+          <div style="font-family:'DIN Alternate';font-size:19px;line-height:1.15">41.2<span style="font-size:7px"> tok/s</span></div>
+          <div style="font-family:'DIN Alternate';font-size:12px;color:#5A564B">99.8% 可用</div>
+          <div class="hand">周二晚上最忙</div>
+        </div>
+        <div class="cell"><u>RHYTHM · 24 × 7</u>
+          <div class="heat">
+            <i></i><i></i><i class="m"></i><i class="h"></i><i></i><i class="m"></i><i></i><i class="h"></i><i class="m"></i><i></i><i></i><i class="m"></i>
+            <i class="m"></i><i class="h"></i><i class="h"></i><i></i><i class="m"></i><i class="h"></i><i class="m"></i><i></i><i></i><i class="m"></i><i class="h"></i><i></i>
+            <i></i><i class="m"></i><i></i><i class="h"></i><i class="h"></i><i></i><i class="m"></i><i class="h"></i><i></i><i class="m"></i><i></i><i class="h"></i>
+            <i class="h"></i><i></i><i class="m"></i><i class="m"></i><i class="h"></i><i class="h"></i><i></i><i class="m"></i><i class="h"></i><i></i><i class="m"></i><i></i>
+          </div>
+          <div class="hand b">午后到午夜是高峰</div>
+        </div>
+        <div class="cell"><u>PATH</u>
+          <div class="route"><em>1</em><s></s><em>2</em><s></s><em>3</em></div>
+          <div style="font-size:7px;color:#5A564B;margin-top:2px">客户端 · 网关 · Strata</div>
+          <div class="hand">上游中断 1 次</div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><span><b>6 · 观测周刊</b>　东亚 #12 密排</span><span>轮盘</span></div>
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,28 @@
+:root{
+  --bg:#0E0F10;
+  --bg-outer:#0B0C0D;
+  --shell:#141517;
+  --rail:#111214;
+  --panel:#191B1D;
+  --panel-2:#1E2124;
+  --line:#2E3134;
+  --line-soft:#242628;
+  --ink:#E9E6DF;
+  --ink-2:#9A9E9F;
+  --ink-3:#868B8E;
+  --local:#F0A94A;
+  --remote:#2FB3A8;
+  --err:#E87060;
+  --warn:#E0B341;
+  --mono:"SF Mono","Cascadia Mono",Menlo,monospace;
+  --num:"DIN Alternate","Helvetica Neue",sans-serif;
+  --font:"PingFang SC","Microsoft YaHei UI","Helvetica Neue",sans-serif;
+  --topbar-h:52px;
+  --rail-w:74px;
+  --grid-gap:10px;
+  --radius-panel:0;
+  --radius-control:0;
+  --motion-fast:120ms;
+  --motion-panel:180ms;
+  --motion-pulse:600ms;
+}
