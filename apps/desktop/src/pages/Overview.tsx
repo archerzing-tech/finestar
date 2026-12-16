@@ -448,7 +448,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
           </div>
         </div>
 
-        <div className={`panel livecard${running ? '' : ' off'}`}>
+        <div className={`panel livecard${running ? '' : ' off'}`} style={{ gridColumn: 'span 12' }}>
           <div className="ph">
             <h2>{t('card.live')}</h2>
             <span className="en">LIVE</span>

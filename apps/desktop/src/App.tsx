@@ -14,6 +14,23 @@ import type { Lang, Page, ServiceSnapshot } from './types';
 const NAV: Page[] = ['overview', 'board', 'models', 'remote', 'connect', 'activity', 'settings'];
 const STARTING = ['preparing', 'starting', 'loading_model'];
 
+type AppWindow = {
+  minimize: () => Promise<void>;
+  toggleMaximize: () => Promise<void>;
+  close: () => Promise<void>;
+};
+
+function appWindow(): AppWindow | null {
+  const w = window as unknown as { __TAURI__?: { window?: { getCurrentWindow?: () => AppWindow } } };
+  try {
+    return w.__TAURI__?.window?.getCurrentWindow?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const CUSTOM_HEADER = !!appWindow() && /Mac/i.test(navigator.userAgent);
+
 function initialPage(): Page {
   const h = window.location.hash.replace('#', '');
   return NAV.includes(h as Page) ? (h as Page) : 'overview';
@@ -157,16 +174,38 @@ export default function App() {
     copy(text);
   };
 
+  const winAction = (action: 'minimize' | 'toggleMaximize' | 'close') => {
+    const w = appWindow();
+    if (!w) return;
+    w[action]().catch(() => undefined);
+  };
+
   const titleKey: I18nKey = running ? 'top.running' : starting ? 'top.starting' : 'top.stopped';
   const powerLabel = running ? t('power.stop') : starting || busy ? t('power.starting') : t('power.start');
 
   return (
     <div className="app">
-      <div className="topbar">
-        <div className="lights">
-          <i />
-          <i />
-          <i />
+      <div className="topbar" {...(CUSTOM_HEADER ? { 'data-tauri-drag-region': 'deep' } : {})}>
+        <div className={`lights${CUSTOM_HEADER ? ' live' : ''}`}>
+          {CUSTOM_HEADER ? (
+            <>
+              <button className="wbtn close" onClick={() => winAction('close')} aria-label={t('win.close')} title={t('win.close')}>
+                <span>×</span>
+              </button>
+              <button className="wbtn min" onClick={() => winAction('minimize')} aria-label={t('win.minimize')} title={t('win.minimize')}>
+                <span>–</span>
+              </button>
+              <button className="wbtn max" onClick={() => winAction('toggleMaximize')} aria-label={t('win.maximize')} title={t('win.maximize')}>
+                <span>+</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <i />
+              <i />
+              <i />
+            </>
+          )}
         </div>
         <div className="brand">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">

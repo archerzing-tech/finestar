@@ -138,11 +138,17 @@ fn main() {
                 }
                 let h2 = handle.clone();
                 let _ = handle.run_on_main_thread(move || {
-                    let _ = WebviewWindowBuilder::new(&h2, "main", WebviewUrl::External(url))
+                    let mut builder = WebviewWindowBuilder::new(&h2, "main", WebviewUrl::External(url))
                         .title("FineStar")
-                        .inner_size(1440.0, 900.0)
+                        .inner_size(1360.0, 840.0)
                         .min_inner_size(1100.0, 720.0)
-                        .build();
+                        .center()
+                        .background_color(tauri::window::Color(14, 15, 16, 255));
+                    #[cfg(target_os = "macos")]
+                    {
+                        builder = builder.decorations(false);
+                    }
+                    let _ = builder.build();
                 });
             });
             Ok(())
@@ -155,6 +161,18 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running FineStar");
+        .build(tauri::generate_context!())
+        .expect("error while building FineStar")
+        .run(|app_handle, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = event
+            {
+                show_main(app_handle);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app_handle, event);
+        });
 }
