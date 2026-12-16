@@ -77,7 +77,7 @@
 
 | 编号 | 任务 | 完成标准 | 状态 |
 |---|---|---|---|
-| P5-1 | `finestar-agent` + CLI：全部命令、`--json`、退出码 | CLI 冒烟脚本通过 | 部分（`finestar status --json` / `--version` 已有） |
+| P5-1 | `finestar-agent` + CLI：全部命令、`--json`、退出码 | CLI 冒烟脚本通过 | 进行中（MVP：`up/down/status/stats/logs/connect/share/apikey/daemon`、`--json`、Unix 控制套接字 + 后台控制进程；agent/systemd 待做） |
 | P5-2 | `systemd --user`、可选 linger、`autostart/logs/stats` | Linux 验收通过 | 待开始 |
 | P5-3 | 打包、签名、自动更新、`compatibility.json` | 升级与回滚演练通过 | 待开始 |
 | P5-4 | 用户文档、许可证与第三方声明、全量验收 | 验收 16 项全部通过 | 待开始 |
@@ -85,7 +85,7 @@
 ## 3. 当前进度（2026-12-16）
 
 - 已完成：P0 全部；P1-4 部分（顶栏 / 导航 / 总览中英文）；P2-1 骨架；P2-5 网关闭环；P3-1 Core 基础；P4-1 Tailscale Provider（MVP）；P3-3 运行编排（服务启停、远程开关、API Key 开关 / 轮换、快照）。
-- 最小 MVP 推进顺序：① 工程骨架与总览（已完成）→ ② 网关 / 计量 / 实时窗口（已完成）→ ③ 运行编排与 Provider（已完成）→ ④ CLI → ⑤ Tauri 外壳与前端接 IPC、补齐看板 / 活动 / 连接 / 设置 / 远程屏 → ⑥ 验收与文档收口。
+- 最小 MVP 推进顺序：① 工程骨架与总览（已完成）→ ② 网关 / 计量 / 实时窗口（已完成）→ ③ 运行编排与 Provider（已完成）→ ④ CLI（已完成）→ ⑤ Tauri 外壳与前端接 IPC、补齐看板 / 活动 / 连接 / 设置 / 远程屏 → ⑥ 验收与文档收口。
 - 设计原型补屏（P1-1–P1-6）与下载管线、Funnel、自动更新在 MVP 之后。
 - 验证命令（当前可用）：
   - `cargo test --workspace`

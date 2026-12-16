@@ -6,3 +6,4 @@ edition.workspace = true
 [dependencies]
 finestar-core = { path = "../core" }
 serde_json.workspace = true
+tokio.workspace = true

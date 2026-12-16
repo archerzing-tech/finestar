@@ -10,7 +10,7 @@ use crate::telemetry::{
     start_writer, HealthSample, RequestRow, StatsTotals, TelemetryHandle, TelemetryStore,
 };
 use chrono::Utc;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -42,7 +42,7 @@ impl AppPaths {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ResourcesView {
     pub gpu_pct: Option<f64>,
     pub memory_used_gb: Option<f64>,
@@ -51,14 +51,14 @@ pub struct ResourcesView {
     pub context_max: Option<u32>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteView {
     pub enabled: bool,
     pub state: String,
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub state: String,
     pub host_name: String,
