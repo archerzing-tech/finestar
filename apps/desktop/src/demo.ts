@@ -69,7 +69,7 @@ export function demoSnapshot(mode: DemoMode): ServiceSnapshot {
     state: mode === 'running' ? 'available' : mode === 'stopped' ? 'stopped' : 'unprepared',
     host_name: 'studio-mac',
     platform: 'macOS 15.2 · Apple M3 Pro',
-    version: '0.1.0',
+    version: '0.1.1',
     model_name: mode === 'first' ? 'qwen3.8-coder-7b' : 'qwen3.8-flash-next',
     model_path: mode === 'first' ? null : '/Users/studio/models/qwen3.8-flash-next.gguf',
     uptime_seconds: mode === 'running' ? 4 * 3600 + 33 * 60 : null,

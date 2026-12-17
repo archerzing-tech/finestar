@@ -2,7 +2,25 @@
 
 FineStar 是一个基于 Strata 和 Tailscale 的 LLM 推理引擎。它负责推理并提供大模型访问的推理服务，并借助 Tailscale 实现本地和远程访问。界面支持简体中文与 English。
 
-当前仓库是**最小 MVP**：本机网关、运行编排、计量看板、CLI、Tauri 2 桌面外壳与全部页面已可用。
+当前仓库是**最小 MVP**：本机网关、运行编排、计量看板、模型库与下载、Tailscale / Strata 一键安装与更新检查、CLI、Tauri 2 桌面外壳与全部页面已可用。
+
+## 界面预览
+
+以下截图使用示例数据展示界面（实际运行时显示本机真实状态）。
+
+| 总览 | 看板 |
+|---|---|
+| ![总览](docs/screenshots/overview.png) | ![看板](docs/screenshots/board.png) |
+
+| 模型 | 远程 |
+|---|---|
+| ![模型](docs/screenshots/models.png) | ![远程](docs/screenshots/remote.png) |
+
+| 连接 | 活动 |
+|---|---|
+| ![连接](docs/screenshots/connect.png) | ![活动](docs/screenshots/activity.png) |
+
+![设置](docs/screenshots/settings.png)
 
 ## 目录
 
@@ -63,7 +81,6 @@ cd apps/desktop && npm run build
 
 ## 最小 MVP 暂不包含
 
-- 模型目录、下载与磁盘管理（当前手动填写模型路径）
 - Tailscale Funnel 与直连入口（远程仅 Serve）
 - 系统密钥链（当前密钥存于数据目录 `secrets.json`，Unix 下权限 `0600`）
 - 打包签名、自动更新、Linux systemd / 守护进程
