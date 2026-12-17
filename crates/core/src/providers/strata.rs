@@ -65,7 +65,7 @@ impl StrataProvider {
         let output = tokio::time::timeout(Duration::from_secs(3), version_cmd.output()).await;
         match output {
             Ok(Ok(out)) if out.status.success() => {
-                let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let version = crate::process::decode_output(&out.stdout).trim().to_string();
                 StrataProbe {
                     available: true,
                     version: if version.is_empty() { None } else { Some(version) },
@@ -75,7 +75,7 @@ impl StrataProvider {
             Ok(Ok(out)) => StrataProbe {
                 available: false,
                 version: None,
-                detail: Some(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+                detail: Some(crate::process::decode_output(&out.stderr).trim().to_string()),
             },
             Ok(Err(e)) => StrataProbe {
                 available: false,
@@ -125,6 +125,8 @@ impl StrataProvider {
         if let Some(endpoint) = hf_endpoint.and_then(crate::accel::effective_hf_endpoint) {
             cmd.env("HF_ENDPOINT", endpoint);
         }
+        // Keep Strata (a Python app) output UTF-8 so logs stay readable on Windows.
+        cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
         crate::process::tokio_no_window(&mut cmd);
         cmd.spawn().map_err(|e| format!("无法启动 {}：{e}", self.bin))
     }

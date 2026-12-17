@@ -338,8 +338,8 @@ async fn run_command(program: &str, args: &[&str], secs: u64) -> Result<Output, 
 }
 
 fn failure_text(out: &Output) -> String {
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = crate::process::decode_output(&out.stderr).trim().to_string();
+    let stdout = crate::process::decode_output(&out.stdout).trim().to_string();
     let text = if !stderr.is_empty() { stderr } else { stdout };
     if text.is_empty() {
         return String::new();
@@ -424,7 +424,7 @@ async fn install_tailscale_windows() -> Result<String, String> {
         p.speed_bps = 0;
     });
     let ps = format!(
-        "$p = Start-Process -FilePath msiexec.exe -ArgumentList '/i \"{}\" /qn /norestart' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $p = Start-Process -FilePath msiexec.exe -ArgumentList '/i \"{}\" /qn /norestart' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
         dest.display()
     );
     let out = run_command("powershell", &["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps], 900).await;
@@ -477,7 +477,13 @@ async fn install_strata_inner(github_mirror: &str) -> Result<String, String> {
             p.speed_bps = 0;
         });
         let script_path = script.to_string_lossy().replace('\'', "''");
-        let command = format!("& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '{}')))", script_path);
+        // Windows PowerShell 5.1 reads BOM-less files as ANSI (GBK on zh-CN) unless
+        // told otherwise, and writes console output in the OEM code page. Force UTF-8
+        // for both so Chinese text in the installer script is not garbled.
+        let command = format!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; & ([scriptblock]::Create((Get-Content -Raw -Encoding UTF8 -LiteralPath '{}')))",
+            script_path
+        );
         let started = SystemTime::now();
         let monitor = tokio::spawn(monitor_strata_windows_download(started));
         let out = run_command(

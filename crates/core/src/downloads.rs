@@ -348,6 +348,9 @@ fn build_strata_installer(
     if let Some(endpoint) = crate::accel::effective_hf_endpoint(hf_endpoint) {
         cmd.env("HF_ENDPOINT", endpoint);
     }
+    // Strata's installer is a Python program; make it emit UTF-8 on every OS so
+    // progress/error lines are not garbled under the Windows legacy code page.
+    cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1127,16 +1130,29 @@ async fn run_strata_job(
         j.eta_secs = None;
     });
 
+    // Read raw bytes and decode them with the OS code page so non-UTF-8 output
+    // from Windows launchers / Python does not abort the stream or turn into mojibake.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(u8, Option<String>)>();
     let mut readers_open = 0usize;
     if let Some(out) = child.stdout.take() {
         readers_open += 1;
         let tx = tx.clone();
         tokio::spawn(async move {
-            let mut lines = BufReader::new(out).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if tx.send((0, Some(line))).is_err() {
-                    return;
+            let mut reader = BufReader::new(out);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                            buf.pop();
+                        }
+                        let line = crate::process::decode_output(&buf);
+                        if tx.send((0, Some(line))).is_err() {
+                            return;
+                        }
+                    }
                 }
             }
             let _ = tx.send((0, None));
@@ -1146,10 +1162,21 @@ async fn run_strata_job(
         readers_open += 1;
         let tx = tx.clone();
         tokio::spawn(async move {
-            let mut lines = BufReader::new(err).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if tx.send((1, Some(line))).is_err() {
-                    return;
+            let mut reader = BufReader::new(err);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                            buf.pop();
+                        }
+                        let line = crate::process::decode_output(&buf);
+                        if tx.send((1, Some(line))).is_err() {
+                            return;
+                        }
+                    }
                 }
             }
             let _ = tx.send((1, None));

@@ -11,6 +11,7 @@ pub async fn pick_folder(initial: Option<&str>) -> Result<Option<String>, String
     if cfg!(target_os = "windows") {
         cmd = Command::new("powershell");
         let script = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;
 Add-Type -AssemblyName System.Windows.Forms;
 $d = New-Object System.Windows.Forms.FolderBrowserDialog;
 $d.Description = '选择模型存储目录';
@@ -45,14 +46,14 @@ if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Ou
         Err(_) => return Err("目录选择器超时".into()),
     };
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let err = crate::process::decode_output(&out.stderr).trim().to_string();
         // osascript returns a non-zero code when the user cancels.
         if cfg!(target_os = "macos") && err.contains("-128") {
             return Ok(None);
         }
         return Err(if err.is_empty() { "目录选择器不可用".into() } else { err });
     }
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let path = crate::process::decode_output(&out.stdout).trim().to_string();
     if path.is_empty() {
         Ok(None)
     } else {

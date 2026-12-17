@@ -33,6 +33,7 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
   }, [demo, snapshot.api_key_required, snapshot.local_base_url, snapshot.remote_base_url, snapshot.model_name]);
 
   const shown: ConnectInfo = info ?? localInfo(snapshot);
+  const running = snapshot.state === 'available';
 
   const toggleKey = async () => {
     if (demo) {
@@ -96,17 +97,24 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
           <div style={{ paddingTop: 4 }}>
             <div className="kv">
               <span className="k">{t('conn.openai')}</span>
-              <span className="v">{shown.base_url}</span>
+              <span className={`v${running ? ' live' : ''}`}>{shown.base_url}</span>
               <CopyButton lang={lang} onClick={() => onCopy(shown.base_url)} />
             </div>
             <div className="kv">
               <span className="k">{t('conn.anthropic')}</span>
-              <span className="v">{shown.root_url}</span>
+              <span className={`v${running ? ' live' : ''}`}>{shown.root_url}</span>
               <CopyButton lang={lang} onClick={() => onCopy(shown.root_url)} />
             </div>
             <div className="kv">
               <span className="k">{t('conn.remote')}</span>
-              <span className="v" style={shown.remote_base_url ? { color: '#9FE6DD' } : { color: 'var(--ink-3)' }}>
+              <span
+                className={`v${running && shown.remote_base_url ? ' live' : ''}`}
+                style={
+                  shown.remote_base_url
+                    ? running ? undefined : { color: '#9FE6DD' }
+                    : { color: 'var(--ink-3)' }
+                }
+              >
                 {shown.remote_base_url ?? t('conn.remoteOff')}
               </span>
               {shown.remote_base_url && (

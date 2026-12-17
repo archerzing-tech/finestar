@@ -63,7 +63,7 @@ impl TailscaleProvider {
         if !out.status.success() {
             return None;
         }
-        crate::install::extract_version(&String::from_utf8_lossy(&out.stdout))
+        crate::install::extract_version(&crate::process::decode_output(&out.stdout))
     }
 
     async fn run(&self, args: &[&str]) -> Result<std::process::Output, String> {
@@ -91,7 +91,7 @@ impl TailscaleProvider {
             }
         };
         if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stderr = crate::process::decode_output(&out.stderr).trim().to_string();
             return TailscaleStatus {
                 installed: true,
                 version: self.cli_version().await,
@@ -145,7 +145,7 @@ impl TailscaleProvider {
         if out.status.success() {
             Ok(())
         } else {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stderr = crate::process::decode_output(&out.stderr).trim().to_string();
             Err(if stderr.is_empty() { "tailscale serve 失败".into() } else { stderr })
         }
     }
@@ -156,7 +156,7 @@ impl TailscaleProvider {
         if out.status.success() {
             Ok(())
         } else {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stderr = crate::process::decode_output(&out.stderr).trim().to_string();
             Err(if stderr.is_empty() { "tailscale serve off 失败".into() } else { stderr })
         }
     }

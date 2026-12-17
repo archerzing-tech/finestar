@@ -250,7 +250,7 @@ export default function App() {
           </div>
         )}
         <div className="spacer" />
-        <div className="statusline">
+        <div className={`statusline${running ? ' live' : ''}`}>
           <span className={`led${running ? '' : ' off'}`} />
           <b>{t(titleKey)}</b>
           <span>·</span>
@@ -308,7 +308,7 @@ export default function App() {
           )}
           {page === 'activity' && <Activity snapshot={snapshot} lang={lang} demo={real === false} onCopy={copy} />}
           {page === 'settings' && (
-            <Settings snapshot={snapshot} lang={lang} demo={real === false} onLang={changeLang} onToast={showToast} onCopy={copy} onSnapshot={setLive} />
+            <Settings snapshot={snapshot} lang={lang} demo={real === false} onLang={changeLang} onToast={showToast} onCopy={copy} onSnapshot={setLive} onStart={start} onStop={stop} onGo={setPage} />
           )}
         </main>
       </div>

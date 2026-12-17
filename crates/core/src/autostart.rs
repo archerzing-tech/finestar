@@ -68,7 +68,7 @@ fn win_run_command(args: &[&str]) -> Option<std::process::Output> {
 #[cfg(windows)]
 fn win_query_enabled() -> bool {
     win_run_command(&["query", WIN_RUN_KEY, "/v", WIN_VALUE])
-        .map(|out| out.status.success() && String::from_utf8_lossy(&out.stdout).contains(WIN_VALUE))
+        .map(|out| out.status.success() && crate::process::decode_output(&out.stdout).contains(WIN_VALUE))
         .unwrap_or(false)
 }
 
@@ -82,7 +82,7 @@ fn win_set_enabled(enabled: bool, exe: &Path) -> Result<(), String> {
         if out.status.success() {
             Ok(())
         } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+            Err(crate::process::decode_output(&out.stderr).trim().to_string())
         }
     } else {
         let Some(out) = win_run_command(&["delete", WIN_RUN_KEY, "/v", WIN_VALUE, "/f"]) else {
@@ -91,7 +91,7 @@ fn win_set_enabled(enabled: bool, exe: &Path) -> Result<(), String> {
         if out.status.success() || !win_query_enabled() {
             Ok(())
         } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+            Err(crate::process::decode_output(&out.stderr).trim().to_string())
         }
     }
 }

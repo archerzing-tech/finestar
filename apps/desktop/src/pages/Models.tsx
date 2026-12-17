@@ -48,9 +48,45 @@ interface DownloadTarget {
   display_name: string;
 }
 
-type DownloadRow =
-  | { kind: 'strata'; m: StrataCatalogItem }
-  | { kind: 'gguf'; m: CatalogItem };
+interface MergedRow {
+  key: string;
+  strata?: StrataCatalogItem;
+  gguf?: CatalogItem;
+  local?: LocalModel;
+}
+
+function normPath(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+/g, '/').toLowerCase();
+}
+
+/** Mirrors strata_catalog::StrataModel::matches_config_name on the backend. */
+function strataMatches(item: StrataCatalogItem, localName: string): boolean {
+  const name = localName.trim().toLowerCase();
+  const model = item.model.toLowerCase();
+  switch (item.family) {
+    case 'qwen4-35b-a3b':
+      return name.includes('qwen4-35b-a3b') && name.endsWith(`-${model}`);
+    case 'qwen36':
+      return name.endsWith(`qwen3.6-35b-a3b-${model}`) || name.includes(`qwen36-${model}`);
+    case 'qwen':
+      return name.endsWith(`qwen3.8-flash-next-${model}`);
+    default:
+      return false;
+  }
+}
+
+function ggufMatches(item: CatalogItem, m: LocalModel): boolean {
+  if (m.format !== 'gguf') return false;
+  const lp = normPath(m.path);
+  const dp = normPath(item.dest_path);
+  if (dp && lp === dp) return true;
+  const file = item.file_name.toLowerCase();
+  if (lp !== file && !lp.endsWith(`/${file}`)) return false;
+  if (!dp) return false;
+  const dpParts = dp.split('/');
+  const lpParts = lp.split('/');
+  return dpParts.length >= 2 && lpParts.length >= 2 && dpParts[dpParts.length - 2] === lpParts[lpParts.length - 2];
+}
 
 function downloadStatus(state: DownloadState): { key: I18nKey; cls: string } {
   switch (state) {
@@ -232,11 +268,46 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
     }
   };
 
-  const models = scan?.models ?? [];
-  const downloadRows: DownloadRow[] = [
-    ...(catalog?.strata_models ?? []).map((m) => ({ kind: 'strata' as const, m })),
-    ...(catalog?.models ?? []).map((m) => ({ kind: 'gguf' as const, m })),
-  ];
+  const localModels = scan?.models ?? [];
+  const snapPath = snapshot.model_path ?? '';
+  const currentLocal =
+    (scan?.selected_id ? localModels.find((m) => m.id === scan.selected_id) : undefined) ??
+    (snapPath ? localModels.find((m) => normPath(m.path) === normPath(snapPath)) : undefined) ??
+    (snapshot.model_name ? localModels.find((m) => m.name === snapshot.model_name) : undefined);
+
+  const rowIsCurrent = (row: MergedRow): boolean => {
+    if (row.local && currentLocal) return row.local.id === currentLocal.id;
+    if (row.gguf && snapPath && normPath(row.gguf.dest_path) === normPath(snapPath)) return true;
+    if (row.strata && row.strata.installed && snapshot.model_name) {
+      return strataMatches(row.strata, snapshot.model_name) || row.strata.display_name === snapshot.model_name;
+    }
+    return false;
+  };
+
+  const usedLocal = new Set<string>();
+  const rows: MergedRow[] = [];
+  for (const item of catalog?.strata_models ?? []) {
+    const local = localModels.find((m) => m.format === 'strata' && !usedLocal.has(m.id) && strataMatches(item, m.name));
+    if (local) usedLocal.add(local.id);
+    rows.push({ key: `strata:${item.id}`, strata: item, local });
+  }
+  for (const item of catalog?.models ?? []) {
+    const local = localModels.find((m) => !usedLocal.has(m.id) && ggufMatches(item, m));
+    if (local) usedLocal.add(local.id);
+    rows.push({ key: `gguf:${item.id}`, gguf: item, local });
+  }
+  for (const m of localModels) {
+    if (usedLocal.has(m.id)) continue;
+    rows.push({ key: `local:${m.id}`, local: m });
+  }
+  const rowRank = (row: MergedRow): number => {
+    if (rowIsCurrent(row)) return 0;
+    if (row.local || row.strata?.installed || row.gguf?.installed) return 1;
+    return 2;
+  };
+  rows.sort((a, b) => rowRank(a) - rowRank(b));
+
+  const modelsDir = scan?.models_dir ?? catalog?.models_dir ?? null;
 
   return (
     <section className="screen" id="screen-models">
@@ -251,7 +322,7 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
           <div className="ph">
             <h2>{t('mod.current')}</h2>
             <span className="en">CURRENT</span>
-            <div className="r">{snapshot.state === 'available' ? <span className="pill on">{t('state.running')}</span> : <span className="pill off">{t('state.stopped')}</span>}</div>
+            <div className="r">{snapshot.state === 'available' ? <span className="pill good">{t('state.running')}</span> : <span className="pill off">{t('state.stopped')}</span>}</div>
           </div>
           <div className="formgrid">
             <div className="field">
@@ -272,108 +343,43 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
             <button className="btn amber" disabled={saving} onClick={save}>
               {saving ? t('c.saving') : t('mod.save')}
             </button>
-            <span className="small muted">{snapshot.model_name || t('mod.none')}</span>
+            <span className="rowflex" style={{ alignItems: 'center', gap: 6, fontSize: 12, color: snapshot.model_path ? 'var(--ok)' : 'var(--warn)' }}>
+              <i style={{ width: 7, height: 7, borderRadius: '50%', background: 'currentColor', flex: 'none' }} />
+              {snapshot.model_path
+                ? `${t('mod.currentReady')}${snapshot.model_name ? ` · ${snapshot.model_name}` : ''}`
+                : t('mod.currentNotReady')}
+            </span>
           </div>
         </div>
 
-        <div className="panel libpanel" style={{ gridColumn: 'span 12' }}>
+        <div className="panel modelpanel" style={{ gridColumn: 'span 12' }}>
           <div className="ph">
-            <h2>{t('mod.catalogTitle')}</h2>
+            <h2>{t('mod.libraryTitle')}</h2>
             <span className="en">LIBRARY</span>
             <div className="r">
-              <button className="btn ghost" disabled={scanning || demo} onClick={loadModels} style={{ fontSize: 11, padding: '4px 9px' }}>
+              <button
+                className="btn ghost"
+                disabled={scanning || demo}
+                onClick={() => {
+                  loadModels();
+                  loadCatalog();
+                }}
+                style={{ fontSize: 11, padding: '4px 9px' }}
+              >
                 {scanning ? t('mod.rescanning') : t('mod.rescan')}
               </button>
             </div>
           </div>
           <div className="pb" style={{ paddingTop: 8, paddingBottom: 8 }}>
             <div className="small muted">{t('mod.libraryNote')}</div>
-            {!demo && scan && (
-              <div className="small" style={{ marginTop: 4, color: 'var(--ink-3)', fontFamily: 'var(--mono)', wordBreak: 'break-all' }}>
-                {t('mod.dir')}: {scan.models_dir ?? '—'}
-                {scan.locmodel_dir ? ` · ${t('mod.locmodelDir')}: ${scan.locmodel_dir}` : ''}
-              </div>
-            )}
-          </div>
-          {demo ? (
-            <div className="pb">
-              <div className="note" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>{t('mod.catalogNote')}</div>
-            </div>
-          ) : models.length === 0 ? (
-            <div className="pb">
-              <div className="note" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
-                {scanning ? t('mod.rescanning') : t('mod.empty')}
-              </div>
-            </div>
-          ) : (
-            <div className="tablewrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{t('mod.colModel')}</th>
-                    <th>{t('mod.colFormat')}</th>
-                    <th>{t('mod.colQuant')}</th>
-                    <th>{t('mod.colSize')}</th>
-                    <th>{t('mod.colStatus')}</th>
-                    <th>{t('mod.colAction')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {models.map((m) => {
-                    const isCurrent = scan?.selected_id === m.id;
-                    const status = statusOf(m);
-                    const busy = selectingId === m.id;
-                    return (
-                      <tr key={m.id} style={isCurrent ? { background: '#1D2321' } : undefined}>
-                        <td>
-                          <b>{m.name}</b>
-                          {isCurrent && <span className="pill on" style={{ marginLeft: 6 }}>{t('mod.selected')}</span>}
-                          <div className="small muted" style={{ fontFamily: 'var(--mono)', wordBreak: 'break-all', marginTop: 2 }} title={m.profile ? `${m.path}\n${m.profile}` : m.path}>
-                            {m.source} · {m.path}
-                          </div>
-                        </td>
-                        <td className="n">{m.format}</td>
-                        <td className="n">{m.quant ?? '—'}</td>
-                        <td className="n">{fmtBytes(m.size_bytes)}</td>
-                        <td>
-                          <span className={`pill ${status.cls}`}>{t(status.key)}</span>
-                        </td>
-                        <td>
-                          <button
-                            className={`btn ${isCurrent ? 'ghost' : 'amber'}`}
-                            disabled={busy || isCurrent || !m.ready || !m.launchable}
-                            onClick={() => useModel(m)}
-                            style={{ fontSize: 11, padding: '4px 9px' }}
-                          >
-                            {busy ? t('mod.using') : t('mod.use')}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        <div className="panel dlpanel" style={{ gridColumn: 'span 12' }}>
-          <div className="ph">
-            <h2>{t('mod.downloadTitle')}</h2>
-            <span className="en">DOWNLOAD</span>
-            <div className="r">
-              <button className="btn ghost" disabled={scanning || demo} onClick={() => loadCatalog()} style={{ fontSize: 11, padding: '4px 9px' }}>
-                {t('mod.rescan')}
-              </button>
-            </div>
-          </div>
-          <div className="pb" style={{ paddingTop: 8, paddingBottom: 8 }}>
-            <div className="small muted">{t('mod.downloadNote')}</div>
-            {!demo && catalog && (
-              <div className="small" style={{ marginTop: 4, color: 'var(--ink-3)', fontFamily: 'var(--mono)', wordBreak: 'break-all' }}>
-                {t('mod.dir')}: {catalog.models_dir ?? '—'}
-                {!catalog.models_dir && (
-                  <button className="btn amber" onClick={() => onGo('settings')} style={{ fontSize: 11, padding: '3px 8px', marginLeft: 8 }}>
+            {!demo && (scan || catalog) && (
+              <div className="rowflex" style={{ marginTop: 4, flexWrap: 'wrap', gap: 8 }}>
+                <span className="small" style={{ color: 'var(--ink-3)', fontFamily: 'var(--mono)', wordBreak: 'break-all' }}>
+                  {t('mod.dir')}: {modelsDir ?? '—'}
+                  {scan?.locmodel_dir ? ` · ${t('mod.locmodelDir')}: ${scan.locmodel_dir}` : ''}
+                </span>
+                {!modelsDir && (
+                  <button className="btn amber" onClick={() => onGo('settings')} style={{ fontSize: 11, padding: '3px 8px' }}>
                     {t('set.title')}
                   </button>
                 )}
@@ -384,17 +390,19 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
             <div className="pb">
               <div className="note" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>{t('mod.catalogNote')}</div>
             </div>
-          ) : !catalog ? (
+          ) : rows.length === 0 ? (
             <div className="pb">
-              <div className="note" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>{t('mod.rescanning')}</div>
+              <div className="note" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
+                {!scan && !catalog ? t('mod.rescanning') : scanning ? t('mod.rescanning') : t('mod.empty')}
+              </div>
             </div>
           ) : (
-            <div className="tablewrap dlscroll">
+            <div className="tablewrap">
               <table className="table">
                 <thead>
                   <tr>
                     <th>{t('mod.colModel')}</th>
-                    <th>{t('mod.colParams')}</th>
+                    <th>{t('mod.colSpec')}</th>
                     <th>{t('mod.colQuant')}</th>
                     <th>{t('mod.colSize')}</th>
                     <th>{t('mod.colCaps')} / {t('mod.colHardware')}</th>
@@ -404,37 +412,87 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
                   </tr>
                 </thead>
                 <tbody>
-                  {downloadRows.map((row) => {
-                    const m = row.m;
-                    const isStrata = row.kind === 'strata';
-                    const strata = row.kind === 'strata' ? row.m : null;
-                    const gguf = row.kind === 'gguf' ? row.m : null;
-                    const job = m.job;
+                  {rows.map((row) => {
+                    const strata = row.strata;
+                    const gguf = row.gguf;
+                    const local = row.local;
+                    const catalogModel = strata ?? gguf;
+                    const target: DownloadTarget | null = catalogModel
+                      ? { id: catalogModel.id, display_name: catalogModel.display_name }
+                      : null;
+                    const isCurrent = rowIsCurrent(row);
+                    const name = local?.name ?? catalogModel?.display_name ?? '—';
+                    const spec = gguf ? gguf.params : strata ? 'strata' : local?.format ?? '—';
+                    const quant = strata?.quant ?? gguf?.quant ?? local?.quant ?? '—';
+                    const sizeBytes = strata?.size_bytes ?? gguf?.size_bytes ?? local?.size_bytes ?? 0;
+                    const license = gguf?.license ?? '—';
+                    const job = strata?.job ?? gguf?.job ?? null;
                     const active = !!job && ACTIVE_STATES.includes(job.state);
                     const paused = job?.state === 'paused';
                     const failed = job?.state === 'failed';
-                    const installed = m.installed || job?.state === 'ready';
-                    const busy = busyId === m.id;
+                    const installedCatalog = !!(strata?.installed || gguf?.installed) || job?.state === 'ready';
+                    const busy = target ? busyId === target.id : false;
+                    const localBusy = local ? selectingId === local.id : false;
                     const pct = job && job.total_bytes > 0 ? Math.max(0, Math.min(100, (job.downloaded_bytes / job.total_bytes) * 100)) : 0;
                     const status = job ? downloadStatus(job.state) : null;
                     const blocked = hasActiveJob && !active && !paused;
+                    const localStatus = local ? statusOf(local) : null;
+                    const progress = job && (active || paused || failed) ? (
+                      <div style={{ marginTop: 4 }}>
+                        <div style={{ height: 4, background: '#26292C' }}>
+                          <i style={{ display: 'block', height: '100%', width: `${pct}%`, background: 'var(--local)' }} />
+                        </div>
+                        <div className="small muted" style={{ marginTop: 3, fontFamily: 'var(--mono)', fontSize: 10 }}>
+                          {fmtBytes(job.downloaded_bytes)} / {fmtBytes(job.total_bytes)}
+                          {job.speed_bps > 0 ? ` · ${fmtSpeed(job.speed_bps)}` : ''}
+                          {job.eta_secs ? ` · ${fmtEta(job.eta_secs)}` : ''}
+                        </div>
+                        {job.file_name && (active || paused) && (
+                          <div className="small muted" style={{ marginTop: 2, fontSize: 10, wordBreak: 'break-all', maxWidth: 220 }}>
+                            {job.file_name}
+                          </div>
+                        )}
+                        {failed && job.error && (
+                          <div className="small" style={{ color: '#E08A78', marginTop: 3, wordBreak: 'break-word', maxWidth: 220 }}>
+                            {job.error}
+                          </div>
+                        )}
+                      </div>
+                    ) : null;
                     return (
-                      <tr key={m.id}>
-                        <td style={{ maxWidth: 360 }}>
-                          <b>{m.display_name}</b>
-                          {isStrata && <span className="pill strata" style={{ marginLeft: 6 }}>{t('mod.strataBadge')}</span>}
-                          {m.recommended && <span className="pill on" style={{ marginLeft: 6 }}>{t('mod.recommended')}</span>}
-                          <div className="small muted" style={{ marginTop: 2 }}>{m.description}</div>
-                          <div className="small muted" style={{ fontFamily: 'var(--mono)', wordBreak: 'break-all', marginTop: 2 }}>
-                            {strata ? `strata · ${strata.family} / ${strata.model}` : `${gguf!.repo}/${gguf!.file_name}`}
+                      <tr key={row.key} className={isCurrent ? 'current' : undefined}>
+                        <td style={{ maxWidth: 380 }}>
+                          <b>{name}</b>
+                          {isCurrent && <span className="pill on" style={{ marginLeft: 6 }}>{t('mod.selected')}</span>}
+                          {strata && <span className="pill strata" style={{ marginLeft: 6 }}>{t('mod.strataBadge')}</span>}
+                          {(strata?.recommended || gguf?.recommended) && (
+                            <span className="pill on" style={{ marginLeft: 6 }}>{t('mod.recommended')}</span>
+                          )}
+                          {catalogModel?.description && (
+                            <div className="small muted" style={{ marginTop: 2 }}>{catalogModel.description}</div>
+                          )}
+                          <div
+                            className="small muted"
+                            style={{ fontFamily: 'var(--mono)', wordBreak: 'break-all', marginTop: 2 }}
+                            title={local ? (local.profile ? `${local.path}\n${local.profile}` : local.path) : undefined}
+                          >
+                            {local
+                              ? `${local.source} · ${local.path}`
+                              : strata
+                                ? `strata · ${strata.family} / ${strata.model}`
+                                : gguf
+                                  ? `${gguf.repo}/${gguf.file_name}`
+                                  : ''}
                           </div>
                         </td>
-                        <td className="n">{gguf ? gguf.params : '—'}</td>
-                        <td className="n">{m.quant}</td>
+                        <td className="n">{spec}</td>
+                        <td className="n">{quant}</td>
                         <td className="n">
-                          {strata ? `≈ ${fmtBytes(strata.size_bytes)}` : fmtBytes(m.size_bytes)}
+                          {strata ? `≈ ${fmtBytes(sizeBytes)}` : fmtBytes(sizeBytes)}
                           {gguf && (
-                            <div className="small muted" style={{ fontFamily: 'inherit' }}>≥ {gguf.min_ram_gb} GB / {t('mod.colRam')} {gguf.recommended_ram_gb} GB</div>
+                            <div className="small muted" style={{ fontFamily: 'inherit' }}>
+                              ≥ {gguf.min_ram_gb} GB / {t('mod.colRam')} {gguf.recommended_ram_gb} GB
+                            </div>
                           )}
                         </td>
                         <td>
@@ -445,43 +503,29 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
                                 <div className="small muted" style={{ fontFamily: 'inherit' }}>≥ {strata.min_ram_gb} GB {t('mod.ram')}</div>
                               )}
                             </div>
-                          ) : (
+                          ) : gguf ? (
                             <div className="rowflex" style={{ flexWrap: 'wrap', gap: 4 }}>
-                              {gguf!.capabilities.map((c) => (
+                              {gguf.capabilities.map((c) => (
                                 <span key={c} className="pill off" style={{ fontSize: 10 }}>{c}</span>
                               ))}
                             </div>
+                          ) : (
+                            <span className="small muted" style={{ fontFamily: 'var(--mono)' }}>{local?.source ?? '—'}</span>
                           )}
                         </td>
-                        <td className="n">{gguf ? gguf.license : '—'}</td>
+                        <td className="n">{license}</td>
                         <td style={{ minWidth: 150 }}>
-                          {installed && !active && !paused && !failed ? (
+                          {localStatus ? (
+                            <>
+                              <span className={`pill ${localStatus.cls}`}>{t(localStatus.key)}</span>
+                              {progress}
+                            </>
+                          ) : installedCatalog && !active && !paused && !failed ? (
                             <span className="pill on">{t('mod.installed')}</span>
                           ) : status ? (
                             <>
                               <span className={`pill ${status.cls}`}>{t(status.key)}</span>
-                              {job && (active || paused || failed) && (
-                                <div style={{ marginTop: 4 }}>
-                                  <div style={{ height: 4, background: '#26292C' }}>
-                                    <i style={{ display: 'block', height: '100%', width: `${pct}%`, background: 'var(--local)' }} />
-                                  </div>
-                                  <div className="small muted" style={{ marginTop: 3, fontFamily: 'var(--mono)', fontSize: 10 }}>
-                                    {fmtBytes(job.downloaded_bytes)} / {fmtBytes(job.total_bytes)}
-                                    {job.speed_bps > 0 ? ` · ${fmtSpeed(job.speed_bps)}` : ''}
-                                    {job.eta_secs ? ` · ${fmtEta(job.eta_secs)}` : ''}
-                                  </div>
-                                  {job.file_name && (active || paused) && (
-                                    <div className="small muted" style={{ marginTop: 2, fontSize: 10, wordBreak: 'break-all', maxWidth: 220 }}>
-                                      {job.file_name}
-                                    </div>
-                                  )}
-                                  {failed && job.error && (
-                                    <div className="small" style={{ color: '#E08A78', marginTop: 3, wordBreak: 'break-word', maxWidth: 220 }}>
-                                      {job.error}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
+                              {progress}
                             </>
                           ) : (
                             <span className="pill off">—</span>
@@ -489,41 +533,57 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
                         </td>
                         <td>
                           <div className="rowflex" style={{ flexWrap: 'wrap', gap: 4 }}>
-                            {active && (
-                              <>
-                                <button className="btn ghost" disabled={busy} onClick={() => pauseDl(m)} style={{ fontSize: 11, padding: '4px 9px' }}>
-                                  {t('mod.pause')}
-                                </button>
-                                <button className="btn ghost" disabled={busy} onClick={() => cancelDl(m)} style={{ fontSize: 11, padding: '4px 9px' }}>
-                                  {t('mod.cancel')}
-                                </button>
-                              </>
-                            )}
-                            {paused && (
-                              <>
-                                <button className="btn amber" disabled={busy || hasActiveJob} onClick={() => startDl(m)} style={{ fontSize: 11, padding: '4px 9px' }}>
-                                  {t('mod.resume')}
-                                </button>
-                                <button className="btn ghost" disabled={busy} onClick={() => cancelDl(m)} style={{ fontSize: 11, padding: '4px 9px' }}>
-                                  {t('mod.cancel')}
-                                </button>
-                              </>
-                            )}
-                            {failed && (
-                              <>
-                                <button className="btn amber" disabled={busy || blocked} onClick={() => startDl(m)} style={{ fontSize: 11, padding: '4px 9px' }}>
-                                  {t('mod.resume')}
-                                </button>
-                                <button className="btn ghost" disabled={busy} onClick={() => cancelDl(m)} style={{ fontSize: 11, padding: '4px 9px' }}>
-                                  {t('mod.cancel')}
-                                </button>
-                              </>
-                            )}
-                            {!installed && !active && !paused && !failed && (
-                              <button className="btn amber" disabled={busy || blocked} onClick={() => startDl(m)} style={{ fontSize: 11, padding: '4px 9px' }}>
-                                {busy ? t('mod.downloading') : t('mod.download')}
+                            {local ? (
+                              <button
+                                className={`btn ${isCurrent ? 'ghost' : 'amber'}`}
+                                disabled={localBusy || isCurrent || !local.ready || !local.launchable}
+                                onClick={() => useModel(local)}
+                                style={{ fontSize: 11, padding: '4px 9px' }}
+                              >
+                                {localBusy ? t('mod.using') : isCurrent ? t('mod.selected') : t('mod.use')}
                               </button>
-                            )}
+                            ) : target ? (
+                              <>
+                                {active && (
+                                  <>
+                                    <button className="btn ghost" disabled={busy} onClick={() => pauseDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                      {t('mod.pause')}
+                                    </button>
+                                    <button className="btn ghost" disabled={busy} onClick={() => cancelDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                      {t('mod.cancel')}
+                                    </button>
+                                  </>
+                                )}
+                                {paused && (
+                                  <>
+                                    <button className="btn amber" disabled={busy || hasActiveJob} onClick={() => startDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                      {t('mod.resume')}
+                                    </button>
+                                    <button className="btn ghost" disabled={busy} onClick={() => cancelDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                      {t('mod.cancel')}
+                                    </button>
+                                  </>
+                                )}
+                                {failed && (
+                                  <>
+                                    <button className="btn amber" disabled={busy || blocked} onClick={() => startDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                      {t('mod.resume')}
+                                    </button>
+                                    <button className="btn ghost" disabled={busy} onClick={() => cancelDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                      {t('mod.cancel')}
+                                    </button>
+                                  </>
+                                )}
+                                {!installedCatalog && !active && !paused && !failed && (
+                                  <button className="btn amber" disabled={busy || blocked} onClick={() => startDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                    {busy ? t('mod.downloading') : t('mod.download')}
+                                  </button>
+                                )}
+                                {installedCatalog && !active && !paused && !failed && (
+                                  <span className="small muted">—</span>
+                                )}
+                              </>
+                            ) : null}
                           </div>
                         </td>
                       </tr>

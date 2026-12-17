@@ -213,7 +213,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
       </div>
       <div className="pagescroll">
       <div className="grid">
-        <div className="panel control">
+        <div className={`panel control${running ? ' running' : ''}`}>
           <div className="ph">
             <h2>{t('card.service')}</h2>
             <span className="en">SERVICE</span>
@@ -263,6 +263,9 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
                 <div className="modelrow">
                   <span>{t('svc.model')}</span>
                   <b>{snapshot.model_name || '—'}</b>
+                  <span className={`pill ${snapshot.model_path ? 'on' : 'warn'}`} style={{ marginLeft: 6, fontSize: 10 }}>
+                    {snapshot.model_path ? t('set.modelReady') : t('set.modelNotReady')}
+                  </span>
                   <button className="chip" onClick={() => onGo('models')}>
                     {t('svc.switch')}
                   </button>
@@ -283,12 +286,12 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
             </div>
           </div>
           <div className="addrbar">
-            <div className="addr">
+            <div className={`addr${running ? ' live' : ''}`}>
               <span className="k">{t('addr.local')}</span>
               <code>{snapshot.local_base_url}</code>
               <CopyButton lang={lang} className="badge cpbadge" onClick={() => onCopy(snapshot.local_base_url)} />
             </div>
-            <div className={`addr${remoteOn ? '' : ' off'}`}>
+            <div className={`addr${remoteOn ? ' live' : ' off'}`}>
               <span className="k">{t('addr.remote')}</span>
               <code>{remoteAddrText}</code>
               {remoteOn && (
