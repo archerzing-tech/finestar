@@ -49,6 +49,11 @@ export interface AppConfig {
   model_profile: string;
   model_id: string;
   models_dir: string;
+  engine: string;
+  llama_bin: string;
+  llama_args: string[];
+  maya_bin: string;
+  maya_args: string[];
   github_mirror: string;
   hf_endpoint: string;
   strata_bin: string;
@@ -71,6 +76,7 @@ export interface LocalModel {
   path: string;
   profile: string | null;
   source: string;
+  engine: string;
   ready: boolean;
   launchable: boolean;
   modified_at: number | null;
@@ -266,6 +272,7 @@ export interface InstallProgress {
 export interface InstallProgressMap {
   tailscale: InstallProgress | null;
   strata: InstallProgress | null;
+  llamacpp: InstallProgress | null;
 }
 
 export async function fetchInstallProgress(): Promise<InstallProgressMap | null> {
@@ -296,6 +303,35 @@ export async function installTailscale(): Promise<InstallStartResult> {
 export async function installStrata(): Promise<InstallStartResult> {
   try {
     return await request<InstallStartResult>('/api/strata/install', { method: 'POST', body: '{}' });
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export interface EngineProbe {
+  engine: string;
+  label: string;
+  available: boolean;
+  version: string | null;
+  detail: string | null;
+  bin: string;
+}
+
+export async function fetchEngines(): Promise<EngineProbe[] | null> {
+  try {
+    const res = await request<{ ok: boolean; data?: EngineProbe[] }>('/api/engines');
+    return res.ok && res.data ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function installEngine(engine: string): Promise<InstallStartResult> {
+  try {
+    return await request<InstallStartResult>('/api/engines/install', {
+      method: 'POST',
+      body: JSON.stringify({ engine }),
+    });
   } catch (e) {
     return { ok: false, error: String(e) };
   }

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 const MAX_RING: usize = 500;
+const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LogRow {
@@ -49,6 +50,15 @@ impl LogHub {
                 guard.pop_front();
             }
             guard.push_back(row.clone());
+        }
+        if let Ok(meta) = std::fs::metadata(self.path.as_path()) {
+            if meta.len() >= MAX_LOG_BYTES {
+                let mut backup = self.path.as_os_str().to_os_string();
+                backup.push(".1");
+                let backup = PathBuf::from(backup);
+                let _ = std::fs::remove_file(&backup);
+                let _ = std::fs::rename(self.path.as_path(), &backup);
+            }
         }
         if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(self.path.as_path()) {
             if let Ok(line) = serde_json::to_string(&row) {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 const TAILSCALE_MAC_PKG: &str = "https://pkgs.tailscale.com/stable/Tailscale-latest-macos.pkg";
@@ -19,6 +19,8 @@ const STRATA_INSTALL_PS1: &str = "https://github.com/Niko1221/Strata/releases/la
 pub const COMPONENT_TAILSCALE: &str = "tailscale";
 /// Component key for Strata installer progress.
 pub const COMPONENT_STRATA: &str = "strata";
+/// Component key for llama.cpp installer progress.
+pub const COMPONENT_LLAMA: &str = "llamacpp";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -143,74 +145,171 @@ pub fn set_done_message(component: &'static str, message: &str) {
     });
 }
 
+fn part_of(dest: &Path) -> PathBuf {
+    let mut s = dest.as_os_str().to_os_string();
+    s.push(".part");
+    PathBuf::from(s)
+}
+
+fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
 async fn download_one(component: &'static str, url: &str, dest: &Path) -> Result<(), String> {
     begin(component, InstallPhase::Downloading, "准备下载");
     update_progress(component, |p| {
         p.url = url.to_string();
         p.dest = dest.to_string_lossy().to_string();
     });
+    if let Some(parent) = dest.parent() {
+        let _ = tokio::fs::create_dir_all(parent).await;
+    }
     let client = reqwest::Client::builder()
         .user_agent("FineStar/0.1")
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(900))
         .build()
         .map_err(|e| format!("初始化下载失败：{e}"))?;
-    let resp = client.get(url).send().await.map_err(|e| format!("下载失败：{e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("下载失败：HTTP {}", resp.status().as_u16()));
-    }
-    let total = resp
-        .headers()
-        .get(reqwest::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .or_else(|| resp.content_length())
-        .filter(|n| *n > 0);
-    update_progress(component, |p| {
-        p.phase = InstallPhase::Downloading;
-        p.total = total;
-        p.downloaded = 0;
-        p.percent = total.map(|_| 0.0);
-    });
-    if let Some(parent) = dest.parent() {
-        let _ = tokio::fs::create_dir_all(parent).await;
-    }
-    let mut file = tokio::fs::File::create(dest).await.map_err(|e| format!("无法写入安装包：{e}"))?;
-    let mut stream = resp.bytes_stream();
-    let mut downloaded: u64 = 0;
-    let mut last_tick = Instant::now();
-    let mut last_bytes: u64 = 0;
-    let mut speed: f64 = 0.0;
-    while let Some(part) = stream.next().await {
-        let part = part.map_err(|e| format!("下载中断：{e}"))?;
-        file.write_all(&part).await.map_err(|e| format!("无法写入安装包：{e}"))?;
-        downloaded += part.len() as u64;
-        let elapsed = last_tick.elapsed().as_secs_f64();
-        if elapsed >= 0.25 {
-            let instant = downloaded.saturating_sub(last_bytes) as f64 / elapsed;
-            speed = if speed <= 0.0 { instant } else { speed * 0.55 + instant * 0.45 };
-            last_tick = Instant::now();
-            last_bytes = downloaded;
-            let speed_bps = speed.round() as u64;
-            update_progress(component, |p| {
-                p.phase = InstallPhase::Downloading;
-                p.downloaded = downloaded;
-                p.total = total;
-                p.percent = total.map(|t| ((downloaded.min(t) as f64 / t as f64) * 100.0).min(100.0));
-                p.speed_bps = speed_bps;
-            });
+    let part = part_of(dest);
+    let mut last_error = String::new();
+    for attempt in 0..3u32 {
+        let existing = file_len(&part);
+        let mut req = client.get(url);
+        if existing > 0 {
+            req = req.header("range", format!("bytes={existing}-"));
         }
-    }
-    file.flush().await.map_err(|e| format!("无法写入安装包：{e}"))?;
-    update_progress(component, |p| {
-        p.downloaded = downloaded;
-        if total.is_none() {
-            p.total = Some(downloaded);
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                last_error = format!("下载失败：{e}");
+                if attempt < 2 {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+                return Err(last_error);
+            }
+        };
+        let status = resp.status();
+        if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+            let total = resp
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.rsplit('/').next())
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            if existing > 0 && existing == total {
+                let _ = tokio::fs::remove_file(dest).await;
+                tokio::fs::rename(&part, dest).await.map_err(|e| format!("无法保存安装包：{e}"))?;
+                update_progress(component, |p| {
+                    p.downloaded = total;
+                    p.total = Some(total);
+                    p.percent = Some(100.0);
+                    p.speed_bps = 0;
+                });
+                return Ok(());
+            }
+            let _ = tokio::fs::remove_file(&part).await;
+            last_error = "下载失败：HTTP 416".into();
+            continue;
         }
-        p.percent = Some(100.0);
-        p.speed_bps = 0;
-    });
-    Ok(())
+        if !status.is_success() {
+            return Err(format!("下载失败：HTTP {}", status.as_u16()));
+        }
+        let partial = status == reqwest::StatusCode::PARTIAL_CONTENT && existing > 0;
+        let content_len = resp
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|n| *n > 0);
+        let (mut downloaded, total) = if partial {
+            (existing, content_len.map(|n| existing + n))
+        } else {
+            (0, content_len)
+        };
+        update_progress(component, |p| {
+            p.phase = InstallPhase::Downloading;
+            p.total = total;
+            p.downloaded = downloaded;
+            p.percent = total.map(|t| ((downloaded.min(t) as f64 / t as f64) * 100.0).min(100.0));
+        });
+        let mut file = match if partial {
+            tokio::fs::OpenOptions::new().append(true).open(&part).await
+        } else {
+            tokio::fs::File::create(&part).await
+        } {
+            Ok(f) => f,
+            Err(e) => return Err(format!("无法写入安装包：{e}")),
+        };
+        let mut stream = resp.bytes_stream();
+        let mut last_tick = Instant::now();
+        let mut last_bytes = downloaded;
+        let mut speed: f64 = 0.0;
+        let mut stream_error: Option<String> = None;
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(30), stream.next()).await;
+            let part_chunk = match next {
+                Ok(Some(Ok(bytes))) => bytes,
+                Ok(Some(Err(e))) => {
+                    stream_error = Some(format!("下载中断：{e}"));
+                    break;
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    stream_error = Some("下载超时（30 秒无数据）".into());
+                    break;
+                }
+            };
+            if let Err(e) = file.write_all(&part_chunk).await {
+                stream_error = Some(format!("无法写入安装包：{e}"));
+                break;
+            }
+            downloaded += part_chunk.len() as u64;
+            let elapsed = last_tick.elapsed().as_secs_f64();
+            if elapsed >= 0.25 {
+                let instant = downloaded.saturating_sub(last_bytes) as f64 / elapsed;
+                speed = if speed <= 0.0 { instant } else { speed * 0.55 + instant * 0.45 };
+                last_tick = Instant::now();
+                last_bytes = downloaded;
+                let speed_bps = speed.round() as u64;
+                update_progress(component, |p| {
+                    p.phase = InstallPhase::Downloading;
+                    p.downloaded = downloaded;
+                    p.total = total;
+                    p.percent = total.map(|t| ((downloaded.min(t) as f64 / t as f64) * 100.0).min(100.0));
+                    p.speed_bps = speed_bps;
+                });
+            }
+        }
+        let _ = file.flush().await;
+        drop(file);
+        if stream_error.is_none() {
+            if let Some(t) = total {
+                if downloaded < t {
+                    stream_error = Some(format!("下载不完整：已下载 {downloaded} / {t} 字节"));
+                }
+            }
+        }
+        if let Some(err) = stream_error {
+            last_error = err;
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+            return Err(last_error);
+        }
+        let _ = tokio::fs::remove_file(dest).await;
+        tokio::fs::rename(&part, dest).await.map_err(|e| format!("无法保存安装包：{e}"))?;
+        update_progress(component, |p| {
+            p.downloaded = downloaded;
+            p.total = Some(total.unwrap_or(downloaded));
+            p.percent = Some(100.0);
+            p.speed_bps = 0;
+        });
+        return Ok(());
+    }
+    Err(if last_error.is_empty() { "下载失败".into() } else { last_error })
 }
 
 async fn download(component: &'static str, url: &str, dest: &Path) -> Result<(), String> {
@@ -219,6 +318,29 @@ async fn download(component: &'static str, url: &str, dest: &Path) -> Result<(),
 
 /// Download a GitHub asset by trying the candidates from `github_url_candidates`
 /// (GHSpeed mirror pool or explicit mirror first, direct URL last).
+fn validate_script(path: &Path) -> Result<(), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("无法读取脚本：{e}"))?;
+    if bytes.is_empty() {
+        return Err("脚本内容为空".into());
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("<!doctype") || lower.contains("<html") {
+        return Err("下载到的是网页而不是安装脚本".into());
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+    if name.ends_with(".ps1") {
+        if !lower.contains("strata") && !lower.contains("llama") && !lower.contains("install") {
+            return Err("PowerShell 脚本内容无效".into());
+        }
+    } else if lower.starts_with("#!") || lower.contains("strata") {
+        // looks like a shell script
+    } else {
+        return Err("Shell 脚本内容无效".into());
+    }
+    Ok(())
+}
+
 async fn download_github_candidates(
     component: &'static str,
     url: &str,
@@ -229,7 +351,13 @@ async fn download_github_candidates(
     let mut errors = Vec::new();
     for candidate in &candidates {
         match download_one(component, candidate, dest).await {
-            Ok(()) => return Ok(()),
+            Ok(()) => match validate_script(dest) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    let _ = std::fs::remove_file(dest);
+                    errors.push(format!("{candidate}：{e}"));
+                }
+            },
             Err(e) => errors.push(format!("{candidate}：{e}")),
         }
     }
@@ -327,14 +455,117 @@ async fn monitor_strata_windows_download(started: SystemTime) {
 }
 
 async fn run_command(program: &str, args: &[&str], secs: u64) -> Result<Output, String> {
+    run_command_env(program, args, &[], secs).await
+}
+
+async fn run_command_env(
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    secs: u64,
+) -> Result<Output, String> {
     let mut cmd = Command::new(program);
-    cmd.args(args).stdin(Stdio::null()).kill_on_drop(true);
+    cmd.args(args).envs(envs.iter().copied()).stdin(Stdio::null()).kill_on_drop(true);
     crate::process::tokio_no_window(&mut cmd);
     match tokio::time::timeout(Duration::from_secs(secs), cmd.output()).await {
         Ok(Ok(out)) => Ok(out),
         Ok(Err(e)) => Err(format!("无法执行 {program}：{e}")),
         Err(_) => Err(format!("{program} 执行超时")),
     }
+}
+
+async fn run_script_streaming(
+    component: &'static str,
+    program: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    secs: u64,
+    message_prefix: &str,
+) -> Result<Output, String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .envs(envs.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    crate::process::tokio_no_window(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| format!("无法执行 {program}：{e}"))?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let mut out = String::new();
+    let mut err = String::new();
+    let read_all = async {
+        let mut out_lines = stdout.map(|s| BufReader::new(s).lines());
+        let mut err_lines = stderr.map(|s| BufReader::new(s).lines());
+        loop {
+            let line = tokio::select! {
+                maybe = async { match out_lines.as_mut() { Some(r) => r.next_line().await, None => Ok(None) } } => {
+                    (0u8, maybe)
+                }
+                maybe = async { match err_lines.as_mut() { Some(r) => r.next_line().await, None => Ok(None) } } => {
+                    (1u8, maybe)
+                }
+            };
+            match line {
+                (0, Ok(Some(l))) => {
+                    out.push_str(&l);
+                    out.push('\n');
+                    update_message(component, message_prefix, &l);
+                }
+                (1, Ok(Some(l))) => {
+                    err.push_str(&l);
+                    err.push('\n');
+                    update_message(component, message_prefix, &l);
+                }
+                (0, Ok(None)) => {
+                    out_lines = None;
+                    if err_lines.is_none() {
+                        break;
+                    }
+                }
+                (1, Ok(None)) => {
+                    err_lines = None;
+                    if out_lines.is_none() {
+                        break;
+                    }
+                }
+                (_, Err(_)) => break,
+                _ => break,
+            }
+        }
+    };
+    let status = match tokio::time::timeout(Duration::from_secs(secs), async {
+        read_all.await;
+        child.wait().await
+    })
+    .await
+    {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => return Err(format!("{program} 执行失败：{e}")),
+        Err(_) => {
+            let _ = child.kill().await;
+            return Err(format!("{program} 执行超时"));
+        }
+    };
+    Ok(Output {
+        status,
+        stdout: out.into_bytes(),
+        stderr: err.into_bytes(),
+    })
+}
+
+fn update_message(component: &'static str, prefix: &str, line: &str) {
+    let line = line.trim();
+    if line.is_empty() {
+        return;
+    }
+    let short: String = line.chars().take(120).collect();
+    update_progress(component, |p| {
+        p.phase = InstallPhase::Installing;
+        p.message = format!("{prefix}：{short}");
+        p.speed_bps = 0;
+    });
 }
 
 fn failure_text(out: &Output) -> String {
@@ -370,6 +601,9 @@ async fn install_tailscale_macos() -> Result<String, String> {
         p.message = "正在安装 Tailscale".into();
         p.speed_bps = 0;
     });
+    // Ask the running Tailscale menu app to quit before updating its bundle.
+    let _ = run_command("osascript", &["-e", "tell application \"Tailscale\" to quit"], 15).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
     let path = pkg.to_string_lossy().replace('\'', "'\\''");
     let script = format!(
         "do shell script \"installer -pkg '{}' -target /\" with administrator privileges",
@@ -398,16 +632,21 @@ async fn install_tailscale_windows() -> Result<String, String> {
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| format!("初始化下载失败：{e}"))?;
-    let resp = client
-        .head(TAILSCALE_WIN_LATEST)
-        .send()
-        .await
-        .map_err(|e| format!("获取 Tailscale 版本失败：{e}"))?;
-    let final_url = resp.url().as_str().to_string();
-    let file = final_url.rsplit('/').next().unwrap_or("");
-    let ver = file.trim_start_matches("tailscale-setup-").trim_end_matches(".exe");
+    let mut ver = String::new();
+    match client.head(TAILSCALE_WIN_LATEST).send().await {
+        Ok(resp) if resp.status().is_success() => {
+            let final_url = resp.url().as_str().to_string();
+            let file = final_url.rsplit('/').next().unwrap_or("");
+            if let Some(found) = extract_version(file) {
+                ver = found;
+            }
+        }
+        _ => {}
+    }
     if ver.is_empty() {
-        return Err("无法获取 Tailscale 版本".into());
+        ver = latest_tailscale_version()
+            .await
+            .ok_or_else(|| "无法获取 Tailscale 版本".to_string())?;
     }
     let arch = match std::env::consts::ARCH {
         "x86_64" => "amd64",
@@ -460,14 +699,190 @@ async fn install_tailscale_linux() -> Result<String, String> {
     Ok("Tailscale 已安装并启动，请运行 tailscale up 登录".into())
 }
 
+fn llama_asset(_version: &str) -> Option<&'static str> {
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    match (os, arch) {
+        ("macos", "aarch64") => Some("bin-macos-arm64.tar.gz"),
+        ("macos", _) => Some("bin-macos-x64.tar.gz"),
+        ("linux", "aarch64") => Some("bin-ubuntu-arm64.tar.gz"),
+        ("linux", _) => Some("bin-ubuntu-x64.tar.gz"),
+        ("windows", "aarch64") => Some("bin-win-cpu-arm64.zip"),
+        ("windows", _) => Some("bin-win-cpu-x64.zip"),
+        _ => None,
+    }
+}
+
+async fn latest_llamacpp_tag(github_mirror: &str) -> Option<String> {
+    let client = version_client()?;
+    const API: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest";
+    for candidate in crate::accel::github_url_candidates(API, github_mirror) {
+        let Ok(resp) = client.get(&candidate).header("accept", "application/vnd.github+json").send().await else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(body) = resp.text().await else { continue };
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&body) else { continue };
+        if let Some(tag) = parsed.get("tag_name").and_then(|v| v.as_str()).map(|s| s.trim().to_string()) {
+            if !tag.is_empty() {
+                return Some(tag);
+            }
+        }
+    }
+    None
+}
+
+fn find_named(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
+    if depth > 4 || !dir.is_dir() {
+        return None;
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            if entry.file_name().to_string_lossy().eq_ignore_ascii_case(name) {
+                return Some(path);
+            }
+        } else if path.is_dir() {
+            if let Some(found) = find_named(&path, name, depth + 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn copy_tree_files(src: &Path, dest: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dest).map_err(|e| format!("无法创建 {}：{e}", dest.display()))?;
+    let entries = std::fs::read_dir(src).map_err(|e| format!("无法读取 {}：{e}", src.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let target = dest.join(&name);
+        if path.is_dir() {
+            copy_tree_files(&path, &target)?;
+        } else if path.is_file() {
+            let _ = std::fs::remove_file(&target);
+            std::fs::copy(&path, &target).map_err(|e| format!("无法复制 {}：{e}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn install_llamacpp(github_mirror: &str, data_dir: &Path) -> Result<String, String> {
+    let result = install_llamacpp_inner(github_mirror, data_dir).await;
+    finish(COMPONENT_LLAMA, &result);
+    result
+}
+
+async fn install_llamacpp_inner(github_mirror: &str, data_dir: &Path) -> Result<String, String> {
+    begin(COMPONENT_LLAMA, InstallPhase::Resolving, "获取 llama.cpp 最新版本");
+    let tag = latest_llamacpp_tag(github_mirror)
+        .await
+        .ok_or_else(|| "无法获取 llama.cpp 最新版本，请检查网络或 GitHub 镜像设置".to_string())?;
+    let suffix = llama_asset(&tag).ok_or_else(|| "当前系统暂无预编译的 llama.cpp 安装包".to_string())?;
+    let asset = format!("llama-{tag}-{suffix}");
+    let url = format!("https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{asset}");
+    let ext = if suffix.ends_with(".zip") { "zip" } else { "tar.gz" };
+    let archive = std::env::temp_dir().join(format!("finestar-llama-{tag}.{ext}"));
+    let candidates = crate::accel::github_url_candidates(&url, github_mirror);
+    let mut errors = Vec::new();
+    let mut downloaded = false;
+    for candidate in &candidates {
+        match download_one(COMPONENT_LLAMA, candidate, &archive).await {
+            Ok(()) => {
+                downloaded = true;
+                break;
+            }
+            Err(e) => errors.push(format!("{candidate}：{e}")),
+        }
+    }
+    if !downloaded {
+        return Err(format!("下载 llama.cpp 失败：{}", errors.join("；")));
+    }
+    let dest = data_dir.join("engines").join("llama");
+    let _ = std::fs::remove_dir_all(&dest);
+    std::fs::create_dir_all(&dest).map_err(|e| format!("无法创建 {}：{e}", dest.display()))?;
+    update_progress(COMPONENT_LLAMA, |p| {
+        p.phase = InstallPhase::Installing;
+        p.message = "正在解压 llama.cpp".into();
+        p.speed_bps = 0;
+    });
+    let archive_s = archive.to_string_lossy().to_string();
+    let dest_s = dest.to_string_lossy().to_string();
+    if ext == "zip" {
+        let ps = format!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            archive_s.replace('\'', "''"),
+            dest_s.replace('\'', "''")
+        );
+        let out = run_command("powershell", &["-NoProfile", "-Command", &ps], 600).await?;
+        if !out.status.success() {
+            let _ = std::fs::remove_file(&archive);
+            return Err(format!("解压 llama.cpp 失败{}", failure_text(&out)));
+        }
+    } else {
+        let out = run_command("tar", &["-xzf", &archive_s, "-C", &dest_s], 600).await?;
+        if !out.status.success() {
+            let _ = std::fs::remove_file(&archive);
+            return Err(format!("解压 llama.cpp 失败{}", failure_text(&out)));
+        }
+    }
+    let _ = std::fs::remove_file(&archive);
+    let bin_name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+    let bin = find_named(&dest, bin_name, 0).ok_or_else(|| "llama.cpp 安装包中未找到 llama-server".to_string())?;
+    if let Some(parent) = bin.parent() {
+        if parent != dest {
+            copy_tree_files(parent, &dest)?;
+        }
+    }
+    let final_bin = dest.join(bin_name);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(&final_bin) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = std::fs::set_permissions(&final_bin, perms);
+        }
+    }
+    Ok(format!("llama.cpp 已安装：{}", final_bin.display()))
+}
+
 pub async fn install_strata(github_mirror: &str) -> Result<String, String> {
     let result = install_strata_inner(github_mirror).await;
     finish(COMPONENT_STRATA, &result);
     result
 }
 
+fn strata_feeds(github_mirror: &str) -> Vec<String> {
+    let direct = "https://github.com/Niko1221/Strata/releases/latest/download".to_string();
+    let mut feeds: Vec<String> = Vec::new();
+    for prefix in crate::accel::github_mirror_prefixes(github_mirror) {
+        let p = prefix.trim().trim_end_matches('/');
+        if p.is_empty() || p == "direct" {
+            continue;
+        }
+        let feed = if p.ends_with("/releases/latest/download") {
+            p.to_string()
+        } else {
+            format!("{p}/{direct}")
+        };
+        if !feeds.contains(&feed) {
+            feeds.push(feed);
+        }
+    }
+    if !feeds.contains(&direct) {
+        feeds.push(direct);
+    }
+    feeds
+}
+
 async fn install_strata_inner(github_mirror: &str) -> Result<String, String> {
     begin(COMPONENT_STRATA, InstallPhase::Resolving, "获取 Strata 安装脚本");
+    let feeds = strata_feeds(github_mirror);
     if cfg!(target_os = "windows") {
         let script = std::env::temp_dir().join("finestar-strata-install.ps1");
         download_github_candidates(COMPONENT_STRATA, STRATA_INSTALL_PS1, github_mirror, &script).await?;
@@ -486,19 +901,28 @@ async fn install_strata_inner(github_mirror: &str) -> Result<String, String> {
         );
         let started = SystemTime::now();
         let monitor = tokio::spawn(monitor_strata_windows_download(started));
-        let out = run_command(
-            "powershell",
-            &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &command],
-            900,
-        )
-        .await;
+        let mut last_error = String::new();
+        for feed in &feeds {
+            let out = run_command_env(
+                "powershell",
+                &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &command],
+                &[("STRATA_FEED", feed.as_str())],
+                1800,
+            )
+            .await;
+            match out {
+                Ok(out) if out.status.success() => {
+                    monitor.abort();
+                    let _ = std::fs::remove_file(&script);
+                    return Ok("Strata 已安装并启动".into());
+                }
+                Ok(out) => last_error = format!("{}（源：{feed}）", failure_text(&out)),
+                Err(e) => last_error = format!("{e}（源：{feed}）"),
+            }
+        }
         monitor.abort();
         let _ = std::fs::remove_file(&script);
-        let out = out?;
-        if !out.status.success() {
-            return Err(format!("Strata 安装失败{}", failure_text(&out)));
-        }
-        Ok("Strata 已安装并启动".into())
+        Err(format!("Strata 安装失败{last_error}"))
     } else if cfg!(target_os = "macos") || cfg!(target_os = "linux") {
         let script = std::env::temp_dir().join("finestar-strata-install.sh");
         download_github_candidates(COMPONENT_STRATA, STRATA_INSTALL_SH, github_mirror, &script).await?;
@@ -508,13 +932,28 @@ async fn install_strata_inner(github_mirror: &str) -> Result<String, String> {
             p.speed_bps = 0;
         });
         let script_path = script.to_string_lossy().to_string();
-        let out = run_command("sh", &[&script_path], 900).await;
-        let _ = std::fs::remove_file(&script);
-        let out = out?;
-        if !out.status.success() {
-            return Err(format!("Strata 安装失败{}", failure_text(&out)));
+        let mut last_error = String::new();
+        for feed in &feeds {
+            let out = run_script_streaming(
+                COMPONENT_STRATA,
+                "sh",
+                &[&script_path],
+                &[("STRATA_FEED", feed.as_str())],
+                1800,
+                "正在安装 Strata",
+            )
+            .await;
+            match out {
+                Ok(out) if out.status.success() => {
+                    let _ = std::fs::remove_file(&script);
+                    return Ok("Strata 已安装并启动".into());
+                }
+                Ok(out) => last_error = format!("{}（源：{feed}）", failure_text(&out)),
+                Err(e) => last_error = format!("{e}（源：{feed}）"),
+            }
         }
-        Ok("Strata 已安装并启动".into())
+        let _ = std::fs::remove_file(&script);
+        Err(format!("Strata 安装失败{last_error}"))
     } else {
         Err("当前系统不支持自动安装 Strata，请手动打开 https://github.com/Niko1221/Strata/releases/latest".into())
     }

@@ -3,7 +3,7 @@ import { translate, type I18nKey } from './i18n';
 import { fetchInstallProgress, type InstallProgress, type InstallProgressMap } from './api';
 import type { Lang } from './types';
 
-const EMPTY: InstallProgressMap = { tailscale: null, strata: null };
+const EMPTY: InstallProgressMap = { tailscale: null, strata: null, llamacpp: null };
 let current: InstallProgressMap = EMPTY;
 const listeners = new Set<() => void>();
 let timer: number | null = null;
@@ -15,7 +15,7 @@ export function isInstallActive(p: InstallProgress | null | undefined): boolean 
 }
 
 function hasActive(map: InstallProgressMap): boolean {
-  return isInstallActive(map.tailscale) || isInstallActive(map.strata);
+  return isInstallActive(map.tailscale) || isInstallActive(map.strata) || isInstallActive(map.llamacpp);
 }
 
 function emit() {
@@ -95,7 +95,7 @@ function fmtSize(bytes: number): string {
 }
 
 interface Props {
-  component: 'tailscale' | 'strata';
+  component: 'tailscale' | 'strata' | 'llamacpp';
   progress: InstallProgressMap | null;
   lang: Lang;
 }

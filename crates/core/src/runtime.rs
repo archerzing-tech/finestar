@@ -1,5 +1,6 @@
 use crate::config::AppConfig;
 use crate::downloads::DownloadManager;
+use crate::engines::{self, EngineKind, EngineProvider};
 use crate::gateway::{router as gateway_router, AuthSettings, GatewayState};
 use crate::live::{LiveMetrics, LiveSnapshot};
 use crate::logs::{LogHub, LogRow};
@@ -235,6 +236,41 @@ impl AppRuntime {
             .and_then(models::locmodel_models_dir)
     }
 
+    fn current_model(&self, cfg: &AppConfig) -> Option<LocalModel> {
+        let scan = self.list_models();
+        let manual_path = cfg.model_path.trim();
+        let manual_profile = cfg.model_profile.trim();
+        scan.models
+            .into_iter()
+            .find(|m| {
+                (!cfg.model_id.trim().is_empty() && m.id == cfg.model_id.trim())
+                    || (!manual_profile.is_empty() && m.profile.as_deref() == Some(manual_profile))
+                    || (!manual_path.is_empty() && m.path == manual_path)
+            })
+    }
+
+    fn engine_kind_for(&self, cfg: &AppConfig, model: Option<&LocalModel>) -> Result<EngineKind, String> {
+        if let Some(model) = model {
+            return engines::resolve_engine(model, cfg);
+        }
+        let preferred = cfg.engine.trim().to_ascii_lowercase();
+        match preferred.as_str() {
+            "strata" => Ok(EngineKind::Strata),
+            "llama.cpp" | "llamacpp" => Ok(EngineKind::LlamaCpp),
+            "maya" => Ok(EngineKind::Maya),
+            _ => {
+                let path = cfg.model_path.trim();
+                if !cfg.model_profile.trim().is_empty() {
+                    Ok(EngineKind::Strata)
+                } else if path.to_ascii_lowercase().ends_with(".maya") {
+                    Ok(EngineKind::Maya)
+                } else {
+                    Ok(EngineKind::LlamaCpp)
+                }
+            }
+        }
+    }
+
     fn persist_config(&self, cfg: &AppConfig) -> Result<(), String> {
         let json = serde_json::to_vec_pretty(cfg).map_err(|e| format!("无法序列化配置：{e}"))?;
         std::fs::write(&self.paths.config_path, json).map_err(|e| format!("无法写入配置：{e}"))
@@ -324,14 +360,23 @@ impl AppRuntime {
             self.logs.log("WARN", "app", "SERVICE_NO_MODEL", msg.clone());
             return Err(msg);
         }
-        if cfg.launch_needs_profile() && cfg.model_profile.trim().is_empty() {
+        let current_model = self.current_model(&cfg);
+        let kind = match self.engine_kind_for(&cfg, current_model.as_ref()) {
+            Ok(k) => k,
+            Err(msg) => {
+                *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
+                self.logs.log("WARN", "app", "SERVICE_ENGINE_UNSUPPORTED", msg.clone());
+                return Err(msg);
+            }
+        };
+        if kind == EngineKind::Strata && cfg.model_profile.trim().is_empty() {
             let msg = "所选模型缺少 Strata 运行配置（profile），请选择 Strata 模型或先导入模型".to_string();
             *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
             self.logs.log("WARN", "app", "SERVICE_NO_MODEL_PROFILE", msg.clone());
             return Err(msg);
         }
         if !cfg.model_profile.trim().is_empty() && !Path::new(cfg.model_profile.trim()).is_file() {
-            let msg = format!("Strata 运行配置不存在：{}", cfg.model_profile.trim());
+            let msg = format!("{} 运行配置不存在：{}", kind.label(), cfg.model_profile.trim());
             *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
             self.logs.log("WARN", "app", "SERVICE_NO_MODEL_PROFILE", msg.clone());
             return Err(msg);
@@ -345,16 +390,16 @@ impl AppRuntime {
         let run_id = new_run_id();
         self.logs.log("INFO", "app", "SERVICE_STARTING", format!("run={run_id}"));
 
-        let strata_provider = StrataProvider::new(cfg.strata_bin.clone(), cfg.strata_args.clone());
-        let probe = strata_provider.probe().await;
+        let provider = EngineProvider::new(kind, &cfg, Some(&self.paths.data_dir));
+        let probe = provider.probe().await;
         if !probe.available {
-            let detail = probe.detail.unwrap_or_else(|| "未找到 Strata 可执行文件".into());
-            let msg = format!("Strata 不可用：{detail}");
-            self.logs.log("ERROR", "strata", "STRATA_NOT_FOUND", msg.clone());
+            let detail = probe.detail.unwrap_or_else(|| format!("未找到 {} 可执行文件", kind.label()));
+            let msg = format!("{} 不可用：{detail}", kind.label());
+            self.logs.log("ERROR", kind.as_str(), "ENGINE_NOT_FOUND", msg.clone());
             return self.fail_start(msg);
         }
         if let Some(version) = probe.version {
-            self.logs.log("INFO", "strata", "STRATA_PROBED", version);
+            self.logs.log("INFO", kind.as_str(), "ENGINE_PROBED", version);
         }
 
         let local_listener = match tokio::net::TcpListener::bind(cfg.local_addr()).await {
@@ -378,14 +423,15 @@ impl AppRuntime {
             let _ = m.apply(ServiceEvent::GatewayReady);
         }
 
-        let args = strata_provider.expanded_args(
+        let args = provider.expanded_args(
             &cfg.model_path,
             &cfg.model_profile,
             &strata::upstream_port(&cfg.upstream_url),
+            &cfg.model_name,
         );
-        let log_path = strata::strata_log_path(&self.paths.logs_dir, &run_id);
+        let log_path = engines::log_path(&self.paths.logs_dir, kind, &run_id);
         let internal_key = self.secrets.lock().unwrap_or_else(|e| e.into_inner()).internal_key.clone();
-        let mut child = match strata_provider.spawn(
+        let mut child = match provider.spawn(
             &args,
             &log_path,
             internal_key.as_deref(),
@@ -403,10 +449,10 @@ impl AppRuntime {
         loop {
             if let Ok(Some(status)) = child.try_wait() {
                 let _ = gateway_shutdown.send(());
-                let msg = format!("Strata 进程提前退出（{status}），详见 {}", log_path.display());
+                let msg = format!("{} 进程提前退出（{status}），详见 {}", kind.label(), log_path.display());
                 return self.fail_start(msg);
             }
-            if strata::upstream_ok(&self.http, &cfg.upstream_url).await.is_some() {
+            if engines::upstream_ok(&self.http, &cfg.upstream_url).await.is_some() {
                 ready = true;
                 break;
             }
@@ -419,15 +465,20 @@ impl AppRuntime {
             let _ = gateway_shutdown.send(());
             let _ = child.kill().await;
             let _ = child.wait().await;
-            let msg = format!("Strata 在 {} 秒内未就绪", cfg.startup_timeout_secs);
-            self.logs.log("ERROR", "strata", "STRATA_START_TIMEOUT", msg.clone());
+            let msg = format!("{} 在 {} 秒内未就绪", kind.label(), cfg.startup_timeout_secs);
+            self.logs.log("ERROR", kind.as_str(), "ENGINE_START_TIMEOUT", msg.clone());
             return self.fail_start(msg);
         }
         {
             let mut m = self.machine.lock().unwrap_or_else(|e| e.into_inner());
             let _ = m.apply(ServiceEvent::ModelLoaded);
         }
-        self.logs.log("INFO", "strata", "STRATA_STARTED", format!("pid={:?} model={}", child.id(), cfg.model_name));
+        self.logs.log(
+            "INFO",
+            kind.as_str(),
+            "ENGINE_STARTED",
+            format!("engine={} pid={:?} model={}", kind.as_str(), child.id(), cfg.model_name),
+        );
 
         let mut remote_shutdown: Option<oneshot::Sender<()>> = None;
         let mut remote_url: Option<String> = None;
@@ -523,7 +574,7 @@ impl AppRuntime {
                 tokio::select! {
                     _ = &mut health_rx => break,
                     _ = interval.tick() => {
-                        let latency = strata::upstream_ok(&http, &upstream).await;
+                        let latency = engines::upstream_ok(&http, &upstream).await;
                         let ok = latency.is_some();
                         healthy_flag.store(ok, Ordering::Relaxed);
                         let remote_ok = {
@@ -826,6 +877,16 @@ impl AppRuntime {
         StrataProvider::new(cfg.strata_bin, cfg.strata_args).probe().await
     }
 
+    pub async fn engine_probes(&self) -> Vec<engines::EngineProbe> {
+        let cfg = self.config();
+        let mut out = Vec::new();
+        for kind in [EngineKind::Strata, EngineKind::LlamaCpp, EngineKind::Maya] {
+            let provider = EngineProvider::new(kind, &cfg, Some(&self.paths.data_dir));
+            out.push(provider.probe().await);
+        }
+        out
+    }
+
     /// Discover locally installed models (Strata run configs + LocModel models folder).
     pub fn list_models(&self) -> ModelScan {
         let cfg = self.config();
@@ -841,10 +902,17 @@ impl AppRuntime {
         let strata_dir = models::strata_data_dir();
         let mut scan = models::scan_library(models_dir.as_deref(), strata_dir.as_deref(), gguf_source);
         scan.locmodel_dir = locmodel_dir.map(|p| models::path_display(&p));
-
-        let needs_profile = cfg.launch_needs_profile();
+        scan.models.extend(models::discover_maya_models());
+        scan.models.sort_by(|a, b| {
+            b.ready
+                .cmp(&a.ready)
+                .then_with(|| a.name.cmp(&b.name))
+        });
         for model in scan.models.iter_mut() {
-            model.launchable = !needs_profile || model.profile.is_some();
+            model.launchable = match model.engine.as_str() {
+                "llama.cpp" => true,
+                _ => model.profile.is_some(),
+            };
         }
 
         // Keep a manually entered model visible even when no scanner found it.
@@ -876,17 +944,25 @@ impl AppRuntime {
                     .and_then(|e| e.to_str())
                     .map(|e| e.eq_ignore_ascii_case("strata"))
                     .unwrap_or(false);
+                let engine = if cfg.engine.eq_ignore_ascii_case("maya") || profile.as_deref().map(|pr| pr.to_ascii_lowercase().contains("maya")).unwrap_or(false) {
+                    "maya"
+                } else if is_strata || profile.is_some() {
+                    "strata"
+                } else {
+                    "llama.cpp"
+                };
                 scan.models.push(LocalModel {
                     id: format!("manual:{manual_path}"),
                     name,
-                    format: if is_strata { "strata".into() } else { "gguf".into() },
+                    format: if engine == "maya" { "maya".into() } else if is_strata || engine == "strata" { "strata".into() } else { "gguf".into() },
                     quant: models::extract_quant(manual_path),
                     size_bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
                     path: manual_path.to_string(),
                     profile: profile.clone(),
                     source: "manual".into(),
+                    engine: engine.into(),
                     ready: p.exists(),
-                    launchable: !needs_profile || profile.is_some(),
+                    launchable: engine == "llama.cpp" || profile.is_some(),
                     modified_at: meta
                         .and_then(|m| m.modified().ok())
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -923,7 +999,7 @@ impl AppRuntime {
             return Err(format!("模型 {} 的文件不完整，无法设为当前", model.name));
         }
         if !model.launchable {
-            return Err("该模型缺少 Strata 运行配置（profile），请先在 Strata 中导入该模型".into());
+            return Err("该模型缺少运行配置（profile），请先在对应引擎中安装或导入该模型".into());
         }
         let mut cfg = self.config();
         cfg.model_id = model.id.clone();

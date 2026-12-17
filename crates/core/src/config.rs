@@ -27,6 +27,19 @@ pub struct AppConfig {
     /// Model folder to scan for GGUF files; empty means auto-detect (LocModel).
     #[serde(default)]
     pub models_dir: String,
+    /// Engine preference: `auto`, `strata`, `llama.cpp` or `maya`.
+    #[serde(default)]
+    pub engine: String,
+    /// llama-server binary (name or full path).
+    #[serde(default)]
+    pub llama_bin: String,
+    #[serde(default)]
+    pub llama_args: Vec<String>,
+    /// Project Maya launcher (`maya.py`, `maya.sh` or full path); empty = auto-detect.
+    #[serde(default)]
+    pub maya_bin: String,
+    #[serde(default)]
+    pub maya_args: Vec<String>,
     /// GitHub acceleration mode: `ghspeed` (default, follow local GHSpeed's
     /// measured mirror pool), `direct`, or a fixed proxy prefix URL.
     #[serde(default = "default_github_mirror")]
@@ -60,6 +73,27 @@ impl Default for AppConfig {
             model_profile: String::new(),
             model_id: String::new(),
             models_dir: String::new(),
+            engine: "auto".into(),
+            llama_bin: "llama-server".into(),
+            llama_args: vec![
+                "-m".into(),
+                "{model}".into(),
+                "--host".into(),
+                "127.0.0.1".into(),
+                "--port".into(),
+                "{port}".into(),
+                "-c".into(),
+                "4096".into(),
+                "--alias".into(),
+                "{name}".into(),
+            ],
+            maya_bin: String::new(),
+            maya_args: vec![
+                "--config".into(),
+                "{profile}".into(),
+                "--port".into(),
+                "{port}".into(),
+            ],
             github_mirror: crate::accel::GITHUB_MIRROR_AUTO.into(),
             hf_endpoint: crate::accel::DEFAULT_HF_ENDPOINT.into(),
             strata_bin: "strata".into(),
@@ -144,6 +178,24 @@ impl AppConfig {
             self.language = "zh".into();
         }
         self.models_dir = self.models_dir.trim().to_string();
+        self.engine = self.engine.trim().to_ascii_lowercase();
+        if !matches!(self.engine.as_str(), "auto" | "strata" | "llama.cpp" | "llamacpp" | "maya") {
+            self.engine = "auto".into();
+        }
+        if self.engine == "llamacpp" {
+            self.engine = "llama.cpp".into();
+        }
+        self.llama_bin = self.llama_bin.trim().to_string();
+        if self.llama_bin.is_empty() {
+            self.llama_bin = AppConfig::default().llama_bin;
+        }
+        if self.llama_args.is_empty() {
+            self.llama_args = AppConfig::default().llama_args;
+        }
+        self.maya_bin = self.maya_bin.trim().to_string();
+        if self.maya_args.is_empty() {
+            self.maya_args = AppConfig::default().maya_args;
+        }
         if self.strata_args.is_empty() {
             self.strata_args = AppConfig::default().strata_args;
         }

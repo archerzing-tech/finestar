@@ -43,6 +43,34 @@ function initialLang(): Lang {
   return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'zh';
 }
 
+function offlineSnapshot(): ServiceSnapshot {
+  return {
+    state: 'unavailable',
+    host_name: '—',
+    platform: '—',
+    version: '—',
+    model_name: '',
+    model_path: null,
+    uptime_seconds: null,
+    local_base_url: '',
+    remote_base_url: null,
+    remote: { enabled: false, state: 'off', detail: null },
+    api_key_required: false,
+    api_key_preview: null,
+    autostart_app: false,
+    autostart_service: false,
+    public_enabled: false,
+    live: null,
+    resources: null,
+    recent_requests: [],
+    logs: [],
+    error: 'offline',
+  };
+}
+
+const DEMO_ALLOWED =
+  new URLSearchParams(window.location.search).get('demo') === '1' || localStorage.getItem('finestar.demo') === '1';
+
 export default function App() {
   const [page, setPageState] = useState<Page>(initialPage);
   const [lang, setLang] = useState<Lang>(initialLang);
@@ -102,7 +130,8 @@ export default function App() {
     };
   }, [real]);
 
-  const snapshot = real === true && live ? live : demoSnapshot(demoMode);
+  const demo = DEMO_ALLOWED && real === false;
+  const snapshot = real === true && live ? live : demo ? demoSnapshot(demoMode) : offlineSnapshot();
   const running = snapshot.state === 'available';
   const starting = STARTING.includes(snapshot.state);
 
@@ -129,6 +158,16 @@ export default function App() {
       };
       check('tailscale', 'rem.installFail', 'rem.installDone');
       check('strata', 'mod.installFail', 'mod.installDone');
+      const beforeLlama = prev.llamacpp;
+      const afterLlama = installProgress.llamacpp;
+      if (afterLlama && (afterLlama.phase === 'done' || afterLlama.phase === 'failed')) {
+        const changed = !beforeLlama || beforeLlama.phase !== afterLlama.phase || beforeLlama.updated_at !== afterLlama.updated_at;
+        if (changed) {
+          const sep = lang === 'zh' ? '：' : ': ';
+          if (afterLlama.phase === 'done') showToast(lang === 'zh' && afterLlama.message ? afterLlama.message : t('mod.llamaInstallDone'));
+          else showToast(`${t('mod.llamaInstallFail')}${afterLlama.error ? `${sep}${afterLlama.error}` : ''}`);
+        }
+      }
     }
     prevInstallRef.current = installProgress;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -158,6 +197,10 @@ export default function App() {
   const start = async () => {
     if (busy) return;
     if (real === false) {
+      if (!demo) {
+        showToast(t('app.offline'));
+        return;
+      }
       setDemoMode('running');
       showToast(t('toast.started'));
       return;
@@ -174,6 +217,10 @@ export default function App() {
   const stop = async () => {
     if (busy) return;
     if (real === false) {
+      if (!demo) {
+        showToast(t('app.offline'));
+        return;
+      }
       setDemoMode('stopped');
       showToast(t('toast.stopped'));
       return;
@@ -284,11 +331,14 @@ export default function App() {
         </nav>
 
         <main className="main">
+          {real === false && !demo && (
+            <div className="banner err" style={{ margin: '10px 14px 0' }}>{t('app.offline')}</div>
+          )}
           {page === 'overview' && (
             <Overview
               snapshot={snapshot}
               lang={lang}
-              demoMode={real === false ? demoMode : null}
+              demoMode={demo ? demoMode : null}
               onDemoMode={setDemoMode}
               onStart={start}
               onStop={stop}
@@ -296,19 +346,19 @@ export default function App() {
               onCopy={copy}
             />
           )}
-          {page === 'board' && <Board snapshot={snapshot} lang={lang} demo={real === false} onCopy={copy} />}
+          {page === 'board' && <Board snapshot={snapshot} lang={lang} demo={demo} onCopy={copy} />}
           {page === 'models' && (
-            <Models snapshot={snapshot} lang={lang} demo={real === false} onToast={showToast} onSnapshot={setLive} onGo={setPage} />
+            <Models snapshot={snapshot} lang={lang} demo={demo} onToast={showToast} onSnapshot={setLive} onGo={setPage} />
           )}
           {page === 'remote' && (
-            <Remote snapshot={snapshot} lang={lang} demo={real === false} onCopy={copy} onToast={showToast} onSnapshot={setLive} />
+            <Remote snapshot={snapshot} lang={lang} demo={demo} onCopy={copy} onToast={showToast} onSnapshot={setLive} />
           )}
           {page === 'connect' && (
-            <Connect snapshot={snapshot} lang={lang} demo={real === false} onCopy={copy} onToast={showToast} onSnapshot={setLive} />
+            <Connect snapshot={snapshot} lang={lang} demo={demo} onCopy={copy} onToast={showToast} onSnapshot={setLive} />
           )}
-          {page === 'activity' && <Activity snapshot={snapshot} lang={lang} demo={real === false} onCopy={copy} />}
+          {page === 'activity' && <Activity snapshot={snapshot} lang={lang} demo={demo} onCopy={copy} />}
           {page === 'settings' && (
-            <Settings snapshot={snapshot} lang={lang} demo={real === false} onLang={changeLang} onToast={showToast} onCopy={copy} onSnapshot={setLive} onStart={start} onStop={stop} onGo={setPage} />
+            <Settings snapshot={snapshot} lang={lang} demo={demo} onLang={changeLang} onToast={showToast} onCopy={copy} onSnapshot={setLive} onStart={start} onStop={stop} onGo={setPage} />
           )}
         </main>
       </div>

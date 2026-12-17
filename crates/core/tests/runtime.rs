@@ -47,6 +47,12 @@ fn free_port() -> u16 {
     l.local_addr().unwrap().port()
 }
 
+fn profile_file(dir: &std::path::Path) -> String {
+    let path = dir.join("profile.json");
+    std::fs::write(&path, "{}").unwrap();
+    path.to_string_lossy().to_string()
+}
+
 #[tokio::test]
 async fn starts_proxies_and_stops_service() {
     let root = temp_root("happy");
@@ -60,6 +66,7 @@ async fn starts_proxies_and_stops_service() {
         upstream_url: upstream,
         model_name: "qwen3.8-flash-next".into(),
         model_path: "/models/qwen.gguf".into(),
+        model_profile: profile_file(&root),
         strata_bin: strata,
         startup_timeout_secs: 5,
         tailscale_bin: "/definitely/not/tailscale".into(),
@@ -123,6 +130,7 @@ async fn fails_cleanly_without_model_or_strata() {
 
     let mut cfg = runtime.config();
     cfg.model_path = "/models/qwen.gguf".into();
+    cfg.model_profile = profile_file(&root);
     cfg.strata_bin = "/definitely/not/strata".into();
     runtime.update_config(cfg).unwrap();
     let snap = runtime.snapshot();
@@ -146,6 +154,7 @@ async fn api_key_toggle_protects_gateway() {
         remote_ingress_port: free_port(),
         upstream_url: upstream.clone(),
         model_path: "/models/qwen.gguf".into(),
+        model_profile: profile_file(&root),
         strata_bin: strata,
         startup_timeout_secs: 5,
         ..Default::default()
@@ -201,6 +210,41 @@ async fn api_key_toggle_protects_gateway() {
     let resp = client.post(&url).header("content-type", "application/json").body(body).send().await.unwrap();
     assert_eq!(resp.status(), 200);
 
+    runtime.stop_service().await.unwrap();
+}
+
+#[tokio::test]
+async fn starts_gguf_with_llama_cpp() {
+    let root = temp_root("llama");
+    let upstream = mock_upstream().await;
+    let port = free_port();
+    let bin = root.join("fake-llama-server.sh");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'version: 1.0.0'; exit 0; fi\nsleep 60\n",
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&bin).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&bin, perms).unwrap();
+    let model = root.join("tiny-Q4_K_M.gguf");
+    std::fs::write(&model, b"gguf").unwrap();
+    let paths = AppPaths::under(&root);
+    let cfg = AppConfig {
+        local_port: port,
+        remote_ingress_port: free_port(),
+        upstream_url: upstream,
+        model_name: "tiny".into(),
+        model_path: model.to_string_lossy().to_string(),
+        llama_bin: bin.to_string_lossy().to_string(),
+        startup_timeout_secs: 5,
+        tailscale_bin: "/definitely/not/tailscale".into(),
+        ..Default::default()
+    };
+    std::fs::write(paths.config_path.clone(), serde_json::to_vec(&cfg).unwrap()).unwrap();
+    let runtime = AppRuntime::bootstrap(paths).unwrap();
+    let started = runtime.start_service().await.unwrap();
+    assert_eq!(started.state, "available");
     runtime.stop_service().await.unwrap();
 }
 

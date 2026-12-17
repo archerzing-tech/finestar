@@ -477,7 +477,7 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
                             title={local ? (local.profile ? `${local.path}\n${local.profile}` : local.path) : undefined}
                           >
                             {local
-                              ? `${local.source} · ${local.path}`
+                              ? `${local.engine ? `${local.engine} · ` : ''}${local.source} · ${local.path}`
                               : strata
                                 ? `strata · ${strata.family} / ${strata.model}`
                                 : gguf

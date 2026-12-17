@@ -212,7 +212,8 @@ fn find_setup_root(path: &Path) -> Option<PathBuf> {
 }
 
 fn find_strata_root(strata_bin: &str) -> Option<PathBuf> {
-    let bin = strata_bin.trim();
+    let resolved = crate::providers::strata::resolve_bin(strata_bin.trim());
+    let bin = resolved.trim();
     if !bin.is_empty() && (bin.contains('/') || bin.contains('\\')) {
         if let Some(root) = find_setup_root(Path::new(bin)) {
             return Some(root);
@@ -341,7 +342,8 @@ fn build_strata_installer(
             return Err(format!("Strata 安装不完整：缺少 {}", setup.display()));
         }
     } else if !strata_bin.trim().is_empty() {
-        strata_launcher_command(strata_bin.trim(), &args)
+        let resolved = crate::providers::strata::resolve_bin(strata_bin.trim());
+        strata_launcher_command(&resolved, &args)
     } else {
         return Err("未找到 Strata 安装，请先在「设置」中安装 Strata 引擎".into());
     };
@@ -528,10 +530,11 @@ impl DownloadManager {
             }
             if matches!(job.state, DownloadState::Paused | DownloadState::Failed) {
                 let dest = PathBuf::from(&job.dest_path);
-                if dest.is_file() && file_len(&dest) > 0 {
+                let len = file_len(&dest);
+                if dest.is_file() && len > 0 && (job.total_bytes == 0 || job.total_bytes == len) {
                     job.state = DownloadState::Ready;
-                    job.downloaded_bytes = file_len(&dest);
-                    job.total_bytes = job.downloaded_bytes;
+                    job.downloaded_bytes = len;
+                    job.total_bytes = len;
                 }
             }
         }
@@ -868,9 +871,13 @@ async fn run_job(inner: &Arc<Inner>, model: &CatalogModel, dest: &Path, urls: &[
     };
 
     let mut errors: Vec<String> = Vec::new();
-    for url in urls {
+    'urls: for url in urls {
         if flag.load(Ordering::SeqCst) != FLAG_NONE {
             break;
+        }
+        'attempt: for attempt in 0..3u32 {
+        if flag.load(Ordering::SeqCst) != FLAG_NONE {
+            break 'urls;
         }
         let existing = file_len(&part);
         let mut req = client.get(url).header("accept", "*/*");
@@ -880,8 +887,12 @@ async fn run_job(inner: &Arc<Inner>, model: &CatalogModel, dest: &Path, urls: &[
         let resp = match req.send().await {
             Ok(r) => r,
             Err(e) => {
+                if attempt < 2 {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue 'attempt;
+                }
                 errors.push(format!("{url}：{e}"));
-                continue;
+                continue 'urls;
             }
         };
         let status = resp.status();
@@ -900,11 +911,11 @@ async fn run_job(inner: &Arc<Inner>, model: &CatalogModel, dest: &Path, urls: &[
             }
             let _ = std::fs::remove_file(&part);
             errors.push(format!("{url}：HTTP 416"));
-            continue;
+            continue 'urls;
         }
         if !status.is_success() {
             errors.push(format!("{url}：HTTP {}", status.as_u16()));
-            continue;
+            continue 'urls;
         }
 
         let partial = status == reqwest::StatusCode::PARTIAL_CONTENT;
@@ -928,7 +939,7 @@ async fn run_job(inner: &Arc<Inner>, model: &CatalogModel, dest: &Path, urls: &[
             Ok(f) => f,
             Err(e) => {
                 errors.push(format!("无法写入 {}：{e}", part.display()));
-                break;
+                continue 'urls;
             }
         };
 
@@ -1019,6 +1030,12 @@ async fn run_job(inner: &Arc<Inner>, model: &CatalogModel, dest: &Path, urls: &[
             }
             return;
         }
+        if stream_err.is_none() && total > 0 && downloaded < total {
+            stream_err = Some(format!("下载不完整：已下载 {downloaded} / 共 {total} 字节"));
+        }
+        if stream_err.is_none() && downloaded == 0 {
+            stream_err = Some("服务器返回空文件".into());
+        }
         if let Some(err) = stream_err {
             set_job(inner, id, false, |j| {
                 j.downloaded_bytes = downloaded;
@@ -1026,8 +1043,12 @@ async fn run_job(inner: &Arc<Inner>, model: &CatalogModel, dest: &Path, urls: &[
                 j.speed_bps = 0;
                 j.error = Some(err.clone());
             });
+            if attempt < 2 && flag.load(Ordering::SeqCst) == FLAG_NONE {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue 'attempt;
+            }
             errors.push(format!("{url}：{err}"));
-            continue;
+            continue 'urls;
         }
         let total = if total > 0 { total } else { downloaded };
         set_job(inner, id, false, |j| {
@@ -1036,6 +1057,7 @@ async fn run_job(inner: &Arc<Inner>, model: &CatalogModel, dest: &Path, urls: &[
         });
         finalize(inner, &part, dest, total);
         return;
+        }
     }
 
     match flag.load(Ordering::SeqCst) {
@@ -1316,6 +1338,13 @@ fn finalize(inner: &Arc<Inner>, part: &Path, dest: &Path, total: u64) {
         set_job(inner, &job_id, true, |j| {
             j.state = DownloadState::Failed;
             j.error = Some("下载完成但文件为空".into());
+        });
+        return;
+    }
+    if total > 0 && size != total {
+        set_job(inner, &job_id, true, |j| {
+            j.state = DownloadState::Failed;
+            j.error = Some(format!("文件大小不符：期望 {total} 字节，实际 {size} 字节"));
         });
         return;
     }

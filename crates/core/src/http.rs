@@ -66,6 +66,8 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/tailscale", get(tailscale))
         .route("/api/tailscale/install", post(install_tailscale))
         .route("/api/strata/install", post(install_strata))
+        .route("/api/engines", get(engines))
+        .route("/api/engines/install", post(install_engine))
         .route("/api/install/progress", get(install_progress))
         .route("/api/strata", get(strata))
         .route("/api/models", get(models))
@@ -224,6 +226,7 @@ async fn install_progress() -> Json<Value> {
         "data": {
             "tailscale": crate::install::progress(crate::install::COMPONENT_TAILSCALE),
             "strata": crate::install::progress(crate::install::COMPONENT_STRATA),
+            "llamacpp": crate::install::progress(crate::install::COMPONENT_LLAMA),
         }
     }))
 }
@@ -350,6 +353,8 @@ async fn install_strata(State(ctx): State<Ctx>) -> Json<Value> {
         let rt = ctx.rt.clone();
         // Run detached from the HTTP request so page switches never cancel the download/install.
         tokio::spawn(async move {
+            let was_running = rt.snapshot().state == "available";
+            let _ = rt.stop_service().await;
             let result = crate::install::install_strata(&github_mirror).await;
             if result.is_ok() {
                 let probe = rt.strata_probe().await;
@@ -359,7 +364,7 @@ async fn install_strata(State(ctx): State<Ctx>) -> Json<Value> {
                         "Strata 已安装，但尚未检测到可执行文件{}",
                         probe.detail.as_deref().map(|d| format!("：{d}")).unwrap_or_default()
                     )
-                } else if !cfg.model_path.trim().is_empty() {
+                } else if was_running || !cfg.model_path.trim().is_empty() {
                     match rt.start_service().await {
                         Ok(_) => "Strata 已安装并启动服务".to_string(),
                         Err(e) => format!("Strata 已安装，但启动服务失败：{e}"),
@@ -368,10 +373,52 @@ async fn install_strata(State(ctx): State<Ctx>) -> Json<Value> {
                     "Strata 已安装；请选择模型后启动服务".to_string()
                 };
                 crate::install::set_done_message(crate::install::COMPONENT_STRATA, &message);
+            } else if was_running {
+                let _ = rt.start_service().await;
             }
         });
     }
     Json(json!({ "ok": true, "started": started, "running": true }))
+}
+
+async fn engines(State(ctx): State<Ctx>) -> Json<Value> {
+    Json(json!({ "ok": true, "data": ctx.rt.engine_probes().await }))
+}
+
+async fn install_engine(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let engine = body.get("engine").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+    match engine.as_str() {
+        "llama.cpp" | "llamacpp" | "llama" => {
+            let github_mirror = ctx.rt.config().github_mirror;
+            let started = crate::install::claim_install(
+                crate::install::COMPONENT_LLAMA,
+                "获取 llama.cpp 最新版本",
+            );
+            if started {
+                let rt = ctx.rt.clone();
+                tokio::spawn(async move {
+                    let data_dir = rt.paths().data_dir.clone();
+                    let result = crate::install::install_llamacpp(&github_mirror, &data_dir).await;
+                    if result.is_ok() {
+                        let mut cfg = rt.config();
+                        let resolved = crate::engines::resolve_llama_bin("llama-server", Some(&data_dir));
+                        cfg.llama_bin = resolved;
+                        let _ = rt.update_config(cfg);
+                        crate::install::set_done_message(
+                            crate::install::COMPONENT_LLAMA,
+                            "llama.cpp 已安装，可运行 GGUF 模型",
+                        );
+                    }
+                });
+            }
+            Json(json!({ "ok": true, "started": started, "running": true }))
+        }
+        "maya" => Json(json!({
+            "ok": false,
+            "error": "Project Maya 需要先按官方文档安装（git clone https://github.com/mw00/project-maya && ./setup.sh），安装后 FineStar 会自动检测其模型配置"
+        })),
+        other => Json(json!({ "ok": false, "error": format!("不支持自动安装的引擎：{other}") })),
+    }
 }
 
 async fn strata(State(ctx): State<Ctx>) -> Json<Value> {

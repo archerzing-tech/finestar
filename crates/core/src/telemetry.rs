@@ -213,8 +213,29 @@ pub fn start_writer(path: &Path) -> rusqlite::Result<(TelemetryStore, TelemetryH
     Ok((TelemetryStore { path: path.to_path_buf() }, TelemetryHandle { tx }))
 }
 
+/// Events and health samples are kept for 14 days.
+const RETENTION_DAYS: i64 = 14;
+
+pub fn prune_before(conn: &Connection, cutoff_ms: i64) -> rusqlite::Result<usize> {
+    let events = conn.execute(
+        "DELETE FROM request_events WHERE started_at_ms < ?1",
+        params![cutoff_ms],
+    )?;
+    let samples = conn.execute(
+        "DELETE FROM health_samples WHERE ts_ms < ?1",
+        params![cutoff_ms],
+    )?;
+    Ok(events + samples)
+}
+
+fn retention_cutoff_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis() - RETENTION_DAYS * 86_400_000
+}
+
 fn writer_loop(path: PathBuf, rx: Receiver<RequestEvent>) {
     let Ok(mut conn) = open_db(&path) else { return };
+    let _ = prune_before(&conn, retention_cutoff_ms());
+    let mut last_prune = std::time::Instant::now();
     while let Ok(first) = rx.recv() {
         let mut batch = vec![first];
         while batch.len() < 100 {
@@ -228,6 +249,10 @@ fn writer_loop(path: PathBuf, rx: Receiver<RequestEvent>) {
                 let _ = insert_event(&tx, ev);
             }
             let _ = tx.commit();
+        }
+        if last_prune.elapsed() >= std::time::Duration::from_secs(1800) {
+            let _ = prune_before(&conn, retention_cutoff_ms());
+            last_prune = std::time::Instant::now();
         }
     }
 }

@@ -3,9 +3,11 @@ import { translate, type I18nKey } from '../i18n';
 import {
   fetchAccel,
   fetchConfig,
+  fetchEngines,
   fetchStrata,
   fetchTailscale,
   fetchUpdates,
+  installEngine,
   installStrata as installStrataApi,
   installTailscale,
   pickFolder,
@@ -16,6 +18,7 @@ import {
   showApiKey,
   type AccelInfo,
   type AppConfig,
+  type EngineProbe,
   type StrataProbe,
   type TailscaleStatus,
   type UpdatesInfo,
@@ -46,6 +49,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   const [argsText, setArgsText] = useState('');
   const [saving, setSaving] = useState(false);
   const [strata, setStrata] = useState<StrataProbe | null>(null);
+  const [engines, setEngines] = useState<EngineProbe[]>([]);
   const [ts, setTs] = useState<TailscaleStatus | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,6 +59,9 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   const strataProgress = tsProgress;
   const installingTs = isInstallActive(tsProgress.tailscale);
   const installingStrata = isInstallActive(tsProgress.strata);
+  const installingLlama = isInstallActive(tsProgress.llamacpp);
+  const llamaPhase = tsProgress.llamacpp?.phase ?? null;
+  const llamaUpdatedAt = tsProgress.llamacpp?.updated_at ?? 0;
   const tsPhase = tsProgress.tailscale?.phase ?? null;
   const tsUpdatedAt = tsProgress.tailscale?.updated_at ?? 0;
   const strataPhase = tsProgress.strata?.phase ?? null;
@@ -70,9 +77,18 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
     });
     fetchAccel().then(setAccel);
     fetchStrata().then(setStrata);
+    fetchEngines().then((list) => list && setEngines(list));
     fetchTailscale().then(setTs);
     fetchUpdates().then(setUpdates);
   }, [demo]);
+
+  useEffect(() => {
+    if (demo) return;
+    if (llamaPhase === 'done' || llamaPhase === 'failed') {
+      fetchEngines().then((list) => list && setEngines(list));
+      fetchConfig().then((c) => c && setCfg(c));
+    }
+  }, [demo, llamaPhase, llamaUpdatedAt, strataPhase, strataUpdatedAt]);
 
   const update = <K extends keyof AppConfig>(key: K, value: AppConfig[K]) => {
     setCfg((prev) => (prev ? { ...prev, [key]: value } : prev));
@@ -219,6 +235,21 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
     }
   };
 
+  const installLlama = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    if (installingLlama) return;
+    const res = await installEngine('llama.cpp');
+    await refreshInstallProgress();
+    if (res.ok) {
+      if (res.started) onToast(t('prog.startedHint'));
+    } else {
+      onToast(`${t('mod.llamaInstallFail')}${res.error ? `：${res.error}` : ''}`);
+    }
+  };
+
   const pickModelsDir = async () => {
     if (demo) {
       onToast(t('set.demoNote'));
@@ -246,8 +277,11 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   const starting = ['preparing', 'starting', 'loading_model'].includes(snapshot.state);
   const stopping = snapshot.state === 'stopping';
   const strataReady = !!strata?.available;
+  const llama = engines.find((e) => e.engine === 'llama.cpp');
+  const maya = engines.find((e) => e.engine === 'maya');
+  const anyEngineReady = strataReady || !!llama?.available || !!maya?.available;
   const modelReady = !!(cfg?.model_path?.trim() || snapshot.model_path);
-  const serviceReady = strataReady && modelReady;
+  const serviceReady = anyEngineReady && modelReady;
   const svcBusy = starting || stopping;
 
   return (
@@ -271,7 +305,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
             <h2>{t('set.stepDeps')}</h2>
             <span className="en">DEPENDENCIES</span>
             <div className="r">
-              <span className={`pill ${strataReady ? 'on' : 'warn'}`}>{strataReady ? t('set.stepDone') : t('set.stepPending')}</span>
+              <span className={`pill ${anyEngineReady ? 'on' : 'warn'}`}>{anyEngineReady ? t('set.stepDone') : t('set.stepPending')}</span>
             </div>
           </div>
           <div>
@@ -295,6 +329,35 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                 </button>
               )}
               {installingStrata && <InstallProgressBar component="strata" progress={strataProgress} lang={lang} />}
+            </div>
+            <div className="kv" style={{ flexWrap: 'wrap' }}>
+              <span className="k">llama.cpp</span>
+              <span className="v" style={{ minWidth: 180, color: llama?.available ? '#8FBF6A' : llama ? '#E08A78' : 'var(--ink-3)' }}>
+                {llama
+                  ? llama.available
+                    ? `${t('set.engineOk')}${llama.version ? ` · ${llama.version}` : ''}`
+                    : `${t('set.engineMissing')}${llama.detail ? ` · ${llama.detail}` : ''}`
+                  : '—'}
+              </span>
+              {!llama?.available && (
+                <button className="btn amber" disabled={installingLlama} onClick={installLlama} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                  {installingLlama ? t('mod.installingLlama') : t('mod.installLlama')}
+                </button>
+              )}
+              {installingLlama && <InstallProgressBar component="llamacpp" progress={tsProgress} lang={lang} />}
+            </div>
+            <div className="kv" style={{ flexWrap: 'wrap' }}>
+              <span className="k" style={{ width: 112, display: 'flex', alignItems: 'center', gap: 6 }}>
+                Maya
+                <span className="pill off" style={{ fontSize: 9, padding: '0 4px' }}>{t('set.optional')}</span>
+              </span>
+              <span className="v" style={{ minWidth: 180, color: maya?.available ? '#8FBF6A' : maya ? '#E6BF6E' : 'var(--ink-3)' }}>
+                {maya
+                  ? maya.available
+                    ? `${t('set.engineOk')}${maya.version ? ` · ${maya.version}` : ''}`
+                    : `${t('set.engineMissing')} · ${t('set.mayaHint')}`
+                  : t('set.mayaHint')}
+              </span>
             </div>
             <div className="kv" style={{ flexWrap: 'wrap' }}>
               <span className="k" style={{ width: 112, display: 'flex', alignItems: 'center', gap: 6 }}>

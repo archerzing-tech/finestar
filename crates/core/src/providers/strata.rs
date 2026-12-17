@@ -16,13 +16,27 @@ pub struct StrataProvider {
     pub args: Vec<String>,
 }
 
-fn resolve_bin(bin: &str) -> String {
+pub fn resolve_bin(bin: &str) -> String {
+    let bin = bin.trim();
     if bin.contains('/') || bin.contains('\\') {
         return bin.to_string();
+    }
+    let mut names = vec![bin.to_string()];
+    if cfg!(target_os = "windows") && !bin.to_ascii_lowercase().ends_with(".exe") && !bin.to_ascii_lowercase().ends_with(".cmd") {
+        names.push(format!("{bin}.cmd"));
+        names.push(format!("{bin}.exe"));
     }
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(home) = std::env::var("HOME") {
         candidates.push(PathBuf::from(&home).join(".local/bin").join(bin));
+        if cfg!(target_os = "macos") || cfg!(target_os = "linux") {
+            candidates.push(
+                PathBuf::from(&home)
+                    .join(".local/share/strata/terminal/current/bin")
+                    .join(bin),
+            );
+            candidates.push(PathBuf::from(&home).join("Strata/bin").join(bin));
+        }
     }
     if cfg!(target_os = "macos") {
         candidates.push(PathBuf::from("/usr/local/bin").join(bin));
@@ -33,16 +47,26 @@ fn resolve_bin(bin: &str) -> String {
         candidates.push(PathBuf::from("/usr/bin").join(bin));
     }
     if cfg!(target_os = "windows") {
-        let exe = format!("{bin}.exe");
-        for base in ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"] {
-            if let Ok(dir) = std::env::var(base) {
-                candidates.push(PathBuf::from(&dir).join("Strata").join("bin").join(&exe));
-                candidates.push(PathBuf::from(&dir).join("Strata").join("terminal").join("bin").join(&exe));
-                candidates.push(PathBuf::from(&dir).join("Strata").join(&exe));
+        for name in &names {
+            for base in ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"] {
+                if let Ok(dir) = std::env::var(base) {
+                    candidates.push(PathBuf::from(&dir).join("Strata").join("bin").join(name));
+                    candidates.push(
+                        PathBuf::from(&dir)
+                            .join("Strata")
+                            .join("terminal")
+                            .join("current")
+                            .join("bin")
+                            .join(name),
+                    );
+                    candidates.push(PathBuf::from(&dir).join("Strata").join("terminal").join("bin").join(name));
+                    candidates.push(PathBuf::from(&dir).join("Strata").join(name));
+                }
             }
-        }
-        if let Ok(home) = std::env::var("HOME") {
-            candidates.push(PathBuf::from(&home).join(".local/bin").join(&exe));
+            if let Ok(home) = std::env::var("HOME") {
+                candidates.push(PathBuf::from(&home).join(".local/bin").join(name));
+                candidates.push(PathBuf::from(&home).join("Strata/terminal/current/bin").join(name));
+            }
         }
     }
     candidates
@@ -52,6 +76,31 @@ fn resolve_bin(bin: &str) -> String {
         .unwrap_or_else(|| bin.to_string())
 }
 
+/// Build a command for a binary or script, using `cmd.exe /C` for `.cmd`/`.bat` on Windows.
+pub fn tokio_command(program: &str) -> Command {
+    if cfg!(windows) {
+        let lower = program.to_ascii_lowercase();
+        if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+            let mut c = Command::new("cmd.exe");
+            c.arg("/C").arg(program);
+            return c;
+        }
+    }
+    Command::new(program)
+}
+
+pub fn std_command(program: &str) -> std::process::Command {
+    if cfg!(windows) {
+        let lower = program.to_ascii_lowercase();
+        if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+            let mut c = std::process::Command::new("cmd.exe");
+            c.arg("/C").arg(program);
+            return c;
+        }
+    }
+    std::process::Command::new(program)
+}
+
 impl StrataProvider {
     pub fn new(bin: impl Into<String>, args: Vec<String>) -> Self {
         Self { bin: bin.into(), args }
@@ -59,7 +108,7 @@ impl StrataProvider {
 
     pub async fn probe(&self) -> StrataProbe {
         let bin = resolve_bin(&self.bin);
-        let mut version_cmd = Command::new(&bin);
+        let mut version_cmd = tokio_command(&bin);
         version_cmd.arg("--version").kill_on_drop(true);
         crate::process::tokio_no_window(&mut version_cmd);
         let output = tokio::time::timeout(Duration::from_secs(3), version_cmd.output()).await;
@@ -113,7 +162,7 @@ impl StrataProvider {
         }
         let out = std::fs::File::create(log_path).map_err(|e| format!("无法创建 Strata 日志：{e}"))?;
         let err = out.try_clone().map_err(|e| format!("无法创建 Strata 日志：{e}"))?;
-        let mut cmd = Command::new(resolve_bin(&self.bin));
+        let mut cmd = tokio_command(&resolve_bin(&self.bin));
         cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::from(out))

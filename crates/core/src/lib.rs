@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod config;
 pub mod dialog;
 pub mod downloads;
+pub mod engines;
 pub mod gateway;
 pub mod http;
 pub mod install;

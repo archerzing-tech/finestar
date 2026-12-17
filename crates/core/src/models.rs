@@ -89,6 +89,9 @@ pub struct LocalModel {
     pub profile: Option<String>,
     /// `strata`, `locmodel`, `custom` or `manual`.
     pub source: String,
+    /// Engine used to launch this model: `strata`, `llama.cpp` or `maya`.
+    #[serde(default)]
+    pub engine: String,
     pub ready: bool,
     /// Whether the current launch template can start this model.
     pub launchable: bool,
@@ -162,16 +165,21 @@ pub fn strata_data_dir() -> Option<PathBuf> {
             candidates.push(PathBuf::from(&local).join("Strata"));
         }
     }
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        if !xdg.trim().is_empty() {
+            candidates.push(PathBuf::from(&xdg).join("strata"));
+            candidates.push(PathBuf::from(&xdg).join("Strata"));
+        }
+    }
     if let Ok(home) = std::env::var("HOME") {
         if cfg!(target_os = "macos") {
             candidates.push(PathBuf::from(&home).join("Library/Application Support/Strata"));
-        } else if cfg!(target_os = "linux") {
-            if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-                candidates.push(PathBuf::from(&xdg).join("strata"));
-                candidates.push(PathBuf::from(&xdg).join("Strata"));
-            }
             candidates.push(PathBuf::from(&home).join(".local/share/strata"));
             candidates.push(PathBuf::from(&home).join(".local/share/Strata"));
+        } else if cfg!(target_os = "linux") {
+            candidates.push(PathBuf::from(&home).join(".local/share/strata"));
+            candidates.push(PathBuf::from(&home).join(".local/share/Strata"));
+            candidates.push(PathBuf::from(&home).join(".config/strata"));
         }
     }
     candidates
@@ -336,6 +344,7 @@ fn strata_model_from_config(cfg_path: &Path) -> Option<LocalModel> {
         path: path_display(&primary),
         profile: Some(path_display(cfg_path)),
         source: "strata".into(),
+        engine: "strata".into(),
         ready,
         launchable: true,
         modified_at: std::fs::metadata(cfg_path)
@@ -384,6 +393,135 @@ pub fn discover_strata_models(strata_dir: &Path) -> Vec<LocalModel> {
             out.push(model);
         }
     }
+    out
+}
+
+/// Candidate Project Maya installation folders.
+pub fn maya_roots() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Ok(dir) = std::env::var("MAYA_HOME") {
+        let p = PathBuf::from(dir);
+        if !p.as_os_str().is_empty() {
+            out.push(p);
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        for name in ["project-maya", "ProjectMaya", "Project-Maya", ".config/project-maya"] {
+            out.push(PathBuf::from(&home).join(name));
+        }
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        for name in ["project-maya", "ProjectMaya"] {
+            out.push(PathBuf::from(&profile).join(name));
+        }
+    }
+    out.into_iter().filter(|p| p.is_dir()).collect()
+}
+
+/// Project Maya root folder (the one that contains `maya.py` or `maya.sh`).
+pub fn maya_root() -> Option<PathBuf> {
+    maya_roots()
+        .into_iter()
+        .find(|p| p.join("maya.py").is_file() || p.join("maya.sh").is_file() || p.join("START-MAYA.bat").is_file())
+}
+
+fn is_maya_config(value: &serde_json::Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    let has_name = obj.get("model_name").and_then(|v| v.as_str()).map(|s| !s.trim().is_empty()).unwrap_or(false);
+    let has_engine = obj.get("exe").is_some() || obj.get("args").is_some();
+    has_name && has_engine && (obj.get("installer").is_some() || obj.get("port").is_some() || obj.get("backend").is_some())
+}
+
+fn maya_model_from_config(cfg_path: &Path) -> Option<LocalModel> {
+    let text = std::fs::read_to_string(cfg_path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    if !is_maya_config(&value) {
+        return None;
+    }
+    let name = value
+        .get("model_name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let args: Vec<String> = value
+        .get("args")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|item| item.as_str()).map(str::to_string).collect())
+        .unwrap_or_default();
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let flags = ["--model", "--gguf", "--pack", "--native", "--glm-pack", "--model-dir", "--tokenizer"];
+    let mut i = 0;
+    while i < args.len() {
+        if flags.contains(&args[i].as_str()) {
+            if let Some(val) = args.get(i + 1) {
+                let p = PathBuf::from(val);
+                if p.is_absolute() || val.contains('/') || val.contains('\\') {
+                    paths.push(p);
+                }
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    let primary = paths
+        .iter()
+        .find(|p| p.is_file())
+        .or_else(|| paths.iter().find(|p| p.exists()))
+        .cloned()
+        .unwrap_or_else(|| cfg_path.to_path_buf());
+    let ready = cfg_path.is_file() && (paths.is_empty() || paths.iter().any(|p| p.exists()));
+    let meta = std::fs::metadata(&primary).ok();
+    Some(LocalModel {
+        id: format!("maya:{}", cfg_path.file_stem().and_then(|s| s.to_str()).unwrap_or(&name)),
+        name,
+        format: "maya".into(),
+        quant: extract_quant(&format!("{} {}", cfg_path.display(), args.join(" "))),
+        size_bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+        path: path_display(&primary),
+        profile: Some(path_display(cfg_path)),
+        source: "maya".into(),
+        engine: "maya".into(),
+        ready,
+        launchable: true,
+        modified_at: meta
+            .and_then(|m| m.modified().ok())
+            .and_then(system_time_secs),
+    })
+}
+
+/// Maya models discovered from the JSON run configs Maya writes on setup.
+pub fn discover_maya_models() -> Vec<LocalModel> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for root in maya_roots() {
+        dirs.push(root.clone());
+        dirs.push(root.join("configs"));
+    }
+    let mut out: Vec<LocalModel> = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let is_json = path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("json")).unwrap_or(false);
+            if !is_json || seen.contains(&path) {
+                continue;
+            }
+            seen.push(path.clone());
+            if let Some(model) = maya_model_from_config(&path) {
+                out.push(model);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
     out
 }
 
@@ -440,8 +578,9 @@ fn walk_gguf(root: &Path, dir: &Path, depth: usize, source: &str, out: &mut Vec<
                 path: path_display(&path),
                 profile: None,
                 source: source.into(),
+                engine: "llama.cpp".into(),
                 ready: true,
-                launchable: false,
+                launchable: true,
                 modified_at,
             });
         }
@@ -461,10 +600,11 @@ pub fn scan_gguf_models(models_dir: &Path, source: &str) -> Vec<LocalModel> {
 fn source_rank(source: &str) -> u8 {
     match source {
         "strata" => 0,
-        "locmodel" => 1,
-        "custom" => 2,
-        "manual" => 3,
-        _ => 4,
+        "maya" => 1,
+        "locmodel" => 2,
+        "custom" => 3,
+        "manual" => 4,
+        _ => 5,
     }
 }
 
@@ -551,7 +691,8 @@ mod tests {
         assert_eq!(models[0].format, "gguf");
         assert_eq!(models[0].source, "locmodel");
         assert_eq!(models[0].id, "gguf:sub/Llama-3-Q8_0.gguf");
-        assert!(!models[0].launchable);
+        assert_eq!(models[0].engine, "llama.cpp");
+        assert!(models[0].launchable);
     }
 
     #[test]
