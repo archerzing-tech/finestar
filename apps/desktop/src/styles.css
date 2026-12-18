@@ -522,6 +522,8 @@ button:focus-visible, a:focus-visible{ outline:2px solid var(--local); outline-o
 .control .stline{ display:flex; align-items:center; gap:9px; }
 .control .bigled{ width:10px; height:10px; border-radius:50%; background:var(--local); flex:none; }
 .control .bigled.off{ background:#3A3D40; }
+.control .bigled.wait{ background:var(--local); animation:p 1.2s infinite; }
+.banner .waitdot{ width:7px; height:7px; border-radius:50%; background:var(--local); flex:none; animation:p 1.2s infinite; }
 .control .stline b{ font-size:20px; font-weight:600; letter-spacing:.02em; }
 .control.running .stline b{ color:var(--ok); }
 .control.running .bigled{ background:var(--ok); }
@@ -865,22 +867,7 @@ input, select, textarea{ font:inherit; }
   .btn.cta-pulse{ animation:none; box-shadow:0 0 0 2px rgba(233,162,60,.55); }
 }
 
-/* install / update progress (Tailscale, Strata) */
-.prog{ margin-top:6px; padding:7px 9px; background:#121416; border:1px solid #2A2D30; }
-.kv > .prog{ flex:1 0 100%; min-width:0; }
-.prog .proghead{ display:flex; align-items:center; gap:8px; font-size:11px; color:var(--ink-2); }
-.prog .proghead .phase{ font-family:var(--mono); font-size:10px; letter-spacing:.08em; color:#D9A566; }
-.prog .proghead .msg{ color:var(--ink-3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.prog .proghead .pct{ margin-left:auto; font-family:var(--num); font-size:13px; color:var(--ink); }
-.prog .track{ height:6px; background:#24272A; margin:5px 0 4px; overflow:hidden; }
-.prog .track i{ display:block; height:100%; background:var(--local); transition:width .25s linear; }
-.prog .meta{ display:flex; align-items:center; gap:10px; font-size:10.5px; color:var(--ink-3); font-family:var(--mono); min-width:0; }
-.prog .meta .dest{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; color:#6E706B; }
-/* Settings is height-tight: show install progress as a floating card so it never pushes panels out. */
-#screen-settings .settings-side .kv > .prog{ position:fixed; right:20px; width:360px; z-index:45; margin:0;
-  background:#17181A; border:1px solid #3D4144; box-shadow:0 8px 24px rgba(0,0,0,.5); }
-#screen-settings .settings-side .kv:nth-child(1) > .prog{ bottom:20px; }
-#screen-settings .settings-side .kv:nth-child(2) > .prog{ bottom:98px; }
+.instpct{ font-family:var(--mono); font-size:11px; color:#D9A566; flex:none; }
 
 /* custom dropdown */
 .dd{ position:relative; }

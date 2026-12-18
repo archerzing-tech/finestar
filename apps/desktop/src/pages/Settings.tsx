@@ -107,7 +107,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
       local_port: Number(cfg.local_port) || 18400,
       remote_ingress_port: Number(cfg.remote_ingress_port) || 18401,
       serve_port: Number(cfg.serve_port) || 8443,
-      startup_timeout_secs: Number(cfg.startup_timeout_secs) || 15,
+      startup_timeout_secs: Number(cfg.startup_timeout_secs) || 300,
     };
     const res = await saveConfig(next);
     setSaving(false);
@@ -276,6 +276,11 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   const running = snapshot.state === 'available';
   const starting = ['preparing', 'starting', 'loading_model'].includes(snapshot.state);
   const stopping = snapshot.state === 'stopping';
+  const startPhase = snapshot.state === 'preparing'
+    ? t('svc.phasePreparing')
+    : snapshot.state === 'loading_model'
+      ? t('svc.phaseLoading')
+      : t('svc.startingTitle');
   const strataReady = !!strata?.available;
   const llama = engines.find((e) => e.engine === 'llama.cpp');
   const maya = engines.find((e) => e.engine === 'maya');
@@ -283,6 +288,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   const modelReady = !!(cfg?.model_path?.trim() || snapshot.model_path);
   const serviceReady = anyEngineReady && modelReady;
   const svcBusy = starting || stopping;
+  const startSecs = snapshot.start_elapsed_secs ?? 0;
 
   return (
     <section className="screen" id="screen-settings">
@@ -466,8 +472,8 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
             <h2>{t('set.stepStart')}</h2>
             <span className="en">START</span>
             <div className="r">
-              <span className={`pill ${running ? 'good' : serviceReady ? 'warn' : 'off'}`}>
-                {running ? t('state.running') : serviceReady ? t('state.stopped') : t('set.stepPending')}
+              <span className={`pill ${running ? 'good' : starting ? 'warn' : serviceReady ? 'warn' : 'off'}`}>
+                {running ? t('state.running') : stopping ? t('svc.stoppingTitle') : starting ? startPhase : serviceReady ? t('state.stopped') : t('set.stepPending')}
               </span>
             </div>
           </div>
@@ -505,8 +511,12 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
             <button className="btn ghost" type="button" onClick={() => onGo('overview')}>
               {t('set.goOverview')}
             </button>
-            <span className="small" style={{ color: !serviceReady && !running ? 'var(--warn)' : 'var(--ink-3)' }}>
-              {!serviceReady && !running ? t(strataReady ? 'set.needModel' : 'set.needDeps') : t('set.startNote')}
+            <span className="small" style={{ color: starting ? 'var(--warn)' : !serviceReady && !running ? 'var(--warn)' : 'var(--ink-3)' }}>
+              {starting
+                ? t('set.startingWait', { secs: startSecs })
+                : !serviceReady && !running
+                  ? t(anyEngineReady ? 'set.needModel' : 'set.needDeps')
+                  : t('set.startNote')}
             </span>
           </div>
         </div>

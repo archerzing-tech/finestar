@@ -111,23 +111,6 @@ function downloadStatus(state: DownloadState): { key: I18nKey; cls: string } {
   }
 }
 
-function fmtSpeed(bps: number): string {
-  if (!bps || bps <= 0) return '';
-  const mb = bps / 1_048_576;
-  if (mb >= 1) return `${mb.toFixed(1)} MB/s`;
-  return `${(bps / 1024).toFixed(0)} KB/s`;
-}
-
-function fmtEta(secs: number | null): string {
-  if (!secs || secs <= 0) return '';
-  const h = Math.floor(secs / 3600);
-  const m = Math.floor((secs % 3600) / 60);
-  const s = Math.floor(secs % 60);
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m ${s}s`;
-  return `${s}s`;
-}
-
 export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo }: Props) {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const [name, setName] = useState(snapshot.model_name);
@@ -439,17 +422,9 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
                     const localStatus = local ? statusOf(local) : null;
                     const progress = job && (active || paused || failed) ? (
                       <div style={{ marginTop: 4 }}>
-                        <div style={{ height: 4, background: '#26292C' }}>
-                          <i style={{ display: 'block', height: '100%', width: `${pct}%`, background: 'var(--local)' }} />
-                        </div>
-                        <div className="small muted" style={{ marginTop: 3, fontFamily: 'var(--mono)', fontSize: 10 }}>
-                          {fmtBytes(job.downloaded_bytes)} / {fmtBytes(job.total_bytes)}
-                          {job.speed_bps > 0 ? ` · ${fmtSpeed(job.speed_bps)}` : ''}
-                          {job.eta_secs ? ` · ${fmtEta(job.eta_secs)}` : ''}
-                        </div>
-                        {job.file_name && (active || paused) && (
-                          <div className="small muted" style={{ marginTop: 2, fontSize: 10, wordBreak: 'break-all', maxWidth: 220 }}>
-                            {job.file_name}
+                        {(active || paused) && job.total_bytes > 0 && (
+                          <div className="small muted" style={{ fontFamily: 'var(--mono)', fontSize: 11 }}>
+                            {Math.round(pct)}%
                           </div>
                         )}
                         {failed && job.error && (

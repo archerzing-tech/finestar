@@ -86,14 +86,6 @@ export function useInstallProgressMap(): InstallProgressMap {
   return map;
 }
 
-function fmtSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${Math.round(bytes)} B`;
-}
-
 interface Props {
   component: 'tailscale' | 'strata' | 'llamacpp';
   progress: InstallProgressMap | null;
@@ -118,37 +110,9 @@ export default function InstallProgressBar({ component, progress, lang }: Props)
           : null;
   if (!phaseKey) return null;
 
-  const downloading = p.phase === 'downloading';
   const pct = p.percent === null ? null : Math.max(0, Math.min(100, p.percent));
-  const speed = p.speed_bps > 0 ? `${fmtSize(p.speed_bps)}/s` : '';
-  const amount = p.total
-    ? t('prog.downloaded', { done: fmtSize(p.downloaded), total: fmtSize(p.total) })
-    : fmtSize(p.downloaded);
-
-  return (
-    <div className="prog" role="status" aria-live="polite">
-      <div className="proghead">
-        <span className="phase">{t(phaseKey)}</span>
-        {!downloading && p.message && <span className="msg">{p.message}</span>}
-        {downloading && pct !== null && <span className="pct">{pct.toFixed(1)}%</span>}
-        {downloading && pct === null && <span className="pct">{amount}</span>}
-      </div>
-      {downloading && (
-        <>
-          <div className="track">
-            <i style={{ width: `${pct ?? 0}%` }} />
-          </div>
-          <div className="meta">
-            <span>{amount}</span>
-            {speed && <span>{speed}</span>}
-            {p.dest && (
-              <span className="dest" title={p.dest}>
-                {t('prog.dest', { path: p.dest })}
-              </span>
-            )}
-          </div>
-        </>
-      )}
-    </div>
-  );
+  if (p.phase === 'downloading' && pct !== null) {
+    return <span className="instpct" role="status" aria-live="polite">{Math.round(pct)}%</span>;
+  }
+  return <span className="instpct" role="status" aria-live="polite">{t(phaseKey)}</span>;
 }

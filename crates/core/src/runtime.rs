@@ -83,6 +83,7 @@ pub struct Snapshot {
     pub recent_requests: Vec<RequestRow>,
     pub logs: Vec<LogRow>,
     pub error: Option<String>,
+    pub start_elapsed_secs: Option<u64>,
 }
 
 struct RunningService {
@@ -111,6 +112,7 @@ pub struct AppRuntime {
     remote: Arc<RwLock<RemoteView>>,
     remote_url: Arc<RwLock<Option<String>>>,
     last_error: Mutex<Option<String>>,
+    start_begin: Mutex<Option<Instant>>,
     op_lock: AsyncMutex<()>,
     downloads: DownloadManager,
     host_name: String,
@@ -199,6 +201,7 @@ impl AppRuntime {
             remote: Arc::new(RwLock::new(remote)),
             remote_url: Arc::new(RwLock::new(None)),
             last_error: Mutex::new(None),
+            start_begin: Mutex::new(None),
             op_lock: AsyncMutex::new(()),
             downloads,
             host_name: host_name(),
@@ -300,6 +303,11 @@ impl AppRuntime {
         } else {
             None
         };
+        let start_elapsed_secs = if matches!(state, ServiceState::Preparing | ServiceState::Starting | ServiceState::LoadingModel) {
+            self.start_begin.lock().unwrap_or_else(|e| e.into_inner()).map(|t| t.elapsed().as_secs())
+        } else {
+            None
+        };
         Snapshot {
             state: state.as_str().to_string(),
             host_name: self.host_name.clone(),
@@ -321,10 +329,12 @@ impl AppRuntime {
             recent_requests: self.telemetry.recent_requests(12).unwrap_or_default(),
             logs: self.logs.recent(50),
             error: self.last_error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            start_elapsed_secs,
         }
     }
 
     fn fail_start(&self, message: String) -> Result<Snapshot, String> {
+        *self.start_begin.lock().unwrap_or_else(|e| e.into_inner()) = None;
         {
             let mut m = self.machine.lock().unwrap_or_else(|e| e.into_inner());
             let _ = m.apply(ServiceEvent::StartFailed);
@@ -383,6 +393,7 @@ impl AppRuntime {
         }
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.live.reset();
+        *self.start_begin.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         {
             let mut m = self.machine.lock().unwrap_or_else(|e| e.into_inner());
             let _ = m.apply(ServiceEvent::StartRequested);
@@ -469,6 +480,7 @@ impl AppRuntime {
             self.logs.log("ERROR", kind.as_str(), "ENGINE_START_TIMEOUT", msg.clone());
             return self.fail_start(msg);
         }
+        *self.start_begin.lock().unwrap_or_else(|e| e.into_inner()) = None;
         {
             let mut m = self.machine.lock().unwrap_or_else(|e| e.into_inner());
             let _ = m.apply(ServiceEvent::ModelLoaded);

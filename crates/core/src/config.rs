@@ -109,7 +109,7 @@ impl Default for AppConfig {
             remote_enabled: false,
             api_key_required: false,
             language: "zh".into(),
-            startup_timeout_secs: 15,
+            startup_timeout_secs: 300,
             tailscale_bin: "tailscale".into(),
             autostart_app: false,
             autostart_service: false,
@@ -229,8 +229,8 @@ impl AppConfig {
         if self.tailscale_bin.trim().is_empty() {
             self.tailscale_bin = "tailscale".into();
         }
-        if self.startup_timeout_secs == 0 {
-            self.startup_timeout_secs = 15;
+        if self.startup_timeout_secs == 0 || self.startup_timeout_secs == 15 {
+            self.startup_timeout_secs = 300;
         }
         self
     }

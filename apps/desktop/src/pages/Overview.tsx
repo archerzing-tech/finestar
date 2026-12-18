@@ -146,6 +146,12 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
         ? t('foot.remoteUnavailable')
         : t('foot.remoteOff');
 
+  const startSecs = snapshot.start_elapsed_secs ?? 0;
+  const startPhase = snapshot.state === 'preparing'
+    ? t('svc.phasePreparing')
+    : snapshot.state === 'loading_model'
+      ? t('svc.phaseLoading')
+      : t('svc.startingTitle');
   const title = running
     ? t('svc.runningTitle')
     : unavailable
@@ -153,7 +159,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
       : stopping
         ? t('svc.stoppingTitle')
         : starting
-          ? t('svc.startingTitle')
+          ? startPhase
           : first
             ? t('svc.notReady')
             : t('svc.stoppedTitle');
@@ -164,7 +170,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
       : stopping
         ? 'STOPPING'
         : starting
-          ? 'STARTING'
+          ? `STARTING · ${startSecs}s`
           : first
             ? t('svc.firstMeta')
             : t('svc.stoppedMeta');
@@ -213,7 +219,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
       </div>
       <div className="pagescroll">
       <div className="grid">
-        <div className={`panel control${running ? ' running' : ''}`}>
+        <div className={`panel control${running ? ' running' : starting ? ' waiting' : ''}`}>
           <div className="ph">
             <h2>{t('card.service')}</h2>
             <span className="en">SERVICE</span>
@@ -227,7 +233,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
               />
               <div className="info">
                 <div className="stline">
-                  <span className={`bigled${running ? '' : ' off'}`} />
+                  <span className={`bigled${running ? '' : starting ? ' wait' : ' off'}`} />
                   <b>{title}</b>
                   <span className="r">{meta}</span>
                 </div>
@@ -251,11 +257,11 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
                       </span>
                     </>
                   ) : unavailable ? (
-                    <span>{t('svc.unavailableHint')}</span>
+                    <span>{snapshot.error || t('svc.unavailableHint')}</span>
                   ) : first ? (
                     <span>{snapshot.model_path ? t('svc.firstHint') : t('svc.firstNoModel')}</span>
                   ) : starting ? (
-                    <span>{t('svc.startingTitle')}</span>
+                    <span>{t('svc.startingHint', { secs: startSecs })}</span>
                   ) : (
                     <span>{t('svc.stoppedHint')}</span>
                   )}
@@ -280,7 +286,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
               >
                 {primaryDisabled ? t('power.starting') : goLabel}
               </button>
-              <button className="btn ghost" disabled={stopping} onClick={running ? onStop : () => onGo('models')}>
+              <button className="btn ghost" disabled={stopping || starting} onClick={running ? onStop : () => onGo('models')}>
                 {stopping ? t('svc.stoppingTitle') : altLabel}
               </button>
             </div>

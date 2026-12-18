@@ -120,10 +120,11 @@ async fn snapshot(State(ctx): State<Ctx>) -> Json<Value> {
 }
 
 async fn start(State(ctx): State<Ctx>) -> Json<Value> {
-    match ctx.rt.start_service().await {
-        Ok(_) => Json(json!({ "ok": true, "data": snapshot_value(&ctx.rt) })),
-        Err(e) => Json(json!({ "ok": false, "error": e, "data": snapshot_value(&ctx.rt) })),
-    }
+    let rt = ctx.rt.clone();
+    tokio::spawn(async move {
+        let _ = rt.start_service().await;
+    });
+    Json(json!({ "ok": true, "data": snapshot_value(&ctx.rt) }))
 }
 
 async fn stop(State(ctx): State<Ctx>) -> Json<Value> {

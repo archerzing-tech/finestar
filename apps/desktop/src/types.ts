@@ -80,6 +80,7 @@ export interface ServiceSnapshot {
   recent_requests: RequestRow[];
   logs: LogRow[];
   error: string | null;
+  start_elapsed_secs?: number | null;
 }
 
 export interface HealthItem {

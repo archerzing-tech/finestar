@@ -65,6 +65,7 @@ function offlineSnapshot(): ServiceSnapshot {
     recent_requests: [],
     logs: [],
     error: 'offline',
+    start_elapsed_secs: null,
   };
 }
 
@@ -79,6 +80,7 @@ export default function App() {
   const [real, setReal] = useState<boolean | null>(null);
   const [live, setLive] = useState<ServiceSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
+  const [startPending, setStartPending] = useState(false);
   const installProgress = useInstallProgressMap();
   const prevInstallRef = useRef<typeof installProgress | null>(null);
 
@@ -111,6 +113,7 @@ export default function App() {
     };
   }, []);
 
+  const liveStarting = !!live && STARTING.includes(live.state);
   useEffect(() => {
     if (real !== true) return;
     let alive = true;
@@ -123,12 +126,12 @@ export default function App() {
         setReal(false);
         setLive(null);
       }
-    }, 1500);
+    }, liveStarting || startPending ? 800 : 1500);
     return () => {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [real]);
+  }, [real, liveStarting, startPending]);
 
   const demo = DEMO_ALLOWED && real === false;
   const snapshot = real === true && live ? live : demo ? demoSnapshot(demoMode) : offlineSnapshot();
@@ -140,6 +143,18 @@ export default function App() {
     window.clearTimeout((window as unknown as { __toastT?: number }).__toastT);
     (window as unknown as { __toastT?: number }).__toastT = window.setTimeout(() => setToast(''), 2800);
   };
+
+  useEffect(() => {
+    if (!startPending || real !== true) return;
+    if (running) {
+      setStartPending(false);
+      showToast(t('toast.ready'));
+    } else if ((snapshot.state === 'unavailable' || snapshot.state === 'stopped') && snapshot.error) {
+      setStartPending(false);
+      showToast(snapshot.error);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startPending, snapshot.state, snapshot.error, running, real]);
 
   // Tailscale / Strata installs run in the backend; notify completion from any page and
   // keep progress polling alive even while the user switches pages.
@@ -207,11 +222,18 @@ export default function App() {
     }
     if (real !== true) return;
     setBusy(true);
+    setStartPending(true);
+    setLive((prev) => (prev ? { ...prev, state: 'preparing', error: null, start_elapsed_secs: 0 } : prev));
     const res = await postAction('/api/service/start');
     setBusy(false);
-    if (res.data) setLive(res.data);
-    if (res.ok) showToast(t('toast.started'));
-    else showToast(res.error ?? t('svc.unavailableTitle'));
+    if (res.ok) {
+      if (res.data && (res.data.state === 'available' || STARTING.includes(res.data.state))) setLive(res.data);
+      showToast(t('toast.started'));
+    } else {
+      setStartPending(false);
+      if (res.data) setLive(res.data);
+      showToast(res.error ?? t('svc.unavailableTitle'));
+    }
   };
 
   const stop = async () => {
@@ -333,6 +355,12 @@ export default function App() {
         <main className="main">
           {real === false && !demo && (
             <div className="banner err" style={{ margin: '10px 14px 0' }}>{t('app.offline')}</div>
+          )}
+          {real === true && starting && (
+            <div className="banner warn" role="status" aria-live="polite" style={{ margin: '10px 14px 0' }}>
+              <span className="waitdot" />
+              {t('app.starting', { secs: snapshot.start_elapsed_secs ?? 0 })}
+            </div>
           )}
           {page === 'overview' && (
             <Overview
