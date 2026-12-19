@@ -143,11 +143,63 @@ fn github_client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("无法创建网络客户端：{e}"))
 }
 
+fn local_time() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+/// Read the `latest.json` manifest published with each release through the
+/// GitHub release download URL. This avoids the unauthenticated GitHub API
+/// rate limit that shared IPs hit quickly.
+async fn check_manifest(client: &reqwest::Client, github_mirror: &str) -> Option<UpdateInfo> {
+    let manifest_url = "https://github.com/archerzing-tech/finestar/releases/latest/download/latest.json";
+    for candidate in github_url_candidates(manifest_url, github_mirror) {
+        let Ok(resp) = client.get(&candidate).send().await else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(text) = resp.text().await else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let Some(version) = manifest.get("version").and_then(Value::as_str) else {
+            continue;
+        };
+        let mut info = UpdateInfo {
+            current_version: crate::APP_VERSION.to_string(),
+            latest_version: Some(version.trim_start_matches('v').to_string()),
+            notes: manifest.get("notes").and_then(Value::as_str).map(str::to_string),
+            checked_at: local_time(),
+            ..Default::default()
+        };
+        let asset_key = platform_asset_suffix().trim_end_matches(".zip");
+        let asset = manifest
+            .get("assets")
+            .and_then(|a| a.get(asset_key))
+            .or_else(|| manifest.get("asset"));
+        if let Some(asset) = asset {
+            info.asset_name = asset.get("name").and_then(Value::as_str).map(str::to_string);
+            info.asset_size = asset.get("size").and_then(Value::as_u64);
+            info.asset_url = asset.get("url").and_then(Value::as_str).map(str::to_string);
+        }
+        let newer = is_newer(version, &info.current_version);
+        info.available = newer && info.asset_url.is_some();
+        if newer && info.asset_url.is_none() {
+            info.error = Some("最新版本没有适用于本机的安装包".into());
+        }
+        return Some(info);
+    }
+    None
+}
+
 /// Ask GitHub for the latest release and compare it with `APP_VERSION`.
 pub async fn check(github_mirror: &str) -> UpdateInfo {
     let mut info = UpdateInfo {
         current_version: crate::APP_VERSION.to_string(),
-        checked_at: chrono::Utc::now().to_rfc3339(),
+        checked_at: local_time(),
         ..Default::default()
     };
     let client = match github_client() {
@@ -157,6 +209,9 @@ pub async fn check(github_mirror: &str) -> UpdateInfo {
             return info;
         }
     };
+    if let Some(manifest_info) = check_manifest(&client, github_mirror).await {
+        return manifest_info;
+    }
     let resp = client
         .get(format!("{REPO_API}/releases/latest"))
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
@@ -205,7 +260,6 @@ pub async fn check(github_mirror: &str) -> UpdateInfo {
     if is_newer(tag, &info.current_version) && info.asset_url.is_none() {
         info.error = Some("最新版本没有适用于本机的安装包".into());
     }
-    let _ = github_mirror;
     info
 }
 
