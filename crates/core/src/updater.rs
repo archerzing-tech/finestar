@@ -279,13 +279,27 @@ async fn download_asset(url: &str, mirror: &str, dest: &Path, known_total: Optio
                 let mut stream = resp.bytes_stream();
                 let mut downloaded: u64 = 0;
                 set_progress("downloading", 0, total, None);
+                let mut stream_error: Option<String> = None;
                 while let Some(chunk) = stream.next().await {
-                    let chunk = chunk.map_err(|e| format!("读取安装包失败：{e}"))?;
-                    file.write_all(&chunk).map_err(|e| format!("写入安装包失败：{e}"))?;
-                    downloaded += chunk.len() as u64;
-                    set_progress("downloading", downloaded, total, None);
+                    match chunk {
+                        Ok(chunk) => {
+                            if let Err(e) = file.write_all(&chunk) {
+                                return Err(format!("写入安装包失败：{e}"));
+                            }
+                            downloaded += chunk.len() as u64;
+                            set_progress("downloading", downloaded, total, None);
+                        }
+                        Err(e) => {
+                            stream_error = Some(e.to_string());
+                            break;
+                        }
+                    }
                 }
-                return Ok(());
+                if stream_error.is_none() {
+                    return Ok(());
+                }
+                // Connection dropped mid-download: try the next mirror candidate.
+                last_error = format!("读取安装包失败：{}", stream_error.unwrap_or_default());
             }
             Ok(resp) => last_error = format!("HTTP {}", resp.status().as_u16()),
             Err(e) => last_error = e.to_string(),
