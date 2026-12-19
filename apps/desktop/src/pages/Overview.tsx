@@ -1,5 +1,7 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { translate, type I18nKey } from '../i18n';
+import { fetchEngines, type EngineProbe } from '../api';
+import { useInstallProgressMap } from '../InstallProgress';
 import CopyButton from '../CopyButton';
 import type { Lang, Page, RequestRow, ServiceSnapshot } from '../types';
 
@@ -125,6 +127,34 @@ function sourceColor(source: RequestRow['source']): string {
 
 export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart, onStop, onGo, onCopy }: Props) {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const [engines, setEngines] = useState<EngineProbe[] | null>(null);
+  const installProgress = useInstallProgressMap();
+  const installStamp = `${installProgress.strata?.updated_at ?? 0}:${installProgress.llamacpp?.updated_at ?? 0}`;
+
+  useEffect(() => {
+    if (demoMode !== null) {
+      setEngines([{ engine: 'strata', label: 'Strata', available: true, version: '0.2.34', detail: null, bin: 'strata' }]);
+      return;
+    }
+    let alive = true;
+    fetchEngines().then((list) => {
+      if (alive) setEngines(list ?? []);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [demoMode, installStamp]);
+
+  const readyEngines = (engines ?? []).filter((e) => e.available);
+  const engineReady = readyEngines.length > 0;
+  const shortVersion = (version: string | null): string => {
+    if (!version) return '';
+    const match = version.match(/\d+\.\d+(?:\.\d+)?/);
+    return match ? ` ${match[0]}` : '';
+  };
+  const engineNames = readyEngines
+    .map((e) => `${e.label}${shortVersion(e.version)}`)
+    .join(' · ');
   const running = snapshot.state === 'available';
   const starting = ['preparing', 'starting', 'loading_model'].includes(snapshot.state);
   const stopping = snapshot.state === 'stopping';
@@ -133,13 +163,24 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
   const live = running ? snapshot.live : null;
   const res = running ? snapshot.resources : null;
   const remoteOn = running && snapshot.remote.state === 'on';
+  const remoteDirect = snapshot.remote.mode === 'direct';
+  const remotePort = snapshot.remote_base_url?.match(/:(\d+)\//)?.[1] ?? '8443';
+  const lanFirewall = snapshot.lan_firewall;
+  const lanBlocked = !!(
+    snapshot.lan_base_url &&
+    lanFirewall &&
+    lanFirewall.firewall &&
+    (lanFirewall.blocked || !lanFirewall.allowed)
+  );
   const remoteAddrText = remoteOn
     ? snapshot.remote_base_url ?? ''
     : snapshot.remote.state === 'paused' || snapshot.state === 'stopped'
       ? t('addr.remotePaused')
       : t('addr.remoteOff');
   const remoteStateText = remoteOn
-    ? t('foot.remoteOn')
+    ? remoteDirect
+      ? t('foot.remoteOnDirect')
+      : t('foot.remoteOn')
     : snapshot.remote.state === 'paused'
       ? t('foot.remotePaused')
       : snapshot.remote.state === 'unavailable'
@@ -147,11 +188,11 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
         : t('foot.remoteOff');
 
   const startSecs = snapshot.start_elapsed_secs ?? 0;
-  const startPhase = snapshot.state === 'preparing'
+  const startPhase = snapshot.start_message || (snapshot.state === 'preparing'
     ? t('svc.phasePreparing')
     : snapshot.state === 'loading_model'
       ? t('svc.phaseLoading')
-      : t('svc.startingTitle');
+      : t('svc.startingTitle'));
   const title = running
     ? t('svc.runningTitle')
     : unavailable
@@ -276,6 +317,16 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
                     {t('svc.switch')}
                   </button>
                 </div>
+                <div className="modelrow">
+                  <span>{t('svc.engine')}</span>
+                  <b>{engineReady ? engineNames : '—'}</b>
+                  <span className={`pill ${engineReady ? 'on' : 'warn'}`} style={{ marginLeft: 6, fontSize: 10 }}>
+                    {engineReady ? t('svc.engineReady') : t('svc.engineNotReady')}
+                  </span>
+                  <button className="chip" onClick={() => onGo('settings')}>
+                    {t('svc.engineSwitch')}
+                  </button>
+                </div>
               </div>
             </div>
             <div className="keys">
@@ -297,6 +348,20 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
               <code>{snapshot.local_base_url}</code>
               <CopyButton lang={lang} className="badge cpbadge" onClick={() => onCopy(snapshot.local_base_url)} />
             </div>
+            {snapshot.lan_base_url && snapshot.lan_base_url !== snapshot.local_base_url && (
+              <div className={`addr${running ? ' live' : ''}`}>
+                <span className="k">{t('addr.lan')}</span>
+                <code>{snapshot.lan_base_url}</code>
+                <CopyButton lang={lang} className="badge cpbadge" onClick={() => onCopy(snapshot.lan_base_url ?? '')} />
+              </div>
+            )}
+            {snapshot.lan_base_url_v6 && snapshot.lan_base_url_v6 !== snapshot.lan_base_url && (
+              <div className={`addr${running ? ' live' : ''}`}>
+                <span className="k">{t('addr.lanV6')}</span>
+                <code>{snapshot.lan_base_url_v6}</code>
+                <CopyButton lang={lang} className="badge cpbadge" onClick={() => onCopy(snapshot.lan_base_url_v6 ?? '')} />
+              </div>
+            )}
             <div className={`addr${remoteOn ? ' live' : ' off'}`}>
               <span className="k">{t('addr.remote')}</span>
               <code>{remoteAddrText}</code>
@@ -305,6 +370,12 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
               )}
             </div>
           </div>
+          {lanBlocked && (
+            <button type="button" className="lanwarn" onClick={() => onGo('connect')}>
+              <span className="warnled" />
+              {t('ov.lanBlocked')}
+            </button>
+          )}
           <div className="statusfoot">
             <span>
               {t('foot.key')} <b>{snapshot.api_key_required ? t('foot.required') : t('foot.nokey')}</b>
@@ -446,7 +517,11 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
             <div className="node remote">
               <div className="t">Tailscale</div>
               <div className="m">
-                {running && snapshot.remote.state === 'on' ? t('chain.tsOn', { port: 8443 }) : t('chain.tsOff')}
+                {running && snapshot.remote.state === 'on'
+                  ? remoteDirect
+                    ? t('chain.tsDirect')
+                    : t('chain.tsOn', { port: remotePort })
+                  : t('chain.tsOff')}
               </div>
               <div className="ledline">
                 <i className={(remoteOn ? 'on' : '') as string} />

@@ -3,6 +3,7 @@ import { translate, type I18nKey } from './i18n';
 import { demoSnapshot, type DemoMode } from './demo';
 import { fetchConfig, fetchSnapshot, postAction, saveConfig } from './api';
 import { useInstallProgressMap } from './InstallProgress';
+import DownloadCenter from './DownloadCenter';
 import Overview from './pages/Overview';
 import Board from './pages/Board';
 import Models from './pages/Models';
@@ -30,7 +31,10 @@ function appWindow(): AppWindow | null {
   }
 }
 
-const CUSTOM_HEADER = !!appWindow() && /Mac/i.test(navigator.userAgent);
+const HAS_TAURI_WINDOW = !!appWindow();
+const IS_MAC = /Mac/i.test(navigator.userAgent);
+const IS_WINDOWS = /Windows/i.test(navigator.userAgent);
+const CUSTOM_HEADER = HAS_TAURI_WINDOW && (IS_MAC || IS_WINDOWS);
 
 function initialPage(): Page {
   const h = window.location.hash.replace('#', '');
@@ -53,6 +57,8 @@ function offlineSnapshot(): ServiceSnapshot {
     model_path: null,
     uptime_seconds: null,
     local_base_url: '',
+    lan_base_url: null,
+    lan_base_url_v6: null,
     remote_base_url: null,
     remote: { enabled: false, state: 'off', detail: null },
     api_key_required: false,
@@ -149,12 +155,12 @@ export default function App() {
     if (running) {
       setStartPending(false);
       showToast(t('toast.ready'));
-    } else if ((snapshot.state === 'unavailable' || snapshot.state === 'stopped') && snapshot.error) {
+    } else if (!starting && snapshot.error) {
       setStartPending(false);
       showToast(snapshot.error);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startPending, snapshot.state, snapshot.error, running, real]);
+  }, [startPending, snapshot.state, snapshot.error, running, starting, real]);
 
   // Tailscale / Strata installs run in the backend; notify completion from any page and
   // keep progress polling alive even while the user switches pages.
@@ -260,7 +266,7 @@ export default function App() {
     const text = [
       `FineStar ${snapshot.version} · ${snapshot.host_name} · ${snapshot.platform}`,
       `state=${snapshot.state} model=${snapshot.model_name}`,
-      `local=${snapshot.local_base_url} remote=${snapshot.remote_base_url ?? 'off'}`,
+      `local=${snapshot.local_base_url} lan=${snapshot.lan_base_url ?? 'none'} lan6=${snapshot.lan_base_url_v6 ?? 'none'} remote=${snapshot.remote_base_url ?? 'off'}`,
       `api_key=${snapshot.api_key_required ? 'required' : 'off'} error=${snapshot.error ?? 'none'}`,
       '',
       ...snapshot.logs.slice(0, 20).map((l) => `${l.ts} ${l.level} ${l.component} ${l.event} ${l.message}`),
@@ -334,6 +340,7 @@ export default function App() {
         <button className="btn ghost" onClick={diagnostics}>
           {t('top.diag')}
         </button>
+        <DownloadCenter lang={lang} progress={installProgress} active={real === true} onToast={showToast} />
       </div>
 
       <div className="body">

@@ -175,6 +175,22 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
     if (!res.ok && res.error) onToast(res.error);
   };
 
+  const togglePreTune = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    const current = await fetchConfig();
+    if (!current) return;
+    setBusy(true);
+    const next = { ...current, tune_before_start: !(current.tune_before_start ?? false) };
+    const res = await saveConfig(next);
+    setBusy(false);
+    if (res.ok) setCfg(next);
+    if (res.data) onSnapshot(res.data);
+    if (!res.ok && res.error) onToast(t('toast.saveFailed', { error: res.error }));
+  };
+
   const toggleBootService = async () => {
     if (demo) {
       onToast(t('set.demoNote'));
@@ -192,8 +208,17 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   useEffect(() => {
     if (demo) return;
     if (tsPhase === 'done' || tsPhase === 'failed') {
-      fetchTailscale().then(setTs);
-      fetchUpdates().then(setUpdates);
+      const refresh = () => {
+        fetchTailscale().then(setTs);
+        fetchUpdates().then(setUpdates);
+      };
+      refresh();
+      const t1 = window.setTimeout(refresh, 1500);
+      const t2 = window.setTimeout(refresh, 4000);
+      return () => {
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+      };
     }
   }, [demo, tsPhase, tsUpdatedAt]);
 
@@ -276,11 +301,11 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   const running = snapshot.state === 'available';
   const starting = ['preparing', 'starting', 'loading_model'].includes(snapshot.state);
   const stopping = snapshot.state === 'stopping';
-  const startPhase = snapshot.state === 'preparing'
+  const startPhase = snapshot.start_message || (snapshot.state === 'preparing'
     ? t('svc.phasePreparing')
     : snapshot.state === 'loading_model'
       ? t('svc.phaseLoading')
-      : t('svc.startingTitle');
+      : t('svc.startingTitle'));
   const strataReady = !!strata?.available;
   const llama = engines.find((e) => e.engine === 'llama.cpp');
   const maya = engines.find((e) => e.engine === 'maya');
@@ -329,7 +354,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                   {installingStrata ? t('mod.installingStrata') : t('mod.installStrata')}
                 </button>
               )}
-              {strata?.available && updates?.strata.update_available && (
+              {strata?.available && (updates?.strata.update_available || installingStrata) && (
                 <button className="btn amber" disabled={installingStrata} onClick={installStrata} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
                   {installingStrata ? t('upd.updating') : t('upd.update')}
                 </button>
@@ -348,6 +373,11 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
               {!llama?.available && (
                 <button className="btn amber" disabled={installingLlama} onClick={installLlama} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
                   {installingLlama ? t('mod.installingLlama') : t('mod.installLlama')}
+                </button>
+              )}
+              {llama?.available && (
+                <button className="btn amber" disabled={installingLlama} onClick={installLlama} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                  {installingLlama ? t('upd.updating') : t('upd.update')}
                 </button>
               )}
               {installingLlama && <InstallProgressBar component="llamacpp" progress={tsProgress} lang={lang} />}
@@ -380,7 +410,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                   {installingTs ? t('rem.installing') : t('rem.installBtn')}
                 </button>
               )}
-              {ts?.installed && updates?.tailscale.update_available && (
+              {ts?.installed && (updates?.tailscale.update_available || installingTs) && (
                 <button className="btn amber" disabled={installingTs} onClick={installTs} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
                   {installingTs ? t('upd.updating') : t('upd.update')}
                 </button>
@@ -499,6 +529,13 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                 <i />
               </button>
             </div>
+            <div className="kv">
+              <span className="k">{t('set.preTune')}</span>
+              <span className="v" style={{ fontFamily: 'inherit', color: 'var(--ink-2)' }}>{t('set.preTuneHint')}</span>
+              <button className={`sw${(cfg?.tune_before_start ?? false) ? ' on' : ''}`} disabled={busy} onClick={togglePreTune} aria-label={t('set.preTune')}>
+                <i />
+              </button>
+            </div>
           </div>
           <div className="formactions">
             <button
@@ -513,7 +550,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
             </button>
             <span className="small" style={{ color: starting ? 'var(--warn)' : !serviceReady && !running ? 'var(--warn)' : 'var(--ink-3)' }}>
               {starting
-                ? t('set.startingWait', { secs: startSecs })
+                ? snapshot.start_message || t('set.startingWait', { secs: startSecs })
                 : !serviceReady && !running
                   ? t(anyEngineReady ? 'set.needModel' : 'set.needDeps')
                   : t('set.startNote')}

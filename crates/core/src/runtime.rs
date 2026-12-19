@@ -2,6 +2,7 @@ use crate::config::AppConfig;
 use crate::downloads::DownloadManager;
 use crate::engines::{self, EngineKind, EngineProvider};
 use crate::gateway::{router as gateway_router, AuthSettings, GatewayState};
+use crate::lan::{apply_lan_firewall_fix, diagnose_lan_firewall, LanFirewall};
 use crate::live::{LiveMetrics, LiveSnapshot};
 use crate::logs::{LogHub, LogRow};
 use crate::models::{self, LocalModel, ModelScan};
@@ -58,7 +59,43 @@ pub struct ResourcesView {
 pub struct RemoteView {
     pub enabled: bool,
     pub state: String,
+    /// Active transport when `state == "on"`: "serve" (Mode A) or "direct" (Mode B).
+    pub mode: Option<String>,
     pub detail: Option<String>,
+    /// Why Serve was skipped and direct tailnet entry was used instead.
+    pub fallback_reason: Option<String>,
+}
+
+impl RemoteView {
+    fn idle(enabled: bool) -> Self {
+        if enabled {
+            RemoteView {
+                enabled: true,
+                state: "paused".into(),
+                mode: None,
+                detail: Some("随服务启动恢复入口".into()),
+                fallback_reason: None,
+            }
+        } else {
+            RemoteView {
+                enabled: false,
+                state: "off".into(),
+                mode: None,
+                detail: None,
+                fallback_reason: None,
+            }
+        }
+    }
+
+    fn unavailable(enabled: bool, detail: impl Into<String>, fallback_reason: Option<String>) -> Self {
+        RemoteView {
+            enabled,
+            state: "unavailable".into(),
+            mode: None,
+            detail: Some(detail.into()),
+            fallback_reason,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,8 +108,12 @@ pub struct Snapshot {
     pub model_path: Option<String>,
     pub uptime_seconds: Option<u64>,
     pub local_base_url: String,
+    pub lan_base_url: Option<String>,
+    pub lan_base_url_v6: Option<String>,
     pub remote_base_url: Option<String>,
     pub remote: RemoteView,
+    /// Windows firewall diagnosis for LAN inbound access; never auto-modified.
+    pub lan_firewall: Option<LanFirewall>,
     pub api_key_required: bool,
     pub api_key_preview: Option<String>,
     pub autostart_app: bool,
@@ -84,11 +125,20 @@ pub struct Snapshot {
     pub logs: Vec<LogRow>,
     pub error: Option<String>,
     pub start_elapsed_secs: Option<u64>,
+    pub start_message: Option<String>,
+}
+
+#[derive(Default)]
+struct LanDiagCache {
+    value: Option<LanFirewall>,
+    checked_at: Option<Instant>,
+    probing: bool,
 }
 
 struct RunningService {
     child: Option<Child>,
     gateway_shutdown: Option<oneshot::Sender<()>>,
+    gateway_v6_shutdown: Option<oneshot::Sender<()>>,
     remote_shutdown: Option<oneshot::Sender<()>>,
     health_shutdown: Option<oneshot::Sender<()>>,
     started_at: Instant,
@@ -111,9 +161,13 @@ pub struct AppRuntime {
     running: Mutex<Option<RunningService>>,
     remote: Arc<RwLock<RemoteView>>,
     remote_url: Arc<RwLock<Option<String>>>,
+    lan_diag: Arc<Mutex<LanDiagCache>>,
     last_error: Mutex<Option<String>>,
     start_begin: Mutex<Option<Instant>>,
+    start_message: Mutex<Option<String>>,
+    model_loading: Arc<AtomicBool>,
     op_lock: AsyncMutex<()>,
+    fix_lock: AsyncMutex<()>,
     downloads: DownloadManager,
     host_name: String,
     platform: String,
@@ -139,6 +193,26 @@ fn platform_name() -> String {
         "windows" => "Windows".into(),
         other => other.into(),
     }
+}
+
+/// Bind one gateway listener on all interfaces for the given IP family.
+fn bind_gateway_listener(ipv6: bool, port: u16) -> std::io::Result<tokio::net::TcpListener> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+    let socket = if ipv6 {
+        let s = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
+        s.set_only_v6(true)?;
+        s.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)).into())?;
+        s
+    } else {
+        let s = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
+        s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)).into())?;
+        s
+    };
+    socket.listen(1024)?;
+    socket.set_nonblocking(true)?;
+    let listener: std::net::TcpListener = socket.into();
+    tokio::net::TcpListener::from_std(listener)
 }
 
 fn new_run_id() -> String {
@@ -176,11 +250,7 @@ impl AppRuntime {
         }));
         let logs = LogHub::new(paths.logs_path.clone());
         let downloads = DownloadManager::new(&paths.data_dir);
-        let remote = if cfg.remote_enabled {
-            RemoteView { enabled: true, state: "paused".into(), detail: Some("随服务启动恢复入口".into()) }
-        } else {
-            RemoteView { enabled: false, state: "off".into(), detail: None }
-        };
+        let remote = RemoteView::idle(cfg.remote_enabled);
         let runtime = Self {
             paths: paths.clone(),
             config: RwLock::new(cfg),
@@ -200,9 +270,13 @@ impl AppRuntime {
             running: Mutex::new(None),
             remote: Arc::new(RwLock::new(remote)),
             remote_url: Arc::new(RwLock::new(None)),
+            lan_diag: Arc::new(Mutex::new(LanDiagCache::default())),
             last_error: Mutex::new(None),
             start_begin: Mutex::new(None),
+            start_message: Mutex::new(None),
+            model_loading: Arc::new(AtomicBool::new(false)),
             op_lock: AsyncMutex::new(()),
+            fix_lock: AsyncMutex::new(()),
             downloads,
             host_name: host_name(),
             platform: platform_name(),
@@ -286,6 +360,7 @@ impl AppRuntime {
             .with_telemetry(self.telemetry_tx.clone())
             .with_live(self.live.clone())
             .with_internal_key(internal)
+            .with_upstream_loading(self.model_loading.clone())
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -303,8 +378,20 @@ impl AppRuntime {
         } else {
             None
         };
+        self.spawn_lan_diag_if_stale();
+        let lan_firewall = self
+            .lan_diag
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .value
+            .clone();
         let start_elapsed_secs = if matches!(state, ServiceState::Preparing | ServiceState::Starting | ServiceState::LoadingModel) {
             self.start_begin.lock().unwrap_or_else(|e| e.into_inner()).map(|t| t.elapsed().as_secs())
+        } else {
+            None
+        };
+        let start_message = if matches!(state, ServiceState::Preparing | ServiceState::Starting | ServiceState::LoadingModel) {
+            self.start_message.lock().unwrap_or_else(|e| e.into_inner()).clone()
         } else {
             None
         };
@@ -317,8 +404,11 @@ impl AppRuntime {
             model_path: if cfg.model_path.trim().is_empty() { None } else { Some(cfg.model_path.clone()) },
             uptime_seconds,
             local_base_url: cfg.local_base_url(),
+            lan_base_url: cfg.lan_base_url(),
+            lan_base_url_v6: cfg.lan_base_url_v6(),
             remote_base_url,
             remote,
+            lan_firewall,
             api_key_required: cfg.api_key_required && secrets.api_key.is_some(),
             api_key_preview: secrets.api_key.as_deref().map(mask_key),
             autostart_app: cfg.autostart_app,
@@ -330,11 +420,14 @@ impl AppRuntime {
             logs: self.logs.recent(50),
             error: self.last_error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             start_elapsed_secs,
+            start_message,
         }
     }
 
     fn fail_start(&self, message: String) -> Result<Snapshot, String> {
+        self.model_loading.store(false, Ordering::Relaxed);
         *self.start_begin.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.start_message.lock().unwrap_or_else(|e| e.into_inner()) = None;
         {
             let mut m = self.machine.lock().unwrap_or_else(|e| e.into_inner());
             let _ = m.apply(ServiceEvent::StartFailed);
@@ -346,24 +439,206 @@ impl AppRuntime {
 
     fn reset_remote_idle(&self, enabled: bool) {
         let mut r = self.remote.write().unwrap_or_else(|e| e.into_inner());
-        *r = if enabled {
-            RemoteView { enabled: true, state: "paused".into(), detail: Some("随服务启动恢复入口".into()) }
-        } else {
-            RemoteView { enabled: false, state: "off".into(), detail: None }
+        *r = RemoteView::idle(enabled);
+    }
+
+    /// Kick off a background Windows firewall probe when the cached LAN
+    /// diagnosis is missing or older than 30 seconds. The probe only reports
+    /// state; it never modifies firewall rules.
+    fn spawn_lan_diag_if_stale(&self) {
+        let Some(lan_ip) = crate::config::lan_ipv4() else {
+            return;
         };
+        let port = self.config().local_port;
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        {
+            let mut c = self.lan_diag.lock().unwrap_or_else(|e| e.into_inner());
+            let fresh = c
+                .checked_at
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(30));
+            if c.probing || fresh {
+                return;
+            }
+            c.probing = true;
+        }
+        let exe = std::env::current_exe().ok();
+        let cache = self.lan_diag.clone();
+        let logs = self.logs.clone();
+        handle.spawn(async move {
+            let fw = diagnose_lan_firewall(exe, port, Some(lan_ip)).await;
+            let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+            let was_bad = c
+                .value
+                .as_ref()
+                .is_some_and(|v| v.firewall && (v.blocked || !v.allowed));
+            let bad_detail = fw
+                .as_ref()
+                .filter(|v| v.firewall && (v.blocked || !v.allowed))
+                .map(|v| {
+                    format!(
+                        "profile={} blocked={} allowed={} port={}",
+                        v.profile.as_deref().unwrap_or("-"),
+                        v.blocked,
+                        v.allowed,
+                        port
+                    )
+                });
+            let now_bad = bad_detail.is_some();
+            c.value = fw;
+            c.checked_at = Some(Instant::now());
+            c.probing = false;
+            drop(c);
+            if let (true, false, Some(detail)) = (now_bad, was_bad, bad_detail) {
+                logs.log(
+                    "WARN",
+                    "app",
+                    "LAN_FIREWALL_BLOCKED",
+                    format!("{detail}；防火墙未放行入站，详见「连接」页"),
+                );
+            }
+        });
+    }
+
+    /// Publish the remote entry, preferring Mode A (Tailscale Serve) and
+    /// falling back to Mode B (tailnet-direct listener on the 100.x address).
+    async fn publish_remote(
+        &self,
+        cfg: &AppConfig,
+        status: &TailscaleStatus,
+    ) -> (Option<oneshot::Sender<()>>, RemoteView, Option<String>) {
+        let ts = TailscaleProvider::new(cfg.tailscale_bin.clone());
+        let serve_error: Option<String>;
+
+        // Mode A: Serve forwards to the loopback remote ingress.
+        match tokio::net::TcpListener::bind(cfg.remote_ingress_addr()).await {
+            Ok(listener) => {
+                let remote_gw = self.gateway_state("tailnet", cfg);
+                let (tx, rx) = oneshot::channel::<()>();
+                tokio::spawn(async move {
+                    let _ = axum::serve(listener, gateway_router(remote_gw))
+                        .with_graceful_shutdown(async move {
+                            let _ = rx.await;
+                        })
+                        .await;
+                });
+                match ts.serve_on(cfg.serve_port, cfg.remote_ingress_port).await {
+                    Ok(()) => match status.dns_name.clone() {
+                        Some(dns) => {
+                            self.logs.log(
+                                "INFO",
+                                "tailscale",
+                                "TS_SERVE_ON",
+                                format!(
+                                    "port={} ingress={}",
+                                    cfg.serve_port, cfg.remote_ingress_port
+                                ),
+                            );
+                            return (
+                                Some(tx),
+                                RemoteView {
+                                    enabled: true,
+                                    state: "on".into(),
+                                    mode: Some("serve".into()),
+                                    detail: Some(format!("Serve · 端口 {}", cfg.serve_port)),
+                                    fallback_reason: None,
+                                },
+                                Some(format!("https://{}:{}/v1", dns, cfg.serve_port)),
+                            );
+                        }
+                        None => {
+                            let _ = tx.send(());
+                            let msg = "无法读取 Tailscale 设备名".to_string();
+                            self.logs.log("ERROR", "tailscale", "TS_SERVE_FAILED", msg.clone());
+                            serve_error = Some(msg);
+                        }
+                    },
+                    Err(e) => {
+                        let _ = tx.send(());
+                        self.logs.log("ERROR", "tailscale", "TS_SERVE_FAILED", e.clone());
+                        serve_error = Some(e);
+                    }
+                }
+            }
+            Err(e) => {
+                let msg = format!("无法监听远程入口端口 {}：{e}", cfg.remote_ingress_port);
+                self.logs.log("ERROR", "tailscale", "TS_INGRESS_BIND_FAILED", msg.clone());
+                serve_error = Some(msg);
+            }
+        }
+
+        // Mode B: bind only the Tailscale IPv4 (never 0.0.0.0).
+        let Some(ip) = status
+            .ipv4
+            .as_deref()
+            .and_then(|s| s.parse::<std::net::Ipv4Addr>().ok())
+        else {
+            let reason = serve_error.unwrap_or_else(|| "Tailscale 未分配私网 IPv4 地址".into());
+            let detail = format!("Serve 与 Tailnet 直连均不可用：{reason}");
+            self.logs.log("ERROR", "tailscale", "TS_DIRECT_FAILED", detail.clone());
+            return (None, RemoteView::unavailable(true, detail, None), None);
+        };
+        let addr = std::net::SocketAddr::new(std::net::IpAddr::V4(ip), cfg.remote_ingress_port);
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(listener) => {
+                let remote_gw = self.gateway_state("tailnet", cfg);
+                let (tx, rx) = oneshot::channel::<()>();
+                tokio::spawn(async move {
+                    let _ = axum::serve(listener, gateway_router(remote_gw))
+                        .with_graceful_shutdown(async move {
+                            let _ = rx.await;
+                        })
+                        .await;
+                });
+                let url = format!("http://{}:{}/v1", ip, cfg.remote_ingress_port);
+                self.logs.log(
+                    "INFO",
+                    "tailscale",
+                    "TS_DIRECT_ON",
+                    format!(
+                        "addr={} url={} serve_error={}",
+                        addr,
+                        url,
+                        serve_error.as_deref().unwrap_or("-")
+                    ),
+                );
+                let detail = format!("直连 · {}:{}", ip, cfg.remote_ingress_port);
+                (
+                    Some(tx),
+                    RemoteView {
+                        enabled: true,
+                        state: "on".into(),
+                        mode: Some("direct".into()),
+                        detail: Some(detail),
+                        fallback_reason: serve_error,
+                    },
+                    Some(url),
+                )
+            }
+            Err(e) => {
+                let serve_txt = serve_error
+                    .as_deref()
+                    .map(|r| format!("Serve 不可用：{r}；"))
+                    .unwrap_or_default();
+                let detail = format!("{serve_txt}无法监听 Tailscale 直连地址 {addr}：{e}");
+                self.logs.log("ERROR", "tailscale", "TS_DIRECT_BIND_FAILED", detail.clone());
+                (None, RemoteView::unavailable(true, detail, None), None)
+            }
+        }
     }
 
     pub async fn start_service(&self) -> Result<Snapshot, String> {
         let _guard = self.op_lock.lock().await;
-        {
-            let m = self.machine.lock().unwrap_or_else(|e| e.into_inner());
-            let st = m.state();
+        let already_running = {
+            let st = self.machine.lock().unwrap_or_else(|e| e.into_inner()).state();
             let has_running = self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some();
-            if has_running && matches!(st, ServiceState::Available | ServiceState::LoadingModel | ServiceState::Preparing | ServiceState::Stopping) {
-                return Ok(self.snapshot());
-            }
+            has_running && matches!(st, ServiceState::Available | ServiceState::LoadingModel | ServiceState::Preparing | ServiceState::Stopping)
+        };
+        if already_running {
+            return Ok(self.snapshot());
         }
-        let cfg = self.config();
+        let mut cfg = self.config();
         if cfg.model_path.trim().is_empty() {
             let msg = "尚未选择模型文件，请先在设置中配置模型路径".to_string();
             *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
@@ -385,6 +660,22 @@ impl AppRuntime {
             self.logs.log("WARN", "app", "SERVICE_NO_MODEL_PROFILE", msg.clone());
             return Err(msg);
         }
+        if kind == EngineKind::Strata
+            && !cfg.model_profile.trim().is_empty()
+            && !Path::new(cfg.model_profile.trim()).is_file()
+        {
+            if let Some(resolved) = crate::models::resolve_strata_profile(&cfg.model_profile) {
+                let resolved_text = resolved.to_string_lossy().to_string();
+                self.logs.log(
+                    "WARN",
+                    "strata",
+                    "PROFILE_FALLBACK",
+                    format!("{} -> {}", cfg.model_profile.trim(), resolved_text),
+                );
+                cfg.model_profile = resolved_text;
+                let _ = self.update_config(cfg.clone());
+            }
+        }
         if !cfg.model_profile.trim().is_empty() && !Path::new(cfg.model_profile.trim()).is_file() {
             let msg = format!("{} 运行配置不存在：{}", kind.label(), cfg.model_profile.trim());
             *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
@@ -399,6 +690,7 @@ impl AppRuntime {
             let _ = m.apply(ServiceEvent::StartRequested);
         }
         let run_id = new_run_id();
+        *self.start_message.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.logs.log("INFO", "app", "SERVICE_STARTING", format!("run={run_id}"));
 
         let provider = EngineProvider::new(kind, &cfg, Some(&self.paths.data_dir));
@@ -412,23 +704,42 @@ impl AppRuntime {
         if let Some(version) = probe.version {
             self.logs.log("INFO", kind.as_str(), "ENGINE_PROBED", version);
         }
+        if kind == EngineKind::Strata && cfg.tune_before_start {
+            self.maybe_pretune(&cfg, &run_id).await;
+        }
+        self.model_loading.store(true, Ordering::Relaxed);
 
-        let local_listener = match tokio::net::TcpListener::bind(cfg.local_addr()).await {
+        let local_listener = match bind_gateway_listener(false, cfg.local_port) {
             Ok(l) => l,
             Err(e) => {
                 let msg = format!("无法监听本机端口 {}：{e}", cfg.local_port);
                 return self.fail_start(msg);
             }
         };
+        let local_v6_listener = bind_gateway_listener(true, cfg.local_port).ok();
         let local_gw = self.gateway_state("local", &cfg);
         let (gateway_shutdown, gateway_rx) = oneshot::channel::<()>();
+        let gw4 = local_gw.clone();
         tokio::spawn(async move {
-            let _ = axum::serve(local_listener, gateway_router(local_gw))
+            let _ = axum::serve(local_listener, gateway_router(gw4))
                 .with_graceful_shutdown(async move {
                     let _ = gateway_rx.await;
                 })
                 .await;
         });
+        let mut gateway_v6_shutdown: Option<oneshot::Sender<()>> = None;
+        if let Some(v6_listener) = local_v6_listener {
+            let (tx, rx) = oneshot::channel::<()>();
+            let gw6 = local_gw;
+            tokio::spawn(async move {
+                let _ = axum::serve(v6_listener, gateway_router(gw6))
+                    .with_graceful_shutdown(async move {
+                        let _ = rx.await;
+                    })
+                    .await;
+            });
+            gateway_v6_shutdown = Some(tx);
+        }
         {
             let mut m = self.machine.lock().unwrap_or_else(|e| e.into_inner());
             let _ = m.apply(ServiceEvent::GatewayReady);
@@ -451,6 +762,9 @@ impl AppRuntime {
             Ok(c) => c,
             Err(e) => {
                 let _ = gateway_shutdown.send(());
+                if let Some(tx) = gateway_v6_shutdown.take() {
+                    let _ = tx.send(());
+                }
                 return self.fail_start(e);
             }
         };
@@ -460,6 +774,9 @@ impl AppRuntime {
         loop {
             if let Ok(Some(status)) = child.try_wait() {
                 let _ = gateway_shutdown.send(());
+                if let Some(tx) = gateway_v6_shutdown.take() {
+                    let _ = tx.send(());
+                }
                 let msg = format!("{} 进程提前退出（{status}），详见 {}", kind.label(), log_path.display());
                 return self.fail_start(msg);
             }
@@ -474,13 +791,17 @@ impl AppRuntime {
         }
         if !ready {
             let _ = gateway_shutdown.send(());
-            let _ = child.kill().await;
-            let _ = child.wait().await;
+            if let Some(tx) = gateway_v6_shutdown.take() {
+                let _ = tx.send(());
+            }
+            crate::process::kill_process_tree(&mut child).await;
             let msg = format!("{} 在 {} 秒内未就绪", kind.label(), cfg.startup_timeout_secs);
             self.logs.log("ERROR", kind.as_str(), "ENGINE_START_TIMEOUT", msg.clone());
             return self.fail_start(msg);
         }
+        self.model_loading.store(false, Ordering::Relaxed);
         *self.start_begin.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.start_message.lock().unwrap_or_else(|e| e.into_inner()) = None;
         {
             let mut m = self.machine.lock().unwrap_or_else(|e| e.into_inner());
             let _ = m.apply(ServiceEvent::ModelLoaded);
@@ -495,9 +816,9 @@ impl AppRuntime {
         let mut remote_shutdown: Option<oneshot::Sender<()>> = None;
         let mut remote_url: Option<String> = None;
         if cfg.remote_enabled {
-            let ts = TailscaleProvider::new(cfg.tailscale_bin.clone());
             // Tailscale is optional: never let a missing/unready Tailscale block or
             // delay local service startup. Only try the remote entry when it is ready.
+            let ts = TailscaleProvider::new(cfg.tailscale_bin.clone());
             let ts_status = tokio::time::timeout(Duration::from_secs(2), ts.status())
                 .await
                 .unwrap_or_default();
@@ -506,70 +827,16 @@ impl AppRuntime {
                     .detail
                     .unwrap_or_else(|| "Tailscale 未安装或未登录，远程入口未开启".into());
                 self.logs.log("WARN", "tailscale", "TS_UNAVAILABLE", msg.clone());
-                *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView {
-                    enabled: true,
-                    state: "unavailable".into(),
-                    detail: Some(msg),
-                };
+                *self.remote.write().unwrap_or_else(|e| e.into_inner()) =
+                    RemoteView::unavailable(true, msg, None);
             } else {
-            match tokio::net::TcpListener::bind(cfg.remote_ingress_addr()).await {
-                Err(e) => {
-                    let msg = format!("无法监听远程入口端口 {}：{e}", cfg.remote_ingress_port);
-                    self.logs.log("ERROR", "tailscale", "TS_INGRESS_BIND_FAILED", msg.clone());
-                    *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView {
-                        enabled: true,
-                        state: "unavailable".into(),
-                        detail: Some(msg),
-                    };
-                }
-                Ok(listener) => {
-                    let remote_gw = self.gateway_state("tailnet", &cfg);
-                    let (tx, rx) = oneshot::channel::<()>();
-                    tokio::spawn(async move {
-                        let _ = axum::serve(listener, gateway_router(remote_gw))
-                            .with_graceful_shutdown(async move {
-                                let _ = rx.await;
-                            })
-                            .await;
-                    });
-                    match ts.serve_on(cfg.serve_port, cfg.remote_ingress_port).await {
-                        Ok(()) => {
-                            let status = ts.status().await;
-                            if let Some(dns) = status.dns_name.clone() {
-                                remote_url = Some(format!("https://{}:{}/v1", dns, cfg.serve_port));
-                                remote_shutdown = Some(tx);
-                                *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView {
-                                    enabled: true,
-                                    state: "on".into(),
-                                    detail: Some(format!("Serve · 端口 {}", cfg.serve_port)),
-                                };
-                                self.logs.log("INFO", "tailscale", "TS_SERVE_ON", format!("port={} ingress={}", cfg.serve_port, cfg.remote_ingress_port));
-                            } else {
-                                let _ = tx.send(());
-                                let msg = "无法读取 Tailscale 设备名".to_string();
-                                self.logs.log("ERROR", "tailscale", "TS_SERVE_FAILED", msg.clone());
-                                *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView {
-                                    enabled: true,
-                                    state: "unavailable".into(),
-                                    detail: Some(msg),
-                                };
-                            }
-                        }
-                        Err(e) => {
-                            let _ = tx.send(());
-                            self.logs.log("ERROR", "tailscale", "TS_SERVE_FAILED", e.clone());
-                            *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView {
-                                enabled: true,
-                                state: "unavailable".into(),
-                                detail: Some(e),
-                            };
-                        }
-                    }
-                }
-            }
+                let (shutdown, view, url) = self.publish_remote(&cfg, &ts_status).await;
+                remote_shutdown = shutdown;
+                remote_url = url;
+                *self.remote.write().unwrap_or_else(|e| e.into_inner()) = view;
             }
         } else {
-            *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView { enabled: false, state: "off".into(), detail: None };
+            *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView::idle(false);
         }
         *self.remote_url.write().unwrap_or_else(|e| e.into_inner()) = remote_url;
 
@@ -578,13 +845,32 @@ impl AppRuntime {
         let http = self.http.clone();
         let upstream = cfg.upstream_url.clone();
         let remote_view = self.remote.clone();
+        let live_metrics = self.live.clone();
+        let slots_key = internal_key.clone();
         let upstream_healthy = Arc::new(AtomicBool::new(true));
         let healthy_flag = upstream_healthy.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(5));
+            let mut slots_interval = tokio::time::interval(Duration::from_secs(1));
+            slots_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut slot_misses = 0u32;
             loop {
                 tokio::select! {
                     _ = &mut health_rx => break,
+                    _ = slots_interval.tick() => {
+                        match strata::fetch_slots(&http, &upstream, slots_key.as_deref()).await {
+                            Some((used, max)) => {
+                                slot_misses = 0;
+                                live_metrics.set_slots(Some(used), Some(max));
+                            }
+                            None => {
+                                slot_misses = slot_misses.saturating_add(1);
+                                if slot_misses >= 3 {
+                                    live_metrics.set_slots(None, None);
+                                }
+                            }
+                        }
+                    }
                     _ = interval.tick() => {
                         let latency = engines::upstream_ok(&http, &upstream).await;
                         let ok = latency.is_some();
@@ -611,6 +897,7 @@ impl AppRuntime {
         *self.running.lock().unwrap_or_else(|e| e.into_inner()) = Some(RunningService {
             child: Some(child),
             gateway_shutdown: Some(gateway_shutdown),
+            gateway_v6_shutdown,
             remote_shutdown,
             health_shutdown: Some(health_shutdown),
             started_at: Instant::now(),
@@ -628,13 +915,17 @@ impl AppRuntime {
 
     pub async fn stop_service(&self) -> Result<Snapshot, String> {
         let _guard = self.op_lock.lock().await;
+        self.model_loading.store(false, Ordering::Relaxed);
+        *self.start_message.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let cfg = self.config();
         let running = self.running.lock().unwrap_or_else(|e| e.into_inner()).take();
         let Some(running) = running else {
-            let mut m = self.machine.lock().unwrap_or_else(|e| e.into_inner());
-            if matches!(m.state(), ServiceState::Unavailable) {
-                let _ = m.apply(ServiceEvent::StopRequested);
-                let _ = m.apply(ServiceEvent::Stopped);
+            {
+                let mut m = self.machine.lock().unwrap_or_else(|e| e.into_inner());
+                if matches!(m.state(), ServiceState::Unavailable) {
+                    let _ = m.apply(ServiceEvent::StopRequested);
+                    let _ = m.apply(ServiceEvent::Stopped);
+                }
             }
             return Ok(self.snapshot());
         };
@@ -643,8 +934,8 @@ impl AppRuntime {
             let _ = m.apply(ServiceEvent::StopRequested);
         }
         self.logs.log("INFO", "app", "SERVICE_STOPPING", format!("run={}", running.run_id));
-        let remote_on = { self.remote.read().unwrap_or_else(|e| e.into_inner()).state == "on" };
-        if remote_on {
+        let remote_view = self.remote.read().unwrap_or_else(|e| e.into_inner()).clone();
+        if remote_view.state == "on" && remote_view.mode.as_deref() != Some("direct") {
             let ts = TailscaleProvider::new(cfg.tailscale_bin.clone());
             if let Err(e) = ts.serve_off(cfg.serve_port).await {
                 self.logs.log("WARN", "tailscale", "TS_SERVE_OFF_FAILED", e);
@@ -659,9 +950,11 @@ impl AppRuntime {
         if let Some(tx) = running.gateway_shutdown {
             let _ = tx.send(());
         }
+        if let Some(tx) = running.gateway_v6_shutdown {
+            let _ = tx.send(());
+        }
         if let Some(mut child) = running.child {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
+            crate::process::kill_process_tree(&mut child).await;
         }
         running.upstream_healthy.store(false, Ordering::Relaxed);
         self.live.reset();
@@ -682,14 +975,18 @@ impl AppRuntime {
         let mut cfg = self.config();
         let ts = TailscaleProvider::new(cfg.tailscale_bin.clone());
         if enabled {
+            let already_on = {
+                let r = self.remote.read().unwrap_or_else(|e| e.into_inner());
+                r.enabled && r.state == "on"
+            };
+            if already_on {
+                return Ok(self.snapshot());
+            }
             let status = ts.status().await;
             if !status.ready() {
                 let msg = status.detail.unwrap_or_else(|| "Tailscale 未运行或未登录".into());
-                *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView {
-                    enabled: false,
-                    state: "unavailable".into(),
-                    detail: Some(msg.clone()),
-                };
+                *self.remote.write().unwrap_or_else(|e| e.into_inner()) =
+                    RemoteView::unavailable(false, msg.clone(), None);
                 *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
                 self.logs.log("WARN", "tailscale", "TS_UNAVAILABLE", msg.clone());
                 return Err(msg);
@@ -699,61 +996,41 @@ impl AppRuntime {
                 st == ServiceState::Available && self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some()
             };
             if is_running {
-                let listener = match tokio::net::TcpListener::bind(cfg.remote_ingress_addr()).await {
-                    Ok(l) => l,
-                    Err(e) => {
-                        let msg = format!("无法监听远程入口端口 {}：{e}", cfg.remote_ingress_port);
-                        *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
-                        return Err(msg);
-                    }
-                };
-                let remote_gw = self.gateway_state("tailnet", &cfg);
-                let (tx, rx) = oneshot::channel::<()>();
-                tokio::spawn(async move {
-                    let _ = axum::serve(listener, gateway_router(remote_gw))
-                        .with_graceful_shutdown(async move {
-                            let _ = rx.await;
-                        })
-                        .await;
-                });
-                if let Err(e) = ts.serve_on(cfg.serve_port, cfg.remote_ingress_port).await {
-                    let _ = tx.send(());
-                    *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView {
-                        enabled: false,
-                        state: "unavailable".into(),
-                        detail: Some(e.clone()),
-                    };
+                let (shutdown, view, url) = self.publish_remote(&cfg, &status).await;
+                if view.state != "on" {
+                    let e = view
+                        .detail
+                        .clone()
+                        .unwrap_or_else(|| "远程入口开启失败".into());
+                    *self.remote.write().unwrap_or_else(|e| e.into_inner()) =
+                        RemoteView::unavailable(false, e.clone(), view.fallback_reason);
                     *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
-                    self.logs.log("ERROR", "tailscale", "TS_SERVE_FAILED", e.clone());
                     return Err(e);
                 }
                 if let Some(running) = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                    if let Some(old) = running.remote_shutdown.replace(tx) {
-                        let _ = old.send(());
+                    if let Some(tx) = shutdown {
+                        if let Some(old) = running.remote_shutdown.replace(tx) {
+                            let _ = old.send(());
+                        }
                     }
                 }
-                if let Some(dns) = status.dns_name.clone() {
-                    *self.remote_url.write().unwrap_or_else(|e| e.into_inner()) = Some(format!("https://{}:{}/v1", dns, cfg.serve_port));
-                }
-                *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView {
-                    enabled: true,
-                    state: "on".into(),
-                    detail: Some(format!("Serve · 端口 {}", cfg.serve_port)),
-                };
-                self.logs.log("INFO", "tailscale", "TS_SERVE_ON", format!("port={} ingress={}", cfg.serve_port, cfg.remote_ingress_port));
+                *self.remote_url.write().unwrap_or_else(|e| e.into_inner()) = url;
+                *self.remote.write().unwrap_or_else(|e| e.into_inner()) = view;
             } else {
                 *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView {
                     enabled: true,
                     state: "paused".into(),
+                    mode: None,
                     detail: Some("随服务启动恢复入口".into()),
+                    fallback_reason: None,
                 };
             }
             cfg.remote_enabled = true;
             self.persist_config(&cfg)?;
             *self.config.write().unwrap_or_else(|e| e.into_inner()) = cfg;
         } else {
-            let remote_on = { self.remote.read().unwrap_or_else(|e| e.into_inner()).state == "on" };
-            if remote_on {
+            let remote_view = self.remote.read().unwrap_or_else(|e| e.into_inner()).clone();
+            if remote_view.state == "on" && remote_view.mode.as_deref() != Some("direct") {
                 if let Err(e) = ts.serve_off(cfg.serve_port).await {
                     self.logs.log("WARN", "tailscale", "TS_SERVE_OFF_FAILED", e);
                 }
@@ -764,12 +1041,49 @@ impl AppRuntime {
                 }
             }
             *self.remote_url.write().unwrap_or_else(|e| e.into_inner()) = None;
-            *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView { enabled: false, state: "off".into(), detail: None };
+            *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView::idle(false);
             cfg.remote_enabled = false;
             self.persist_config(&cfg)?;
-            self.logs.log("INFO", "tailscale", "TS_SERVE_OFF", format!("port={}", cfg.serve_port));
+            self.logs.log("INFO", "tailscale", "TS_REMOTE_OFF", "remote access disabled");
             *self.config.write().unwrap_or_else(|e| e.into_inner()) = cfg;
         }
+        Ok(self.snapshot())
+    }
+
+    /// One-click LAN firewall fix. Generates the allow rule and launches an
+    /// elevated PowerShell script through Windows UAC; the user must confirm
+    /// the prompt. Never runs silently and never accepts a command from the
+    /// client — the script is derived only from the current executable path and
+    /// configured local port. Re-probes the firewall afterwards.
+    pub async fn fix_lan_firewall(&self) -> Result<Snapshot, String> {
+        let _guard = self.fix_lock.lock().await;
+        let cfg = self.config();
+        let exe = std::env::current_exe().map_err(|e| format!("无法定位当前程序：{e}"))?;
+        if let Err(e) = apply_lan_firewall_fix(&exe, cfg.local_port).await {
+            self.logs.log("WARN", "app", "LAN_FIREWALL_FIX_FAILED", e.clone());
+            return Err(e);
+        }
+        let fresh = diagnose_lan_firewall(Some(exe), cfg.local_port, crate::config::lan_ipv4()).await;
+        {
+            let mut c = self.lan_diag.lock().unwrap_or_else(|e| e.into_inner());
+            c.value = fresh.clone();
+            c.checked_at = Some(Instant::now());
+            c.probing = false;
+        }
+        if let Some(fw) = &fresh {
+            if fw.firewall && (fw.blocked || !fw.allowed) {
+                let msg = format!(
+                    "修复命令已执行，但诊断仍显示被拦截（profile={} blocked={} allowed={}），请检查域策略或第三方安全软件",
+                    fw.profile.as_deref().unwrap_or("-"),
+                    fw.blocked,
+                    fw.allowed
+                );
+                self.logs.log("WARN", "app", "LAN_FIREWALL_FIX_UNVERIFIED", msg.clone());
+                return Err(msg);
+            }
+        }
+        self.logs
+            .log("INFO", "app", "LAN_FIREWALL_FIXED", format!("port={}", cfg.local_port));
         Ok(self.snapshot())
     }
 
@@ -784,8 +1098,12 @@ impl AppRuntime {
                 self.reset_remote_idle(next.remote_enabled);
             }
         }
-        if old.local_port != next.local_port && self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
-            self.logs.log("WARN", "app", "CONFIG_RESTART_REQUIRED", "端口变更将在下次启动服务时生效");
+        if old.local_port != next.local_port {
+            let mut c = self.lan_diag.lock().unwrap_or_else(|e| e.into_inner());
+            c.checked_at = None;
+            if old.local_port != next.local_port && self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+                self.logs.log("WARN", "app", "CONFIG_RESTART_REQUIRED", "端口变更将在下次启动服务时生效");
+            }
         }
         self.logs.log("INFO", "app", "CONFIG_SAVED", "settings updated");
         Ok(self.snapshot())
@@ -882,6 +1200,217 @@ impl AppRuntime {
     pub async fn tailscale_status(&self) -> TailscaleStatus {
         let cfg = self.config();
         TailscaleProvider::new(cfg.tailscale_bin).status().await
+    }
+
+    pub async fn start_tailscale(&self) -> Result<TailscaleStatus, String> {
+        let cfg = self.config();
+        let ts = TailscaleProvider::new(cfg.tailscale_bin);
+        self.logs.log("INFO", "tailscale", "TS_START", "启动宿主机 Tailscale");
+        let res = ts.start().await;
+        match &res {
+            Ok(st) if st.ready() => self.logs.log("INFO", "tailscale", "TS_START_OK", format!("dns={}", st.dns_name.clone().unwrap_or_default())),
+            Ok(st) => self.logs.log("WARN", "tailscale", "TS_START_PENDING", st.detail.clone().unwrap_or_else(|| "等待登录".into())),
+            Err(e) => self.logs.log("ERROR", "tailscale", "TS_START_FAILED", e.clone()),
+        }
+        res
+    }
+
+    async fn strata_tuned_preset(&self, cfg: &AppConfig) -> Option<String> {
+        let bin = strata::resolve_bin(&cfg.strata_bin);
+        let mut cmd = strata::tokio_command(&bin);
+        cmd.args(["presets", "status", cfg.model_profile.trim(), "--output", "json"])
+            .kill_on_drop(true)
+            .env("PYTHONUTF8", "1")
+            .env("PYTHONIOENCODING", "utf-8");
+        crate::process::tokio_no_window(&mut cmd);
+        let out = tokio::time::timeout(Duration::from_secs(15), cmd.output()).await.ok()?.ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = crate::process::decode_output(&out.stdout);
+        let start = text.find('{')?;
+        let v: serde_json::Value = serde_json::from_str(&text[start..]).ok()?;
+        let active = v.get("active")?;
+        if active.is_null() {
+            return None;
+        }
+        if v.get("state").and_then(|s| s.as_str()) == Some("hard") {
+            return None;
+        }
+        Some(
+            active
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or("已保存的调优")
+                .to_string(),
+        )
+    }
+
+    fn tune_marker_path(&self) -> PathBuf {
+        self.paths.data_dir.join("tune-marker.json")
+    }
+
+    fn profile_mtime(path: &str) -> Option<u64> {
+        std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+    }
+
+    fn tune_marker_matches(&self, cfg: &AppConfig) -> bool {
+        let Ok(raw) = std::fs::read_to_string(self.tune_marker_path()) else {
+            return false;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return false;
+        };
+        v.get("profile").and_then(|x| x.as_str()) == Some(cfg.model_profile.trim())
+            && v.get("profile_mtime").and_then(|x| x.as_u64()) == Self::profile_mtime(cfg.model_profile.trim())
+            && v.get("model_path").and_then(|x| x.as_str()) == Some(cfg.model_path.trim())
+    }
+
+    fn save_tune_marker(&self, cfg: &AppConfig) {
+        let payload = serde_json::json!({
+            "profile": cfg.model_profile.trim(),
+            "profile_mtime": Self::profile_mtime(cfg.model_profile.trim()),
+            "model_path": cfg.model_path.trim(),
+            "date": Utc::now().to_rfc3339(),
+        });
+        if let Ok(text) = serde_json::to_string_pretty(&payload) {
+            let _ = std::fs::write(self.tune_marker_path(), text);
+        }
+    }
+
+    fn read_tune_progress(&self, status_path: &Path) {
+        let Ok(text) = std::fs::read_to_string(status_path) else {
+            return;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return;
+        };
+        let msg = v
+            .get("message")
+            .and_then(|x| x.as_str())
+            .unwrap_or("正在测量…");
+        let done = v.get("runs_done").and_then(|x| x.as_u64()).unwrap_or(0);
+        let planned = v.get("runs_planned").and_then(|x| x.as_u64()).unwrap_or(0);
+        let mins = v.get("minutes_left").and_then(|x| x.as_u64());
+        let mut line = format!("启动前调优：{msg}");
+        if planned > 0 {
+            line.push_str(&format!("（第 {}/{} 轮", (done + 1).min(planned), planned));
+            if let Some(m) = mins {
+                line.push_str(&format!("，约剩 {m} 分钟"));
+            }
+            line.push('）');
+        }
+        *self.start_message.lock().unwrap_or_else(|e| e.into_inner()) = Some(line);
+    }
+
+    /// Tune the Strata engine before starting it, once per model/PC. Strata saves the result
+    /// as a preset that `serve --profile` applies automatically; later starts reuse it.
+    async fn maybe_pretune(&self, cfg: &AppConfig, run_id: &str) {
+        if cfg.model_profile.trim().is_empty() {
+            return;
+        }
+        if let Some(name) = self.strata_tuned_preset(cfg).await {
+            self.logs.log("INFO", "strata", "TUNE_CACHED", format!("使用已保存的调优预设：{name}"));
+            return;
+        }
+        if self.tune_marker_matches(cfg) {
+            self.logs.log("INFO", "strata", "TUNE_CACHED", "已调优（当前设置最快），跳过");
+            return;
+        }
+        let status_path = self.paths.logs_dir.join("tune-status.json");
+        let _ = std::fs::remove_file(&status_path);
+        let log_path = self.paths.logs_dir.join(format!("tune-{run_id}.log"));
+        let out_file = match std::fs::File::create(&log_path) {
+            Ok(f) => f,
+            Err(e) => {
+                self.logs.log("WARN", "strata", "TUNE_SKIP", format!("无法创建调优日志：{e}"));
+                return;
+            }
+        };
+        let err_file = match out_file.try_clone() {
+            Ok(f) => f,
+            Err(e) => {
+                self.logs.log("WARN", "strata", "TUNE_SKIP", format!("无法创建调优日志：{e}"));
+                return;
+            }
+        };
+        let bin = strata::resolve_bin(&cfg.strata_bin);
+        let mut cmd = strata::tokio_command(&bin);
+        cmd.arg("tune")
+            .arg("auto")
+            .arg(cfg.model_profile.trim())
+            .args(["--mode", "quick", "--output", "json", "--status-file"])
+            .arg(&status_path);
+        if !cfg.model_name.trim().is_empty() {
+            cmd.args(["--name", cfg.model_name.trim()]);
+        }
+        if let Some(endpoint) = crate::accel::effective_hf_endpoint(&cfg.hf_endpoint) {
+            cmd.env("HF_ENDPOINT", endpoint);
+        }
+        cmd.env("PYTHONUTF8", "1")
+            .env("PYTHONIOENCODING", "utf-8")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::from(out_file))
+            .stderr(std::process::Stdio::from(err_file))
+            .kill_on_drop(true);
+        crate::process::tokio_no_window(&mut cmd);
+        *self.start_message.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some("启动前调优：正在寻找最快设置（首次可能需要等待一段时间，结果会自动记住）…".into());
+        self.logs.log(
+            "INFO",
+            "strata",
+            "TUNE_START",
+            format!("profile={} mode=quick", cfg.model_profile.trim()),
+        );
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                self.logs.log("WARN", "strata", "TUNE_SKIP", format!("无法启动调优：{e}"));
+                *self.start_message.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                return;
+            }
+        };
+        let deadline = Instant::now() + Duration::from_secs(3 * 3600);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if status.success() {
+                        self.save_tune_marker(cfg);
+                        self.logs.log(
+                            "INFO",
+                            "strata",
+                            "TUNE_DONE",
+                            format!("调优完成，结果已记住；日志 {}", log_path.display()),
+                        );
+                    } else {
+                        self.logs.log(
+                            "WARN",
+                            "strata",
+                            "TUNE_FAILED",
+                            format!("调优未完成（{status}），使用当前设置启动；日志 {}", log_path.display()),
+                        );
+                    }
+                    break;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    self.logs.log("WARN", "strata", "TUNE_FAILED", format!("无法读取调优状态：{e}"));
+                    break;
+                }
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill().await;
+                self.logs.log("WARN", "strata", "TUNE_TIMEOUT", "调优超过 3 小时已中止，使用当前设置启动");
+                break;
+            }
+            self.read_tune_progress(&status_path);
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+        }
+        *self.start_message.lock().unwrap_or_else(|e| e.into_inner()) = Some("正在加载模型…".into());
     }
 
     pub async fn strata_probe(&self) -> strata::StrataProbe {

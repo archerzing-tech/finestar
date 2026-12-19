@@ -20,6 +20,31 @@ const RANGES: { id: Range; key: I18nKey }[] = [
   { id: '30d', key: 'board.range30d' },
 ];
 
+function emptyStats(range: Range): StatsTotals {
+  return {
+    requests: 0,
+    success: 0,
+    errors: 0,
+    prompt_tokens: 0,
+    completion_tokens: 0,
+    estimated_ratio: null,
+    sessions: 0,
+    decode_tps: null,
+    ttft_p50_ms: null,
+    ttft_p95_ms: null,
+    availability: null,
+    local_requests: 0,
+    tailnet_requests: 0,
+    public_requests: 0,
+    hourly: [],
+    endpoints: [],
+    top_errors: [],
+    health: [],
+    range,
+    generated_at: '—',
+  };
+}
+
 function Scale({ pct, color }: { pct: number; color?: 'remote' }) {
   const clamped = Math.max(0, Math.min(100, pct));
   return (
@@ -81,7 +106,7 @@ export default function Board({ snapshot, lang, demo, onCopy }: Props) {
     };
   }, [range, demo]);
 
-  const data = stats ?? demoStats(range);
+  const data = stats ?? (demo ? demoStats(range) : emptyStats(range));
   const totals = {
     req: data.requests,
     tokIn: data.prompt_tokens,

@@ -24,6 +24,18 @@ pub struct TailscaleProvider {
     pub bin: String,
 }
 
+fn spawn_up(bin: &str) -> Result<(), String> {
+    let mut cmd = std::process::Command::new(bin);
+    cmd.arg("up")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::process::std_no_window(&mut cmd);
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("无法执行 {bin} up：{e}"))
+}
+
 fn resolve_bin(bin: &str) -> String {
     if bin.contains('/') || bin.contains('\\') {
         return bin.to_string();
@@ -117,10 +129,17 @@ impl TailscaleProvider {
             .and_then(Value::as_str)
             .map(|d| d.trim_end_matches('.').to_string())
             .filter(|d| !d.is_empty());
-        let version = parsed
-            .get("Version")
-            .and_then(Value::as_str)
-            .and_then(crate::install::extract_version);
+        // Prefer the installed CLI version on disk over the running daemon's
+        // reported version: after an update the service may still report the
+        // previous version until it restarts, which looked like "still needs
+        // update" in the UI.
+        let version = match self.cli_version().await {
+            Some(v) => Some(v),
+            None => parsed
+                .get("Version")
+                .and_then(Value::as_str)
+                .and_then(crate::install::extract_version),
+        };
         let ipv4 = parsed
             .get("Self")
             .and_then(|s| s.get("TailscaleIPs"))
@@ -138,15 +157,174 @@ impl TailscaleProvider {
         }
     }
 
+    /// Start Tailscale on the host and trigger login if needed.
+    pub async fn start(&self) -> Result<TailscaleStatus, String> {
+        self.start_host().await?;
+        let mut last = self.status().await;
+        for _ in 0..12 {
+            if last.ready() || last.running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            last = self.status().await;
+        }
+        Ok(last)
+    }
+
+    async fn start_host(&self) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            let bin = resolve_bin(&self.bin);
+            let query = Command::new("sc").args(["query", "Tailscale"]).output().await;
+            let service_running = query
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).to_ascii_uppercase().contains("RUNNING"))
+                .unwrap_or(false);
+            if !service_running {
+                let ps = "$p = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','Start-Service -Name Tailscale -ErrorAction Stop' -Verb RunAs -Wait -PassThru; exit $p.ExitCode";
+                let out = self
+                    .run_program("powershell", &["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps], 120)
+                    .await?;
+                if !out.status.success() {
+                    return Err("启动 Tailscale 服务失败（可能需要管理员授权）".into());
+                }
+            }
+            // The tray app (IPN) brings the Windows backend up and shows the login UI.
+            let ipn = std::path::Path::new(&bin).with_file_name("tailscale-ipn.exe");
+            let ipn = if ipn.exists() {
+                ipn
+            } else {
+                std::path::PathBuf::from(r"C:\Program Files\Tailscale\tailscale-ipn.exe")
+            };
+            if ipn.exists() {
+                let mut cmd = std::process::Command::new(&ipn);
+                cmd.stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                cmd.spawn()
+                    .map_err(|e| format!("无法启动 Tailscale 托盘程序：{e}"))?;
+            }
+            let _ = spawn_up(&bin);
+            Ok(())
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let out = self.run_program("open", &["-a", "Tailscale"], 15).await;
+            if out.map(|o| o.status.success()).unwrap_or(false) {
+                return Ok(());
+            }
+            let _ = spawn_up(&resolve_bin(&self.bin));
+            Ok(())
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = self.run_program("pkexec", &["systemctl", "start", "tailscaled"], 60).await;
+            let _ = spawn_up(&resolve_bin(&self.bin));
+            Ok(())
+        }
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+        {
+            Err("当前系统不支持自动启动 Tailscale".into())
+        }
+    }
+
+    async fn run_program(
+        &self,
+        program: &str,
+        args: &[&str],
+        timeout_secs: u64,
+    ) -> Result<std::process::Output, String> {
+        let mut cmd = Command::new(program);
+        cmd.args(args).kill_on_drop(true);
+        crate::process::tokio_no_window(&mut cmd);
+        tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output())
+            .await
+            .map_err(|_| format!("{program} 超时"))?
+            .map_err(|e| format!("无法执行 {program}：{e}"))
+    }
+
     pub async fn serve_on(&self, https_port: u16, ingress_port: u16) -> Result<(), String> {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+
         let target = format!("http://127.0.0.1:{ingress_port}");
         let https = format!("--https={https_port}");
-        let out = self.run(&["serve", "--bg", &https, &target]).await?;
-        if out.status.success() {
+        let mut cmd = Command::new(resolve_bin(&self.bin));
+        cmd.args(["serve", "--bg", &https, &target])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        crate::process::tokio_no_window(&mut cmd);
+        let mut child = cmd.spawn().map_err(|e| format!("无法执行 {}：{e}", self.bin))?;
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        if let Some(out) = stdout {
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(out).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        if let Some(err) = stderr {
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(err).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        let mut collected: Vec<String> = Vec::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline) => {
+                    let _ = child.kill().await;
+                    let detail = collected.join(" ").trim().to_string();
+                    return Err(if detail.is_empty() {
+                        "tailscale serve 超时".into()
+                    } else {
+                        format!("tailscale serve 超时：{detail}")
+                    });
+                }
+                line = rx.recv() => {
+                    match line {
+                        Some(l) => {
+                            let l = l.trim().to_string();
+                            if l.is_empty() {
+                                continue;
+                            }
+                            if let Some(url) = l.split_whitespace().find(|w| {
+                                w.starts_with("https://login.tailscale.com/")
+                                    || w.starts_with("http://login.tailscale.com/")
+                            }) {
+                                let _ = child.kill().await;
+                                let _ = child.wait().await;
+                                return Err(format!(
+                                    "Tailscale Serve 未启用。请先打开 {url} 启用 Serve，然后再次点击「开启远程访问」。"
+                                ));
+                            }
+                            collected.push(l);
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+        let status = child.wait().await.map_err(|e| format!("tailscale serve 失败：{e}"))?;
+        if status.success() {
             Ok(())
         } else {
-            let stderr = crate::process::decode_output(&out.stderr).trim().to_string();
-            Err(if stderr.is_empty() { "tailscale serve 失败".into() } else { stderr })
+            let detail = collected.join(" ").trim().to_string();
+            Err(if detail.is_empty() { "tailscale serve 失败".into() } else { detail })
         }
     }
 

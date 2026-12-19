@@ -13,8 +13,9 @@ use chrono::Utc;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 const MAX_JSON_CAPTURE: usize = 4 * 1024 * 1024;
@@ -34,6 +35,8 @@ pub struct GatewayState {
     pub http: reqwest::Client,
     pub telemetry: Option<TelemetryHandle>,
     pub live: Arc<LiveMetrics>,
+    /// True while the upstream model is still starting; requests wait for it instead of returning 502.
+    pub upstream_loading: Option<Arc<AtomicBool>>,
 }
 
 impl GatewayState {
@@ -51,7 +54,13 @@ impl GatewayState {
             http,
             telemetry: None,
             live: Arc::new(LiveMetrics::new()),
+            upstream_loading: None,
         }
+    }
+
+    pub fn with_upstream_loading(mut self, loading: Arc<AtomicBool>) -> Self {
+        self.upstream_loading = Some(loading);
+        self
     }
 
     pub fn with_telemetry(mut self, telemetry: TelemetryHandle) -> Self {
@@ -218,6 +227,9 @@ async fn handle_request(State(state): State<GatewayState>, req: Request) -> Resp
         return error_json(StatusCode::NOT_FOUND, "not_found", "route is not allowed", &request_id);
     };
     let endpoint_path = raw_path.split('?').next().unwrap_or("/").to_string();
+    // Count the request as in-flight immediately, so concurrency is visible
+    // while upstream is still prefilling (before response headers arrive).
+    let mut active = ActiveGuard::start(&state.live);
 
     let headers = req.headers().clone();
     let auth_header = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
@@ -272,18 +284,36 @@ async fn handle_request(State(state): State<GatewayState>, req: Request) -> Resp
     let mut upstream = match send_upstream(&state, &method, &url, &headers, &body, state.internal_key.is_some()).await {
         Ok(r) => r,
         Err(_) => {
-            record_simple(
-                &state,
-                &request_id,
-                started_wall_ms,
-                started,
-                &endpoint_path,
-                502,
-                "error",
-                bytes_in,
-                Some("upstream_unavailable"),
-            );
-            return error_json(StatusCode::BAD_GATEWAY, "upstream_unavailable", "upstream service is not reachable", &request_id);
+            // During startup the model is still loading on the upstream port. Wait for it
+            // instead of returning 502 to clients that connect as soon as the port is open.
+            let mut retried = None;
+            if let Some(loading) = &state.upstream_loading {
+                let deadline = Instant::now() + Duration::from_secs(300);
+                while loading.load(Ordering::Relaxed) && Instant::now() < deadline {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    if let Ok(r) = send_upstream(&state, &method, &url, &headers, &body, state.internal_key.is_some()).await {
+                        retried = Some(r);
+                        break;
+                    }
+                }
+            }
+            match retried {
+                Some(r) => r,
+                None => {
+                    record_simple(
+                        &state,
+                        &request_id,
+                        started_wall_ms,
+                        started,
+                        &endpoint_path,
+                        502,
+                        "error",
+                        bytes_in,
+                        Some("upstream_unavailable"),
+                    );
+                    return error_json(StatusCode::BAD_GATEWAY, "upstream_unavailable", "upstream service is not reachable", &request_id);
+                }
+            }
         }
     };
     if state.internal_key.is_some() && matches!(upstream.status().as_u16(), 401 | 403) {
@@ -305,7 +335,8 @@ async fn handle_request(State(state): State<GatewayState>, req: Request) -> Resp
         .and_then(|v| v.get("stream").and_then(Value::as_bool))
         .unwrap_or(false);
 
-    state.live.request_started();
+    // The metering stream now owns the in-flight count via `request_finished`.
+    active.disarm();
     let meter = Meter {
         state: state.clone(),
         request_id: request_id.clone(),
@@ -423,6 +454,33 @@ impl UsageScanner {
     }
 }
 
+struct ActiveGuard {
+    live: Arc<LiveMetrics>,
+    armed: bool,
+}
+
+impl ActiveGuard {
+    fn start(live: &Arc<LiveMetrics>) -> Self {
+        live.request_started();
+        Self {
+            live: live.clone(),
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.live.request_ended();
+        }
+    }
+}
+
 struct Meter {
     state: GatewayState,
     request_id: String,
@@ -501,10 +559,12 @@ impl Meter {
             completion = None;
         }
         let ttft = self.ttft_ms;
-        let decode_tps = match (completion, ttft) {
-            (Some(c), Some(t)) if c > 0 && duration_ms - t > 50.0 => {
-                Some(c as f64 / ((duration_ms - t) / 1000.0))
-            }
+        let decode_ms = match (completion, ttft) {
+            (Some(c), Some(t)) if c > 0 && duration_ms - t > 50.0 => Some(duration_ms - t),
+            _ => None,
+        };
+        let decode_tps = match (completion, decode_ms) {
+            (Some(c), Some(d)) => Some(c as f64 / (d / 1000.0)),
             _ => None,
         };
         let outcome_final = if self.http_status >= 400 && outcome == "ok" {
@@ -528,7 +588,7 @@ impl Meter {
         });
         self.state
             .live
-            .request_finished(completion.unwrap_or(0).max(0) as u32, ttft);
+            .request_finished(completion.unwrap_or(0).max(0) as u32, ttft, decode_ms);
         let ev = RequestEvent {
             request_id: self.request_id.clone(),
             started_at_ms: self.started_wall_ms,

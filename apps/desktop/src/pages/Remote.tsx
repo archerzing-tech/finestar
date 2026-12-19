@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
-import { fetchTailscale, fetchUpdates, installTailscale, postAction, type TailscaleStatus, type UpdatesInfo } from '../api';
+import { fetchTailscale, fetchUpdates, installTailscale, postAction, startTailscale, type TailscaleStatus, type UpdatesInfo } from '../api';
 import InstallProgressBar, { isInstallActive, refreshInstallProgress, useInstallProgressMap } from '../InstallProgress';
 import CopyButton from '../CopyButton';
 import type { Lang, ServiceSnapshot } from '../types';
@@ -18,6 +18,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const [ts, setTs] = useState<TailscaleStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [updates, setUpdates] = useState<UpdatesInfo | null>(null);
   const tsProgress = useInstallProgressMap();
   const installing = isInstallActive(tsProgress.tailscale);
@@ -39,7 +40,15 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
 
   useEffect(() => {
     if (demo) return;
-    if (tsPhase === 'done' || tsPhase === 'failed') loadTs();
+    if (tsPhase === 'done' || tsPhase === 'failed') {
+      loadTs();
+      const t1 = window.setTimeout(loadTs, 1500);
+      const t2 = window.setTimeout(loadTs, 4000);
+      return () => {
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+      };
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demo, tsPhase, tsUpdatedAt]);
 
@@ -56,6 +65,27 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
     } else {
       onToast(`${t('rem.installFail')}${res.error ? `：${res.error}` : ''}`);
     }
+  };
+
+  const startHost = async () => {
+    if (demo) {
+      onToast(t('rem.demoNote'));
+      return;
+    }
+    setStarting(true);
+    const res = await startTailscale();
+    setStarting(false);
+    if (res.ok) {
+      if (res.data) setTs(res.data);
+      onToast(t('rem.startHint'));
+      for (const ms of [1200, 2500]) {
+        await new Promise((r) => window.setTimeout(r, ms));
+        await loadTs();
+      }
+    } else {
+      onToast(`${t('rem.startFail')}${res.error ? `：${res.error}` : ''}`);
+    }
+    await loadTs();
   };
 
   const toggle = async (enabled: boolean) => {
@@ -84,6 +114,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
 
   const tsReady = ts?.installed && ts.running && ts.logged_in;
   const canEnable = snapshot.remote.enabled || demo || tsReady === true;
+  const remoteMode = snapshot.remote.mode;
 
   return (
     <section className="screen" id="screen-remote">
@@ -106,6 +137,11 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
             <span className="en">SERVE</span>
             <div className="r">
               <span className={`pill ${stateClass}`}>{stateLabel}</span>
+              {remoteState === 'on' && (
+                <span className="pill strata" style={{ marginLeft: 6 }}>
+                  {remoteMode === 'direct' ? t('rem.modeDirect') : t('rem.modeServe')}
+                </span>
+              )}
             </div>
           </div>
           <div className="pb" style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '12px 14px' }}>
@@ -114,6 +150,11 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
                 <>
                   <div className="small muted">{t('rem.urlTitle')}</div>
                   <div className="remoteurl">{snapshot.remote_base_url}</div>
+                  {snapshot.remote.detail && (
+                    <div className="small muted" style={{ marginTop: 4 }}>
+                      {snapshot.remote.detail}
+                    </div>
+                  )}
                   <CopyButton lang={lang} onClick={() => onCopy(snapshot.remote_base_url ?? '')} style={{ marginTop: 8 }} />
                 </>
               ) : (
@@ -137,6 +178,16 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
               {snapshot.remote.enabled ? t('rem.disable') : t('rem.enable')}
             </button>
           </div>
+          {remoteState === 'on' && snapshot.remote.fallback_reason && (
+            <div className="note" style={{ margin: '0 12px 6px', paddingTop: 0, borderTop: 0, color: '#E6BF6E' }}>
+              {t('rem.fallbackNote', { reason: snapshot.remote.fallback_reason })}
+            </div>
+          )}
+          {remoteState === 'on' && remoteMode === 'direct' && (
+            <div className="note" style={{ margin: '0 12px 12px', paddingTop: 0, borderTop: 0 }}>
+              {t('rem.directNote')}
+            </div>
+          )}
           <div className="note" style={{ margin: '0 12px 12px', paddingTop: 8 }}>
             {t('rem.funnelNote')}
           </div>
@@ -213,18 +264,30 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
                   </span>
                 </div>
               )}
-              {updates?.tailscale.update_available && (
+              {ts.installed && !tsReady && (
                 <div className="kv" style={{ flexWrap: 'wrap' }}>
-                  <span className="k">{t('upd.title')}</span>
-                  <span className="v" style={{ color: '#E6BF6E', fontFamily: 'inherit' }}>
-                    {t('upd.available', { latest: updates.tailscale.latest ?? '' })}
+                  <span className="k">{t('rem.tsRunning')}</span>
+                  <span className="v" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontFamily: 'inherit' }}>
+                    <button className="btn amber" disabled={starting} onClick={startHost} style={{ fontSize: 11, padding: '5px 10px' }}>
+                      {starting ? t('rem.starting') : t('rem.startBtn')}
+                    </button>
                   </span>
+                </div>
+              )}
+              <div className="kv" style={{ flexWrap: 'wrap' }}>
+                <span className="k">{t('upd.title')}</span>
+                <span className="v" style={{ color: updates?.tailscale.update_available ? '#E6BF6E' : '#8FBF6A', fontFamily: 'inherit' }}>
+                  {updates?.tailscale.update_available
+                    ? t('upd.available', { latest: updates.tailscale.latest ?? '' })
+                    : t('upd.latest')}
+                </span>
+                {(updates?.tailscale.update_available || installing) && (
                   <button className="btn amber" disabled={installing} onClick={install} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
                     {installing ? t('upd.updating') : t('upd.update')}
                   </button>
-                  {installing && <InstallProgressBar component="tailscale" progress={tsProgress} lang={lang} />}
-                </div>
-              )}
+                )}
+                {installing && <InstallProgressBar component="tailscale" progress={tsProgress} lang={lang} />}
+              </div>
             </div>
           )}
         </div>

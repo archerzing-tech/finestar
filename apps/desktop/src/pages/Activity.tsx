@@ -192,7 +192,7 @@ export default function Activity({ snapshot, lang, demo, onCopy }: Props) {
               <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('act.searchLog')} />
             </div>
           </div>
-          <div className="panel" style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+          <div className="panel logwrap" style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
             {filteredLogs.length === 0 ? (
               <div style={{ padding: 24, textAlign: 'center', color: 'var(--ink-3)' }}>{t('act.empty')}</div>
             ) : (

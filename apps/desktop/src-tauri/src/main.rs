@@ -35,6 +35,17 @@ fn data_dir() -> PathBuf {
     }
 }
 
+/// Stop the local service (and its model process, freeing VRAM), then exit the app.
+fn quit_with_service<R: tauri::Runtime>(app: tauri::AppHandle<R>, rt: Arc<AppRuntime>) {
+    if EXITING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let _ = rt.stop_service().await;
+        app.exit(0);
+    });
+}
+
 fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -75,13 +86,7 @@ fn build_tray<R: tauri::Runtime>(app: &tauri::App<R>, rt: Arc<AppRuntime>) -> ta
                 });
             }
             "quit" => {
-                EXITING.store(true, Ordering::SeqCst);
-                let app_exit = app.clone();
-                let rt = rt.clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = rt.stop_service().await;
-                    app_exit.exit(0);
-                });
+                quit_with_service(app.clone(), rt.clone());
             }
             _ => {}
         })
@@ -124,6 +129,8 @@ fn main() {
 
     let url: tauri::Url = format!("http://127.0.0.1:{port}/").parse().expect("local control url");
     let rt_setup = rt.clone();
+    let rt_window = rt.clone();
+    let rt_run = rt.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app);
@@ -147,7 +154,7 @@ fn main() {
                         .min_inner_size(1100.0, 840.0)
                         .center()
                         .background_color(tauri::window::Color(14, 15, 16, 255));
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "windows"))]
                     {
                         builder = builder.decorations(false);
                     }
@@ -156,26 +163,33 @@ fn main() {
             });
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(move |window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if !EXITING.load(Ordering::SeqCst) {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
+                api.prevent_close();
+                quit_with_service(window.app_handle().clone(), rt_window.clone());
             }
         })
         .build(tauri::generate_context!())
         .expect("error while building FineStar")
-        .run(|app_handle, event| {
+        .run(move |app_handle, event| match event {
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen {
+            tauri::RunEvent::Reopen {
                 has_visible_windows: false,
                 ..
-            } = event
-            {
+            } => {
                 show_main(app_handle);
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app_handle, event);
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                if !EXITING.swap(true, Ordering::SeqCst) {
+                    api.prevent_exit();
+                    let app = app_handle.clone();
+                    let rt = rt_run.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = rt.stop_service().await;
+                        app.exit(0);
+                    });
+                }
+            }
+            _ => {}
         });
 }

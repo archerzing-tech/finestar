@@ -13,6 +13,24 @@ pub fn tokio_no_window(cmd: &mut tokio::process::Command) {
     }
 }
 
+/// Kill a child process and its descendants. On Windows the engine is started
+/// through a `.cmd` wrapper, so killing only the direct child would leave the
+/// model process (and its VRAM) running.
+pub async fn kill_process_tree(child: &mut tokio::process::Child) {
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        let mut cmd = std::process::Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        std_no_window(&mut cmd);
+        let _ = cmd.status();
+    }
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+}
+
 pub fn std_no_window(cmd: &mut std::process::Command) {
     #[cfg(windows)]
     {

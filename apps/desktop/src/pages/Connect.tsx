@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
-import { fetchConnect, postAction, rotateApiKey, showApiKey, type ConnectInfo } from '../api';
+import { fetchConnect, fixLanFirewall, postAction, rotateApiKey, showApiKey, type ConnectInfo } from '../api';
 import CopyButton from '../CopyButton';
 import type { Lang, ServiceSnapshot } from '../types';
 
@@ -18,6 +18,7 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
   const [info, setInfo] = useState<ConnectInfo | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [fixing, setFixing] = useState(false);
 
   const load = async () => {
     const data = await fetchConnect();
@@ -30,10 +31,34 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
       return;
     }
     load();
-  }, [demo, snapshot.api_key_required, snapshot.local_base_url, snapshot.remote_base_url, snapshot.model_name]);
+  }, [demo, snapshot.api_key_required, snapshot.local_base_url, snapshot.lan_base_url, snapshot.lan_base_url_v6, snapshot.remote_base_url, snapshot.model_name]);
 
   const shown: ConnectInfo = info ?? localInfo(snapshot);
   const running = snapshot.state === 'available';
+  const fw = snapshot.lan_firewall;
+  const fwBlocked = !!(
+    shown.lan_base_url &&
+    fw &&
+    fw.firewall &&
+    (fw.blocked || !fw.allowed)
+  );
+
+  const fixFirewall = async () => {
+    if (demo) {
+      onToast(t('conn.demoNote'));
+      return;
+    }
+    setFixing(true);
+    const res = await fixLanFirewall();
+    setFixing(false);
+    if (res.data) onSnapshot(res.data);
+    if (res.ok) {
+      onToast(t('conn.fwFixed'));
+    } else if (res.error) {
+      onToast(res.error);
+    }
+    await load();
+  };
 
   const toggleKey = async () => {
     if (demo) {
@@ -89,6 +114,37 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
       <div className="pagescroll">
       {demo && <div className="banner warn">{t('conn.demoNote')}</div>}
       <div className="grid">
+        {fwBlocked && fw && (
+          <div className="panel" style={{ gridColumn: 'span 12' }}>
+            <div className="ph">
+              <h2>{t('conn.fwTitle')}</h2>
+              <span className="en">FIREWALL</span>
+            </div>
+            <div className="pb" style={{ paddingTop: 8 }}>
+              <div className="banner warn" style={{ margin: '0 0 8px' }}>
+                {t('conn.fwBody', { profile: fw.profile ?? '—' })}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', margin: '0 0 10px' }}>
+                <button className="btn amber" disabled={fixing} onClick={fixFirewall} style={{ minWidth: 128 }}>
+                  {fixing ? t('conn.fwFixing') : t('conn.fwFixBtn')}
+                </button>
+                <span className="small muted" style={{ flex: 1, minWidth: 220 }}>
+                  {t('conn.fwFixHint')}
+                </span>
+              </div>
+              <div className="small muted">{t('conn.fwCmd')}</div>
+              {fw.command && (
+                <div className="codeblock" style={{ margin: '6px 0 8px' }}>
+                  {fw.command}
+                  <CopyButton lang={lang} className="btn ghost cpbtn cp" onClick={() => onCopy(fw.command ?? '')} />
+                </div>
+              )}
+              <div className="note" style={{ margin: 0, paddingTop: 0, borderTop: 0 }}>
+                {t('conn.fwNote')}
+              </div>
+            </div>
+          </div>
+        )}
         <div className="panel" style={{ gridColumn: 'span 7' }}>
           <div className="ph">
             <h2>{t('conn.openai')}</h2>
@@ -105,6 +161,25 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
               <span className={`v${running ? ' live' : ''}`}>{shown.root_url}</span>
               <CopyButton lang={lang} onClick={() => onCopy(shown.root_url)} />
             </div>
+            <div className="kv">
+              <span className="k">{t('conn.lan')}</span>
+              <span
+                className={`v${running && shown.lan_base_url ? ' live' : ''}`}
+                style={shown.lan_base_url ? undefined : { color: 'var(--ink-3)' }}
+              >
+                {shown.lan_base_url ?? t('conn.lanOff')}
+              </span>
+              {shown.lan_base_url && (
+                <CopyButton lang={lang} onClick={() => onCopy(shown.lan_base_url ?? '')} />
+              )}
+            </div>
+            {shown.lan_base_url_v6 && shown.lan_base_url_v6 !== shown.lan_base_url && (
+              <div className="kv">
+                <span className="k">{t('conn.lanV6')}</span>
+                <span className={`v${running ? ' live' : ''}`}>{shown.lan_base_url_v6}</span>
+                <CopyButton lang={lang} onClick={() => onCopy(shown.lan_base_url_v6 ?? '')} />
+              </div>
+            )}
             <div className="kv">
               <span className="k">{t('conn.remote')}</span>
               <span
@@ -190,12 +265,18 @@ export default function Connect({ snapshot, lang, demo, onCopy, onToast, onSnaps
 
 function localInfo(snapshot: ServiceSnapshot): ConnectInfo {
   const root = snapshot.local_base_url.replace(/\/v1$/, '');
+  const lanRoot = snapshot.lan_base_url ? snapshot.lan_base_url.replace(/\/v1$/, '') : null;
+  const lanV6Root = snapshot.lan_base_url_v6 ? snapshot.lan_base_url_v6.replace(/\/v1$/, '') : null;
   const remoteRoot = snapshot.remote_base_url ? snapshot.remote_base_url.replace(/\/v1$/, '') : null;
   const key = snapshot.api_key_required ? '<your-api-key>' : 'not-needed';
   const model = snapshot.model_name || 'your-model';
   return {
     base_url: snapshot.local_base_url,
     root_url: root,
+    lan_base_url: snapshot.lan_base_url,
+    lan_root_url: lanRoot,
+    lan_base_url_v6: snapshot.lan_base_url_v6,
+    lan_root_url_v6: lanV6Root,
     remote_base_url: snapshot.remote_base_url,
     remote_root_url: remoteRoot,
     api_key_required: snapshot.api_key_required,

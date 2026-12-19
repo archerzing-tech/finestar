@@ -155,6 +155,11 @@ fn connect_info(snap: &Snapshot, raw_key: Option<String>) -> Value {
         "root_url": root,
         "remote_base_url": snap.remote_base_url,
         "remote_root_url": remote_root,
+        "remote_mode": snap.remote.mode,
+        "remote_state": snap.remote.state,
+        "remote_detail": snap.remote.detail,
+        "remote_fallback_reason": snap.remote.fallback_reason,
+        "lan_firewall": snap.lan_firewall,
         "api_key_required": snap.api_key_required,
         "model": snap.model_name,
         "env": format!(

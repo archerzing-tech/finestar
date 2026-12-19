@@ -370,6 +370,38 @@ fn strata_config_dir(strata_dir: &Path) -> Option<PathBuf> {
     versions.pop().map(|(_, p)| p)
 }
 
+/// Resolve a configured Strata run config path. A Strata update switches
+/// `terminal/current` to a new version folder and may leave profiles written
+/// by the old version behind, so fall back to the same file in another
+/// installed Strata version.
+pub fn resolve_strata_profile(profile: &str) -> Option<PathBuf> {
+    let trimmed = profile.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    if path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    let file = path.file_name()?;
+    let strata = strata_data_dir()?;
+    let base = strata.join("terminal");
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&base)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|dir| dir.is_dir())
+        .collect();
+    dirs.sort();
+    for dir in dirs.into_iter().rev() {
+        let candidate = dir.join(file);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 /// Strata models discovered from the run configs Strata writes on install.
 pub fn discover_strata_models(strata_dir: &Path) -> Vec<LocalModel> {
     let Some(dir) = strata_config_dir(strata_dir) else {

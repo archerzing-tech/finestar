@@ -1,4 +1,4 @@
-import type { LogRow, RequestRow, ServiceSnapshot, StatsTotals } from './types';
+import type { LanFirewall, LogRow, RequestRow, ServiceSnapshot, StatsTotals } from './types';
 
 export interface TailscaleStatus {
   installed: boolean;
@@ -30,8 +30,17 @@ export interface UpdatesInfo {
 export interface ConnectInfo {
   base_url: string;
   root_url: string;
+  lan_base_url: string | null;
+  lan_root_url: string | null;
+  lan_base_url_v6: string | null;
+  lan_root_url_v6: string | null;
   remote_base_url: string | null;
   remote_root_url: string | null;
+  remote_mode?: 'serve' | 'direct' | null;
+  remote_state?: 'off' | 'on' | 'paused' | 'unavailable';
+  remote_detail?: string | null;
+  remote_fallback_reason?: string | null;
+  lan_firewall?: LanFirewall | null;
   api_key_required: boolean;
   model: string;
   env: string;
@@ -65,6 +74,7 @@ export interface AppConfig {
   tailscale_bin: string;
   autostart_app: boolean;
   autostart_service: boolean;
+  tune_before_start: boolean;
 }
 
 export interface LocalModel {
@@ -253,6 +263,17 @@ export async function fetchTailscale(): Promise<TailscaleStatus | null> {
   }
 }
 
+export async function startTailscale(): Promise<{ ok: boolean; data?: TailscaleStatus; error?: string }> {
+  try {
+    return await request<{ ok: boolean; data?: TailscaleStatus; error?: string }>('/api/tailscale/start', {
+      method: 'POST',
+      body: '{}',
+    });
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
 export type InstallPhase = 'idle' | 'resolving' | 'downloading' | 'installing' | 'done' | 'failed';
 
 export interface InstallProgress {
@@ -267,6 +288,8 @@ export interface InstallProgress {
   speed_bps: number;
   error: string | null;
   updated_at: number;
+  paused: boolean;
+  pausable: boolean;
 }
 
 export interface InstallProgressMap {
@@ -321,6 +344,37 @@ export async function fetchEngines(): Promise<EngineProbe[] | null> {
   try {
     const res = await request<{ ok: boolean; data?: EngineProbe[] }>('/api/engines');
     return res.ok && res.data ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function pauseInstall(component: string): Promise<{ ok: boolean; error?: string; data?: InstallProgress }> {
+  try {
+    return await request<{ ok: boolean; error?: string; data?: InstallProgress }>('/api/install/pause', {
+      method: 'POST',
+      body: JSON.stringify({ component }),
+    });
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function resumeInstall(component: string): Promise<{ ok: boolean; error?: string; data?: InstallProgress }> {
+  try {
+    return await request<{ ok: boolean; error?: string; data?: InstallProgress }>('/api/install/resume', {
+      method: 'POST',
+      body: JSON.stringify({ component }),
+    });
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function fetchDownloads(): Promise<DownloadJob[] | null> {
+  try {
+    const res = await request<{ ok: boolean; data?: { jobs: DownloadJob[]; active: boolean } }>('/api/downloads');
+    return res.ok && res.data ? res.data.jobs : null;
   } catch {
     return null;
   }
@@ -448,6 +502,10 @@ export async function saveConfig(cfg: AppConfig): Promise<ActionResponse> {
 
 export async function setAutostart(enabled: boolean): Promise<ActionResponse> {
   return postAction('/api/autostart', { enabled });
+}
+
+export async function fixLanFirewall(): Promise<ActionResponse> {
+  return postAction('/api/lan/firewall/fix');
 }
 
 export async function rotateApiKey(): Promise<{ ok: boolean; key?: string; error?: string }> {

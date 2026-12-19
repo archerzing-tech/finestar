@@ -56,6 +56,7 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/snapshot", get(snapshot))
         .route("/api/service/start", post(start))
         .route("/api/service/stop", post(stop))
+        .route("/api/lan/firewall/fix", post(fix_lan_firewall))
         .route("/api/remote", post(remote))
         .route("/api/apikey", post(apikey))
         .route("/api/autostart", get(get_autostart).post(set_autostart))
@@ -64,11 +65,14 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/logs", get(logs))
         .route("/api/requests", get(requests))
         .route("/api/tailscale", get(tailscale))
+        .route("/api/tailscale/start", post(start_tailscale))
         .route("/api/tailscale/install", post(install_tailscale))
         .route("/api/strata/install", post(install_strata))
         .route("/api/engines", get(engines))
         .route("/api/engines/install", post(install_engine))
         .route("/api/install/progress", get(install_progress))
+        .route("/api/install/pause", post(install_pause))
+        .route("/api/install/resume", post(install_resume))
         .route("/api/strata", get(strata))
         .route("/api/models", get(models))
         .route("/api/models/select", post(select_model))
@@ -129,6 +133,13 @@ async fn start(State(ctx): State<Ctx>) -> Json<Value> {
 
 async fn stop(State(ctx): State<Ctx>) -> Json<Value> {
     match ctx.rt.stop_service().await {
+        Ok(_) => Json(json!({ "ok": true, "data": snapshot_value(&ctx.rt) })),
+        Err(e) => Json(json!({ "ok": false, "error": e, "data": snapshot_value(&ctx.rt) })),
+    }
+}
+
+async fn fix_lan_firewall(State(ctx): State<Ctx>) -> Json<Value> {
+    match ctx.rt.fix_lan_firewall().await {
         Ok(_) => Json(json!({ "ok": true, "data": snapshot_value(&ctx.rt) })),
         Err(e) => Json(json!({ "ok": false, "error": e, "data": snapshot_value(&ctx.rt) })),
     }
@@ -207,6 +218,13 @@ async fn tailscale(State(ctx): State<Ctx>) -> Json<Value> {
     Json(json!({ "ok": true, "data": ctx.rt.tailscale_status().await }))
 }
 
+async fn start_tailscale(State(ctx): State<Ctx>) -> Json<Value> {
+    match ctx.rt.start_tailscale().await {
+        Ok(st) => Json(json!({ "ok": true, "data": st })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
 async fn install_tailscale() -> Json<Value> {
     let started = crate::install::claim_install(
         crate::install::COMPONENT_TAILSCALE,
@@ -230,6 +248,35 @@ async fn install_progress() -> Json<Value> {
             "llamacpp": crate::install::progress(crate::install::COMPONENT_LLAMA),
         }
     }))
+}
+
+fn install_component(body: &Value) -> Option<&'static str> {
+    match body.get("component").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase().as_str() {
+        "tailscale" => Some(crate::install::COMPONENT_TAILSCALE),
+        "strata" => Some(crate::install::COMPONENT_STRATA),
+        "llamacpp" | "llama.cpp" | "llama" => Some(crate::install::COMPONENT_LLAMA),
+        _ => None,
+    }
+}
+
+async fn install_pause(Json(body): Json<Value>) -> Json<Value> {
+    let Some(component) = install_component(&body) else {
+        return Json(json!({ "ok": false, "error": "未知的下载组件" }));
+    };
+    match crate::install::pause_install(component) {
+        Some(p) => Json(json!({ "ok": true, "data": p })),
+        None => Json(json!({ "ok": false, "error": "当前状态无法暂停" })),
+    }
+}
+
+async fn install_resume(Json(body): Json<Value>) -> Json<Value> {
+    let Some(component) = install_component(&body) else {
+        return Json(json!({ "ok": false, "error": "未知的下载组件" }));
+    };
+    match crate::install::resume_install(component) {
+        Some(p) => Json(json!({ "ok": true, "data": p })),
+        None => Json(json!({ "ok": false, "error": "当前状态无法继续" })),
+    }
 }
 
 async fn models(State(ctx): State<Ctx>) -> Json<Value> {
@@ -456,13 +503,24 @@ async fn connect(State(ctx): State<Ctx>) -> Json<Value> {
         "not-needed".into()
     };
     let remote_root = snap.remote_base_url.as_ref().map(|u| u.trim_end_matches("/v1").to_string());
+    let lan_root = snap.lan_base_url.as_ref().map(|u| u.trim_end_matches("/v1").to_string());
+    let lan_root_v6 = snap.lan_base_url_v6.as_ref().map(|u| u.trim_end_matches("/v1").to_string());
     Json(json!({
         "ok": true,
         "data": {
             "base_url": snap.local_base_url,
             "root_url": root,
+            "lan_base_url": snap.lan_base_url,
+            "lan_root_url": lan_root,
+            "lan_base_url_v6": snap.lan_base_url_v6,
+            "lan_root_url_v6": lan_root_v6,
             "remote_base_url": snap.remote_base_url,
             "remote_root_url": remote_root,
+            "remote_mode": snap.remote.mode,
+            "remote_state": snap.remote.state,
+            "remote_detail": snap.remote.detail,
+            "remote_fallback_reason": snap.remote.fallback_reason,
+            "lan_firewall": snap.lan_firewall,
             "api_key_required": snap.api_key_required,
             "model": snap.model_name,
             "env": format!(

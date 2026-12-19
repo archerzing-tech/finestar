@@ -1,4 +1,5 @@
 use serde::Serialize;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -210,6 +211,59 @@ pub async fn upstream_ok(client: &reqwest::Client, base: &str) -> Option<f64> {
     None
 }
 
+/// Parse the OpenAI/llama.cpp-compatible `/slots` payload into
+/// `(used, max)` where `used` counts slots currently processing a request.
+pub fn parse_slots(value: &Value) -> Option<(u32, u32)> {
+    let items: Vec<&Value> = match value {
+        Value::Array(items) => items.iter().collect(),
+        Value::Object(_) => vec![value],
+        _ => return None,
+    };
+    let mut used = 0u32;
+    let mut max = 0u32;
+    for item in items {
+        if !item.is_object() {
+            continue;
+        }
+        max += 1;
+        let processing = item
+            .get("is_processing")
+            .and_then(Value::as_bool)
+            .or_else(|| item.get("processing").and_then(Value::as_bool))
+            .unwrap_or(false);
+        if processing {
+            used += 1;
+        }
+    }
+    if max == 0 {
+        None
+    } else {
+        Some((used, max))
+    }
+}
+
+/// Read `/slots` from the upstream engine to report live concurrency.
+pub async fn fetch_slots(
+    client: &reqwest::Client,
+    base: &str,
+    internal_key: Option<&str>,
+) -> Option<(u32, u32)> {
+    let base = base.trim_end_matches('/');
+    let mut req = client
+        .get(format!("{base}/slots"))
+        .timeout(Duration::from_secs(2));
+    if let Some(key) = internal_key.filter(|k| !k.trim().is_empty()) {
+        req = req.header(reqwest::header::AUTHORIZATION, format!("Bearer {}", key.trim()));
+    }
+    let resp = req.send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body = resp.bytes().await.ok()?;
+    let value: Value = serde_json::from_slice(&body).ok()?;
+    parse_slots(&value)
+}
+
 pub fn strata_log_path(logs_dir: &Path, run_id: &str) -> PathBuf {
     logs_dir.join(format!("strata-{run_id}.log"))
 }
@@ -244,6 +298,23 @@ mod tests {
             args,
             vec!["serve", "--profile", "/profiles/qwen.json", "--port", "8080", "--model", "/m/qwen.gguf"]
         );
+    }
+
+    #[test]
+    fn parses_slots_payload() {
+        let single = serde_json::json!([{ "id": 0, "is_processing": true }]);
+        assert_eq!(parse_slots(&single), Some((1, 1)));
+        let multi = serde_json::json!([
+            { "id": 0, "is_processing": true },
+            { "id": 1, "is_processing": false },
+            { "id": 2, "is_processing": false },
+            { "id": 3, "is_processing": false }
+        ]);
+        assert_eq!(parse_slots(&multi), Some((1, 4)));
+        let object = serde_json::json!({ "id": 0, "is_processing": false });
+        assert_eq!(parse_slots(&object), Some((0, 1)));
+        assert_eq!(parse_slots(&serde_json::json!([])), None);
+        assert_eq!(parse_slots(&serde_json::json!("nope")), None);
     }
 
     #[tokio::test]

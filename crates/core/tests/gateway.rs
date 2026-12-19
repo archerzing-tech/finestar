@@ -27,11 +27,32 @@ async fn chat(State(st): State<Arc<MockState>>, headers: axum::http::HeaderMap, 
     }
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     if stream {
-        let s = futures_util::stream::iter(vec![
-            Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n")),
-            Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":7}}\n\n")),
-            Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"data: [DONE]\n\n")),
-        ]);
+        // Pace the chunks so the generation phase lasts long enough to be a
+        // meaningful decode sample (samples under 50 ms are ignored).
+        let s = futures_util::stream::unfold(0u8, |step| async move {
+            match step {
+                0 => Some((
+                    Ok::<_, std::io::Error>(bytes::Bytes::from_static(
+                        b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+                    )),
+                    1,
+                )),
+                1 => {
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    Some((
+                        Ok::<_, std::io::Error>(bytes::Bytes::from_static(
+                            b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":7}}\n\n",
+                        )),
+                        2,
+                    ))
+                }
+                2 => Some((
+                    Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"data: [DONE]\n\n")),
+                    3,
+                )),
+                _ => None,
+            }
+        });
         return axum::http::Response::builder()
             .status(200)
             .header(header::CONTENT_TYPE, "text/event-stream")

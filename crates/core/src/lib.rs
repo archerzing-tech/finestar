@@ -9,6 +9,7 @@ pub mod engines;
 pub mod gateway;
 pub mod http;
 pub mod install;
+pub mod lan;
 pub mod live;
 pub mod process;
 pub mod logs;

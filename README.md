@@ -4,6 +4,8 @@ FineStar 是一个基于 Strata 和 Tailscale 的 LLM 推理引擎。它负责�
 
 当前仓库是**最小 MVP**：本机网关、运行编排、计量看板、模型库与下载、Tailscale / Strata 一键安装与更新检查、CLI、Tauri 2 桌面外壳与全部页面已可用。
 
+远程访问优先使用 Tailscale Serve，不可用时自动回退到 Tailnet 直连（`100.x`）；Windows 防火墙默认只做诊断并给出复制命令，在「连接」页点击「一键修复」并通过 UAC 确认后才会以管理员权限放行网关端口。
+
 ## 界面预览
 
 以下截图使用示例数据展示界面（实际运行时显示本机真实状态）。
@@ -81,6 +83,6 @@ cd apps/desktop && npm run build
 
 ## 最小 MVP 暂不包含
 
-- Tailscale Funnel 与直连入口（远程仅 Serve）
+- Tailscale Funnel 公网入口
 - 系统密钥链（当前密钥存于数据目录 `secrets.json`，Unix 下权限 `0600`）
 - 打包签名、自动更新、Linux systemd / 守护进程

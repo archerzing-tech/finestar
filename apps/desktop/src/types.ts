@@ -47,6 +47,14 @@ export interface LiveMetrics {
   avg: number | null;
 }
 
+export interface LanFirewall {
+  profile: string | null;
+  firewall: boolean;
+  blocked: boolean;
+  allowed: boolean;
+  command: string | null;
+}
+
 export interface Resources {
   gpu_pct: number | null;
   memory_used_gb: number | null;
@@ -64,12 +72,17 @@ export interface ServiceSnapshot {
   model_path: string | null;
   uptime_seconds: number | null;
   local_base_url: string;
+  lan_base_url: string | null;
+  lan_base_url_v6: string | null;
   remote_base_url: string | null;
   remote: {
     enabled: boolean;
     state: 'off' | 'on' | 'paused' | 'unavailable';
+    mode?: 'serve' | 'direct' | null;
     detail: string | null;
+    fallback_reason?: string | null;
   };
+  lan_firewall?: LanFirewall | null;
   api_key_required: boolean;
   api_key_preview?: string | null;
   autostart_app: boolean;
@@ -81,6 +94,7 @@ export interface ServiceSnapshot {
   logs: LogRow[];
   error: string | null;
   start_elapsed_secs?: number | null;
+  start_message?: string | null;
 }
 
 export interface HealthItem {

@@ -58,6 +58,9 @@ pub struct AppConfig {
     pub autostart_app: bool,
     #[serde(default)]
     pub autostart_service: bool,
+    /// Optional: tune the Strata engine on this computer before the first start and reuse the saved result.
+    #[serde(default)]
+    pub tune_before_start: bool,
 }
 
 impl Default for AppConfig {
@@ -113,7 +116,171 @@ impl Default for AppConfig {
             tailscale_bin: "tailscale".into(),
             autostart_app: false,
             autostart_service: false,
+            tune_before_start: false,
         }
+    }
+}
+
+/// Virtual / tunnel adapter names that must not be advertised as the LAN address.
+const VIRTUAL_ADAPTER_HINTS: &[&str] = &[
+    "vethernet", "hyper-v", "virtual", "vmware", "virtualbox", "vbox", "docker", "wsl",
+    "loopback", "tailscale", "zerotier", "clash", "mihomo", "sing-box", "wireguard",
+    "openvpn", "anyconnect", "bluetooth", "teredo", "isatap", "default switch", "npcap",
+    "wan miniport", "pseudo", "tap-windows",
+];
+
+fn is_virtual_adapter_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    VIRTUAL_ADAPTER_HINTS.iter().any(|hint| lower.contains(hint))
+}
+
+#[cfg(windows)]
+fn windows_lan_addresses() -> (Option<std::net::Ipv4Addr>, Option<std::net::Ipv6Addr>) {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows_sys::Win32::Networking::WinSock::{
+        AF_INET, AF_INET6, SOCKADDR_IN, SOCKADDR_IN6,
+    };
+
+    unsafe fn wide_to_string(ptr: *const u16) -> String {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let mut len = 0usize;
+        while *ptr.add(len) != 0 && len < 512 {
+            len += 1;
+        }
+        let slice = std::slice::from_raw_parts(ptr, len);
+        String::from_utf16_lossy(slice)
+    }
+
+    let mut v4 = None;
+    let mut v6 = None;
+    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size: u32 = 16 * 1024;
+    let mut buf: Vec<u8> = Vec::new();
+    for _ in 0..4 {
+        buf.resize(size as usize, 0);
+        let ret = unsafe {
+            GetAdaptersAddresses(
+                0,
+                flags,
+                std::ptr::null(),
+                buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH,
+                &mut size,
+            )
+        };
+        if ret == 0 {
+            break;
+        }
+        if ret == 111 && (size as usize) > buf.len() {
+            continue;
+        }
+        return (None, None);
+    }
+    let mut adapter = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+    while !adapter.is_null() {
+        let a = unsafe { &*adapter };
+        let friendly = unsafe { wide_to_string(a.FriendlyName) };
+        let description = unsafe { wide_to_string(a.Description) };
+        let eligible = a.OperStatus == IfOperStatusUp
+            && !is_virtual_adapter_name(&friendly)
+            && !is_virtual_adapter_name(&description)
+            && a.IfType != 24
+            && a.IfType != 131
+            && a.IfType != 53
+            && a.IfType != 23;
+        if eligible {
+            let mut uc = a.FirstUnicastAddress;
+            while !uc.is_null() {
+                let u = unsafe { &*uc };
+                let sa = u.Address.lpSockaddr;
+                if !sa.is_null() {
+                    let family = unsafe { (*sa).sa_family };
+                    if v4.is_none() && family == AF_INET && u.Address.iSockaddrLength as usize >= std::mem::size_of::<SOCKADDR_IN>() {
+                        let sin = unsafe { &*(sa as *const SOCKADDR_IN) };
+                        let b = unsafe { sin.sin_addr.S_un.S_un_b };
+                        let ip = Ipv4Addr::new(b.s_b1, b.s_b2, b.s_b3, b.s_b4);
+                        if !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified() {
+                            v4 = Some(ip);
+                        }
+                    } else if v6.is_none() && family == AF_INET6 && u.Address.iSockaddrLength as usize >= std::mem::size_of::<SOCKADDR_IN6>() {
+                        let sin6 = unsafe { &*(sa as *const SOCKADDR_IN6) };
+                        let bytes = unsafe { sin6.sin6_addr.u.Byte };
+                        let ip = Ipv6Addr::from(bytes);
+                        let link_local = (ip.segments()[0] & 0xffc0) == 0xfe80;
+                        if !ip.is_loopback() && !ip.is_unspecified() && !link_local {
+                            v6 = Some(ip);
+                        }
+                    }
+                }
+                uc = u.Next;
+            }
+        }
+        adapter = a.Next;
+    }
+    (v4, v6)
+}
+
+/// Detect the machine's LAN IPv4 address. Uses a UDP route lookup only; no
+/// packets are sent (non-Windows fallback).
+pub fn lan_ipv4() -> Option<std::net::Ipv4Addr> {
+    #[cfg(windows)]
+    {
+        return windows_lan_addresses().0;
+    }
+    #[cfg(not(windows))]
+    {
+        use std::net::{IpAddr, UdpSocket};
+        for target in ["8.8.8.8:80", "10.255.255.255:9", "192.168.1.1:80"] {
+            let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else {
+                continue;
+            };
+            if sock.connect(target).is_err() {
+                continue;
+            }
+            if let Ok(addr) = sock.local_addr() {
+                if let IpAddr::V4(ip) = addr.ip() {
+                    if !ip.is_loopback() && !ip.is_unspecified() {
+                        return Some(ip);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Detect the machine's LAN IPv6 address (global or ULA, never link-local).
+pub fn lan_ipv6() -> Option<std::net::Ipv6Addr> {
+    #[cfg(windows)]
+    {
+        return windows_lan_addresses().1;
+    }
+    #[cfg(not(windows))]
+    {
+        use std::net::{IpAddr, UdpSocket};
+        for target in ["[2001:4860:4860::8888]:53", "[2606:4700:4700::1111]:53"] {
+            let Ok(sock) = UdpSocket::bind("[::]:0") else {
+                continue;
+            };
+            if sock.connect(target).is_err() {
+                continue;
+            }
+            if let Ok(addr) = sock.local_addr() {
+                if let IpAddr::V6(ip) = addr.ip() {
+                    let link_local = (ip.segments()[0] & 0xffc0) == 0xfe80;
+                    if !ip.is_loopback() && !ip.is_unspecified() && !link_local {
+                        return Some(ip);
+                    }
+                }
+            }
+        }
+        None
     }
 }
 
@@ -122,12 +289,28 @@ impl AppConfig {
         SocketAddr::from(([127, 0, 0, 1], self.local_port))
     }
 
+    /// Local gateway listens on all interfaces so LAN clients can reach it.
+    pub fn gateway_bind_addr(&self) -> SocketAddr {
+        SocketAddr::from(([0, 0, 0, 0], self.local_port))
+    }
+
     pub fn remote_ingress_addr(&self) -> SocketAddr {
         SocketAddr::from(([127, 0, 0, 1], self.remote_ingress_port))
     }
 
     pub fn local_base_url(&self) -> String {
         format!("http://127.0.0.1:{}/v1", self.local_port)
+    }
+
+    pub fn lan_base_url(&self) -> Option<String> {
+        if let Some(ip) = lan_ipv4() {
+            return Some(format!("http://{ip}:{}/v1", self.local_port));
+        }
+        self.lan_base_url_v6()
+    }
+
+    pub fn lan_base_url_v6(&self) -> Option<String> {
+        lan_ipv6().map(|ip| format!("http://[{ip}]:{}/v1", self.local_port))
     }
 
     pub fn shadow_root_url(&self) -> String {

@@ -4,7 +4,8 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -49,11 +50,25 @@ pub struct InstallProgress {
     pub speed_bps: u64,
     pub error: Option<String>,
     pub updated_at: i64,
+    pub paused: bool,
+    pub pausable: bool,
 }
 
 fn progress_map() -> &'static Mutex<HashMap<&'static str, InstallProgress>> {
     static MAP: OnceLock<Mutex<HashMap<&'static str, InstallProgress>>> = OnceLock::new();
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn pause_flags() -> &'static Mutex<HashMap<&'static str, Arc<AtomicBool>>> {
+    static FLAGS: OnceLock<Mutex<HashMap<&'static str, Arc<AtomicBool>>>> = OnceLock::new();
+    FLAGS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn pause_flag(component: &'static str) -> Arc<AtomicBool> {
+    let mut map = pause_flags().lock().unwrap_or_else(|e| e.into_inner());
+    map.entry(component)
+        .or_insert_with(|| Arc::new(AtomicBool::new(false)))
+        .clone()
 }
 
 fn now_millis() -> i64 {
@@ -73,6 +88,8 @@ fn empty_progress(component: &'static str) -> InstallProgress {
         speed_bps: 0,
         error: None,
         updated_at: now_millis(),
+        paused: false,
+        pausable: false,
     }
 }
 
@@ -96,6 +113,8 @@ fn finish(component: &'static str, result: &Result<String, String>) {
         Ok(message) => {
             p.phase = InstallPhase::Done;
             p.speed_bps = 0;
+            p.paused = false;
+            p.pausable = false;
             p.error = None;
             p.message = message.clone();
             if p.total.is_some() {
@@ -105,6 +124,8 @@ fn finish(component: &'static str, result: &Result<String, String>) {
         Err(e) => {
             p.phase = InstallPhase::Failed;
             p.speed_bps = 0;
+            p.paused = false;
+            p.pausable = false;
             p.error = Some(e.clone());
             p.message = e.clone();
         }
@@ -129,11 +150,39 @@ pub fn claim_install(component: &'static str, message: &str) -> bool {
             return false;
         }
     }
+    pause_flag(component).store(false, std::sync::atomic::Ordering::SeqCst);
     let mut fresh = empty_progress(component);
     fresh.phase = InstallPhase::Resolving;
     fresh.message = message.to_string();
     map.insert(component, fresh);
     true
+}
+
+/// Pause an engine/Tailscale download while it is in the download phase.
+pub fn pause_install(component: &'static str) -> Option<InstallProgress> {
+    let p = progress(component)?;
+    if p.phase != InstallPhase::Downloading || !p.pausable || p.paused {
+        return None;
+    }
+    pause_flag(component).store(true, std::sync::atomic::Ordering::SeqCst);
+    update_progress(component, |p| {
+        p.paused = true;
+        p.speed_bps = 0;
+    });
+    progress(component)
+}
+
+/// Resume a paused engine/Tailscale download.
+pub fn resume_install(component: &'static str) -> Option<InstallProgress> {
+    let p = progress(component)?;
+    if !p.paused {
+        return None;
+    }
+    pause_flag(component).store(false, std::sync::atomic::Ordering::SeqCst);
+    update_progress(component, |p| {
+        p.paused = false;
+    });
+    progress(component)
 }
 
 /// Update the final message of a finished install (for example after the service was started).
@@ -160,7 +209,10 @@ async fn download_one(component: &'static str, url: &str, dest: &Path) -> Result
     update_progress(component, |p| {
         p.url = url.to_string();
         p.dest = dest.to_string_lossy().to_string();
+        p.pausable = true;
+        p.paused = false;
     });
+    let pause = pause_flag(component);
     if let Some(parent) = dest.parent() {
         let _ = tokio::fs::create_dir_all(parent).await;
     }
@@ -206,6 +258,8 @@ async fn download_one(component: &'static str, url: &str, dest: &Path) -> Result
                     p.total = Some(total);
                     p.percent = Some(100.0);
                     p.speed_bps = 0;
+                    p.pausable = false;
+                    p.paused = false;
                 });
                 return Ok(());
             }
@@ -247,7 +301,28 @@ async fn download_one(component: &'static str, url: &str, dest: &Path) -> Result
         let mut last_bytes = downloaded;
         let mut speed: f64 = 0.0;
         let mut stream_error: Option<String> = None;
+        let mut paused_logged = false;
         loop {
+            if pause.load(std::sync::atomic::Ordering::SeqCst) {
+                if !paused_logged {
+                    paused_logged = true;
+                    last_tick = Instant::now();
+                    last_bytes = downloaded;
+                    update_progress(component, |p| {
+                        p.paused = true;
+                        p.speed_bps = 0;
+                    });
+                }
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                continue;
+            } else if paused_logged {
+                paused_logged = false;
+                last_tick = Instant::now();
+                last_bytes = downloaded;
+                update_progress(component, |p| {
+                    p.paused = false;
+                });
+            }
             let next = tokio::time::timeout(Duration::from_secs(30), stream.next()).await;
             let part_chunk = match next {
                 Ok(Some(Ok(bytes))) => bytes,
@@ -306,6 +381,8 @@ async fn download_one(component: &'static str, url: &str, dest: &Path) -> Result
             p.total = Some(total.unwrap_or(downloaded));
             p.percent = Some(100.0);
             p.speed_bps = 0;
+            p.pausable = false;
+            p.paused = false;
         });
         return Ok(());
     }
@@ -436,6 +513,8 @@ async fn monitor_strata_windows_download(started: SystemTime) {
             p.dest = zip.to_string_lossy().to_string();
             p.downloaded = downloaded;
             p.total = total;
+            p.pausable = false;
+            p.paused = false;
             if finished {
                 p.phase = InstallPhase::Installing;
                 p.message = "正在校验并安装 Strata".into();
@@ -565,6 +644,8 @@ fn update_message(component: &'static str, prefix: &str, line: &str) {
         p.phase = InstallPhase::Installing;
         p.message = format!("{prefix}：{short}");
         p.speed_bps = 0;
+        p.pausable = false;
+        p.paused = false;
     });
 }
 
