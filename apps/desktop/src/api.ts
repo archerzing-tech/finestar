@@ -28,6 +28,31 @@ export interface UpdatesInfo {
   tailscale: VersionInfo;
 }
 
+export interface AppUpdateInfo {
+  current_version: string;
+  latest_version: string | null;
+  available: boolean;
+  notes: string | null;
+  asset_name: string | null;
+  asset_size: number | null;
+  asset_url: string | null;
+  checked_at: string;
+  error: string | null;
+}
+
+export async function checkAppUpdate(): Promise<AppUpdateInfo | null> {
+  try {
+    const res = await request<{ ok: boolean; data?: AppUpdateInfo }>('/api/app/update');
+    return res.ok && res.data ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function applyAppUpdate(): Promise<{ ok: boolean; error?: string; version?: string }> {
+  return postAction('/api/app/update/apply');
+}
+
 export interface ConnectInfo {
   base_url: string;
   root_url: string;

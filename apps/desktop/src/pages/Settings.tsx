@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
 import {
+  applyAppUpdate,
+  checkAppUpdate,
   fetchAccel,
   fetchConfig,
   fetchEngines,
@@ -19,6 +21,7 @@ import {
   showApiKey,
   type AccelInfo,
   type AppConfig,
+  type AppUpdateInfo,
   type EngineProbe,
   type StrataProbe,
   type TailscaleStatus,
@@ -56,6 +59,10 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   const [busy, setBusy] = useState(false);
   const [updates, setUpdates] = useState<UpdatesInfo | null>(null);
   const [accel, setAccel] = useState<AccelInfo | null>(null);
+  const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState('');
   const tsProgress = useInstallProgressMap();
   const strataProgress = tsProgress;
   const installingTs = isInstallActive(tsProgress.tailscale);
@@ -81,7 +88,37 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
     fetchEngines().then((list) => list && setEngines(list));
     fetchTailscale().then(setTs);
     fetchUpdates().then(setUpdates);
+    checkAppUpdate().then(setAppUpdate);
   }, [demo]);
+
+  const checkUpdate = async () => {
+    if (demo) return;
+    setCheckingUpdate(true);
+    setUpdateStatus('');
+    const info = await checkAppUpdate();
+    setAppUpdate(info);
+    setCheckingUpdate(false);
+  };
+
+  const installUpdate = async () => {
+    if (demo || installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateStatus(t('upd.staging'));
+    const res = await applyAppUpdate();
+    if (!res.ok) {
+      setInstallingUpdate(false);
+      setUpdateStatus(`${t('upd.failed')}${res.error ? `: ${res.error}` : ''}`);
+      onToast(`${t('upd.failed')}${res.error ? `: ${res.error}` : ''}`);
+      return;
+    }
+    setUpdateStatus(t('upd.restarting'));
+    window.setTimeout(() => {
+      const tauri = (window as unknown as { __TAURI__?: { window?: { getCurrentWindow?: () => { close: () => void } } } }).__TAURI__;
+      const win = tauri?.window?.getCurrentWindow?.();
+      if (win) win.close();
+      else window.close();
+    }, 600);
+  };
 
   useEffect(() => {
     if (demo) return;
@@ -803,6 +840,46 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
               </div>
               <div className="note" style={{ margin: '0 12px 8px', paddingTop: 6 }}>
                 {t('set.bootNote')}
+              </div>
+            </div>
+
+            <div className="advanced-section">
+              <div className="ph">
+                <h2>{t('upd.appTitle')}</h2>
+                <span className="en">APP UPDATE</span>
+                <div className="r">
+                  {appUpdate?.available && <span className="pill warn">{appUpdate.latest_version}</span>}
+                </div>
+              </div>
+              <div className="kv">
+                <span className="k">{t('upd.current')}</span>
+                <span className="v">FineStar {snapshot.version}</span>
+              </div>
+              <div className="kv">
+                <span className="k">{t('upd.latestVer')}</span>
+                <span className="v" style={{ color: appUpdate?.available ? '#E6BF6E' : appUpdate?.latest_version ? '#8FBF6A' : 'var(--ink-3)' }}>
+                  {appUpdate?.latest_version ?? '—'}
+                </span>
+              </div>
+              <div className="pb" style={{ padding: '6px 12px 10px' }}>
+                <div className="rowflex" style={{ flexWrap: 'wrap' }}>
+                  <button className="btn ghost" style={{ fontSize: 11, padding: '4px 9px' }} disabled={demo || checkingUpdate || installingUpdate} onClick={checkUpdate}>
+                    {checkingUpdate ? t('upd.checking') : t('upd.check')}
+                  </button>
+                  {appUpdate?.available && (
+                    <button className="btn amber" style={{ fontSize: 11, padding: '4px 9px' }} disabled={installingUpdate || checkingUpdate} onClick={installUpdate}>
+                      {installingUpdate ? t('upd.staging') : t('upd.install')}
+                    </button>
+                  )}
+                </div>
+                {updateStatus ? (
+                  <div className="small" style={{ marginTop: 6, color: updateStatus.startsWith(t('upd.failed')) ? '#E08A78' : 'var(--ink-2)' }}>{updateStatus}</div>
+                ) : appUpdate?.error ? (
+                  <div className="small" style={{ marginTop: 6, color: '#E08A78' }}>{appUpdate.error}</div>
+                ) : appUpdate && !appUpdate.available ? (
+                  <div className="small" style={{ marginTop: 6, color: '#8FBF6A' }}>{t('upd.upToDate')}</div>
+                ) : null}
+                {appUpdate?.available && <div className="small muted" style={{ marginTop: 6 }}>{t('upd.installNote')}</div>}
               </div>
             </div>
 

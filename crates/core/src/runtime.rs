@@ -307,6 +307,10 @@ impl AppRuntime {
         &self.downloads
     }
 
+    pub fn data_dir(&self) -> PathBuf {
+        self.paths.data_dir.clone()
+    }
+
     /// Folder where downloaded models are stored: the configured `models_dir`
     /// when set, otherwise the LocModel models folder when LocModel is installed.
     pub fn effective_models_dir(&self) -> Option<PathBuf> {

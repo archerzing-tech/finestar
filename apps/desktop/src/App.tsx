@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { translate, type I18nKey } from './i18n';
 import { demoSnapshot, type DemoMode } from './demo';
-import { fetchConfig, fetchSnapshot, postAction, saveConfig } from './api';
+import { checkAppUpdate, fetchConfig, fetchSnapshot, postAction, saveConfig } from './api';
 import { useInstallProgressMap } from './InstallProgress';
 import DownloadCenter from './DownloadCenter';
 import Overview from './pages/Overview';
@@ -149,6 +149,18 @@ export default function App() {
     window.clearTimeout((window as unknown as { __toastT?: number }).__toastT);
     (window as unknown as { __toastT?: number }).__toastT = window.setTimeout(() => setToast(''), 2800);
   };
+
+  const updateCheckedRef = useRef(false);
+  useEffect(() => {
+    if (real !== true || updateCheckedRef.current) return;
+    updateCheckedRef.current = true;
+    checkAppUpdate().then((info) => {
+      if (info?.available && info.latest_version) {
+        showToast(translate(lang, 'upd.appAvailable', { latest: info.latest_version }));
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [real]);
 
   useEffect(() => {
     if (!startPending || real !== true) return;

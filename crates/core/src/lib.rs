@@ -22,5 +22,6 @@ pub mod routes;
 pub mod service;
 pub mod strata_catalog;
 pub mod telemetry;
+pub mod updater;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");

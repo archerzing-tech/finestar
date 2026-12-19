@@ -90,6 +90,8 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/dialog/file", post(dialog_file))
         .route("/api/accel", get(accel))
         .route("/api/updates", get(updates))
+        .route("/api/app/update", get(app_update))
+        .route("/api/app/update/apply", post(app_update_apply))
         .route("/api/connect", get(connect))
         .fallback(static_file)
         .layer(axum::middleware::from_fn(cors))
@@ -532,6 +534,32 @@ async fn updates(State(ctx): State<Ctx>) -> Json<Value> {
         tailscale: crate::install::component_update(ts_current, latest_tailscale),
     };
     Json(json!({ "ok": true, "data": info }))
+}
+
+async fn app_update(State(ctx): State<Ctx>) -> Json<Value> {
+    let mirror = ctx.rt.config().github_mirror;
+    let info = crate::updater::check(&mirror).await;
+    Json(json!({ "ok": true, "data": info }))
+}
+
+async fn app_update_apply(State(ctx): State<Ctx>) -> Json<Value> {
+    let mirror = ctx.rt.config().github_mirror;
+    let info = crate::updater::check(&mirror).await;
+    if !info.available {
+        return Json(json!({ "ok": false, "error": info.error.unwrap_or_else(|| "已是最新版本".into()) }));
+    }
+    let staged = match crate::updater::stage(&info, &ctx.rt.data_dir(), &mirror).await {
+        Ok(p) => p,
+        Err(e) => return Json(json!({ "ok": false, "error": e })),
+    };
+    let install_dir = match crate::updater::install_dir() {
+        Ok(p) => p,
+        Err(e) => return Json(json!({ "ok": false, "error": e })),
+    };
+    match crate::updater::spawn_apply(&install_dir, &staged) {
+        Ok(()) => Json(json!({ "ok": true, "restart": true, "version": info.latest_version })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
 }
 
 async fn connect(State(ctx): State<Ctx>) -> Json<Value> {
