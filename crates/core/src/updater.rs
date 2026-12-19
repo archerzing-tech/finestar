@@ -265,45 +265,92 @@ pub async fn check(github_mirror: &str) -> UpdateInfo {
 
 async fn download_asset(url: &str, mirror: &str, dest: &Path, known_total: Option<u64>) -> Result<(), String> {
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(600))
         .connect_timeout(Duration::from_secs(8))
         .user_agent("FineStar-Updater")
         .build()
         .map_err(|e| format!("无法创建下载客户端：{e}"))?;
+    let candidates = github_url_candidates(url, mirror);
+    if candidates.is_empty() {
+        return Err("没有可用的下载地址".into());
+    }
+    let mut downloaded: u64 = 0;
+    let mut total = known_total;
     let mut last_error = String::new();
-    for candidate in github_url_candidates(url, mirror) {
-        match client.get(&candidate).send().await {
-            Ok(resp) if resp.status().is_success() => {
-                let total = resp.content_length().or(known_total);
-                let mut file = std::fs::File::create(dest).map_err(|e| format!("写入安装包失败：{e}"))?;
-                let mut stream = resp.bytes_stream();
-                let mut downloaded: u64 = 0;
-                set_progress("downloading", 0, total, None);
-                let mut stream_error: Option<String> = None;
-                while let Some(chunk) = stream.next().await {
-                    match chunk {
-                        Ok(chunk) => {
-                            if let Err(e) = file.write_all(&chunk) {
-                                return Err(format!("写入安装包失败：{e}"));
-                            }
-                            downloaded += chunk.len() as u64;
-                            set_progress("downloading", downloaded, total, None);
-                        }
-                        Err(e) => {
-                            stream_error = Some(e.to_string());
-                            break;
-                        }
-                    }
-                }
-                if stream_error.is_none() {
-                    return Ok(());
-                }
-                // Connection dropped mid-download: try the next mirror candidate.
-                last_error = format!("读取安装包失败：{}", stream_error.unwrap_or_default());
-            }
-            Ok(resp) => last_error = format!("HTTP {}", resp.status().as_u16()),
-            Err(e) => last_error = e.to_string(),
+    set_progress("downloading", 0, total, None);
+    // Retry across mirror candidates. A dropped or stalled stream keeps the
+    // bytes already on disk and resumes with a Range request on the next try.
+    for attempt in 0..8usize {
+        let candidate = &candidates[attempt % candidates.len()];
+        let mut req = client.get(candidate);
+        if downloaded > 0 {
+            req = req.header(reqwest::header::RANGE, format!("bytes={downloaded}-"));
         }
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                last_error = e.to_string();
+                continue;
+            }
+        };
+        let status = resp.status().as_u16();
+        if status != 200 && status != 206 {
+            last_error = format!("HTTP {status}");
+            continue;
+        }
+        if status == 200 && downloaded > 0 {
+            // Server ignored the Range header; start over.
+            downloaded = 0;
+        }
+        if status == 200 {
+            total = resp.content_length().or(known_total);
+        } else if let Some(len) = resp.content_length() {
+            total = Some(downloaded + len);
+        }
+        let append = status == 206;
+        let mut file = match std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(append)
+            .truncate(!append)
+            .open(dest)
+        {
+            Ok(f) => f,
+            Err(e) => return Err(format!("写入安装包失败：{e}")),
+        };
+        let mut stream = resp.bytes_stream();
+        let mut interrupted = false;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(25), stream.next()).await {
+                Ok(Some(Ok(chunk))) => {
+                    if let Err(e) = file.write_all(&chunk) {
+                        return Err(format!("写入安装包失败：{e}"));
+                    }
+                    downloaded += chunk.len() as u64;
+                    set_progress("downloading", downloaded, total, None);
+                }
+                Ok(Some(Err(e))) => {
+                    last_error = format!("读取安装包失败：{e}");
+                    interrupted = true;
+                    break;
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    last_error = "下载超时".into();
+                    interrupted = true;
+                    break;
+                }
+            }
+        }
+        if !interrupted {
+            if let Some(expected) = known_total {
+                if downloaded < expected {
+                    last_error = format!("下载不完整：{downloaded}/{expected}");
+                    continue;
+                }
+            }
+            return Ok(());
+        }
+        set_progress("downloading", downloaded, total, None);
     }
     Err(format!("下载安装包失败：{last_error}"))
 }
