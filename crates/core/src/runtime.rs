@@ -59,10 +59,10 @@ pub struct ResourcesView {
 pub struct RemoteView {
     pub enabled: bool,
     pub state: String,
-    /// Active transport when `state == "on"`: "serve" (Mode A) or "direct" (Mode B).
+    /// Active transport when `state == "on"`: always "direct" (listener on the 100.x address).
     pub mode: Option<String>,
     pub detail: Option<String>,
-    /// Why Serve was skipped and direct tailnet entry was used instead.
+    /// Legacy field kept for API compatibility; direct mode does not set it.
     pub fallback_reason: Option<String>,
 }
 
@@ -501,81 +501,20 @@ impl AppRuntime {
         });
     }
 
-    /// Publish the remote entry, preferring Mode A (Tailscale Serve) and
-    /// falling back to Mode B (tailnet-direct listener on the 100.x address).
+    /// Publish the remote entry as a direct tailnet listener on the 100.x
+    /// address. Tailscale Serve is not used, so no admin-console setup is needed.
     async fn publish_remote(
         &self,
         cfg: &AppConfig,
         status: &TailscaleStatus,
     ) -> (Option<oneshot::Sender<()>>, RemoteView, Option<String>) {
-        let ts = TailscaleProvider::new(cfg.tailscale_bin.clone());
-        let serve_error: Option<String>;
-
-        // Mode A: Serve forwards to the loopback remote ingress.
-        match tokio::net::TcpListener::bind(cfg.remote_ingress_addr()).await {
-            Ok(listener) => {
-                let remote_gw = self.gateway_state("tailnet", cfg);
-                let (tx, rx) = oneshot::channel::<()>();
-                tokio::spawn(async move {
-                    let _ = axum::serve(listener, gateway_router(remote_gw))
-                        .with_graceful_shutdown(async move {
-                            let _ = rx.await;
-                        })
-                        .await;
-                });
-                match ts.serve_on(cfg.serve_port, cfg.remote_ingress_port).await {
-                    Ok(()) => match status.dns_name.clone() {
-                        Some(dns) => {
-                            self.logs.log(
-                                "INFO",
-                                "tailscale",
-                                "TS_SERVE_ON",
-                                format!(
-                                    "port={} ingress={}",
-                                    cfg.serve_port, cfg.remote_ingress_port
-                                ),
-                            );
-                            return (
-                                Some(tx),
-                                RemoteView {
-                                    enabled: true,
-                                    state: "on".into(),
-                                    mode: Some("serve".into()),
-                                    detail: Some(format!("Serve · 端口 {}", cfg.serve_port)),
-                                    fallback_reason: None,
-                                },
-                                Some(format!("https://{}:{}/v1", dns, cfg.serve_port)),
-                            );
-                        }
-                        None => {
-                            let _ = tx.send(());
-                            let msg = "无法读取 Tailscale 设备名".to_string();
-                            self.logs.log("ERROR", "tailscale", "TS_SERVE_FAILED", msg.clone());
-                            serve_error = Some(msg);
-                        }
-                    },
-                    Err(e) => {
-                        let _ = tx.send(());
-                        self.logs.log("ERROR", "tailscale", "TS_SERVE_FAILED", e.clone());
-                        serve_error = Some(e);
-                    }
-                }
-            }
-            Err(e) => {
-                let msg = format!("无法监听远程入口端口 {}：{e}", cfg.remote_ingress_port);
-                self.logs.log("ERROR", "tailscale", "TS_INGRESS_BIND_FAILED", msg.clone());
-                serve_error = Some(msg);
-            }
-        }
-
-        // Mode B: bind only the Tailscale IPv4 (never 0.0.0.0).
+        // Bind only the Tailscale IPv4 (never 0.0.0.0).
         let Some(ip) = status
             .ipv4
             .as_deref()
             .and_then(|s| s.parse::<std::net::Ipv4Addr>().ok())
         else {
-            let reason = serve_error.unwrap_or_else(|| "Tailscale 未分配私网 IPv4 地址".into());
-            let detail = format!("Serve 与 Tailnet 直连均不可用：{reason}");
+            let detail = "Tailscale 未分配私网 IPv4 地址".to_string();
             self.logs.log("ERROR", "tailscale", "TS_DIRECT_FAILED", detail.clone());
             return (None, RemoteView::unavailable(true, detail, None), None);
         };
@@ -596,12 +535,7 @@ impl AppRuntime {
                     "INFO",
                     "tailscale",
                     "TS_DIRECT_ON",
-                    format!(
-                        "addr={} url={} serve_error={}",
-                        addr,
-                        url,
-                        serve_error.as_deref().unwrap_or("-")
-                    ),
+                    format!("addr={} url={}", addr, url),
                 );
                 let detail = format!("直连 · {}:{}", ip, cfg.remote_ingress_port);
                 (
@@ -611,17 +545,13 @@ impl AppRuntime {
                         state: "on".into(),
                         mode: Some("direct".into()),
                         detail: Some(detail),
-                        fallback_reason: serve_error,
+                        fallback_reason: None,
                     },
                     Some(url),
                 )
             }
             Err(e) => {
-                let serve_txt = serve_error
-                    .as_deref()
-                    .map(|r| format!("Serve 不可用：{r}；"))
-                    .unwrap_or_default();
-                let detail = format!("{serve_txt}无法监听 Tailscale 直连地址 {addr}：{e}");
+                let detail = format!("无法监听 Tailscale 直连地址 {addr}：{e}");
                 self.logs.log("ERROR", "tailscale", "TS_DIRECT_BIND_FAILED", detail.clone());
                 (None, RemoteView::unavailable(true, detail, None), None)
             }
@@ -1197,9 +1127,114 @@ impl AppRuntime {
         self.secrets.lock().unwrap_or_else(|e| e.into_inner()).api_key.clone()
     }
 
+    /// Ask the local model to explain the current problem in plain words.
+    /// Calls FineStar's own loopback gateway, so no extra setup is needed.
+    pub async fn diagnose(&self) -> Result<String, String> {
+        let state = self.machine.lock().unwrap_or_else(|e| e.into_inner()).state();
+        if state != ServiceState::Available {
+            return Err("模型服务未就绪，暂时无法使用本地模型诊断".into());
+        }
+        let cfg = self.config();
+        let snap = self.snapshot();
+        let mut ctx = String::new();
+        ctx.push_str(&format!("服务状态: {}\n", snap.state));
+        ctx.push_str(&format!("模型: {}\n", snap.model_name));
+        if let Some(e) = &snap.error {
+            ctx.push_str(&format!("最近错误: {e}\n"));
+        }
+        ctx.push_str(&format!(
+            "远程状态: {} ({})\n",
+            snap.remote.state,
+            snap.remote.detail.clone().unwrap_or_default()
+        ));
+        if let Some(url) = &snap.remote_base_url {
+            ctx.push_str(&format!("远程地址: {url}\n"));
+        }
+        if let Some(fw) = &snap.lan_firewall {
+            ctx.push_str(&format!("防火墙: blocked={} allowed={}\n", fw.blocked, fw.allowed));
+        }
+        ctx.push_str("最近日志:\n");
+        for row in self.logs.recent(30) {
+            let msg: String = row.message.chars().take(200).collect();
+            ctx.push_str(&format!("[{}] {} {} {}\n", row.level, row.component, row.event, msg));
+        }
+        let prompt = format!(
+            "你是 FineStar 的本地诊断助手。下面是一台电脑上 FineStar 的状态和日志。请用简短、直白的中文说明最可能的原因，并给出用户可执行的下一步（最多 3 条）。不要编造未出现的信息。\n\n{ctx}"
+        );
+        let url = format!("{}/chat/completions", cfg.local_base_url());
+        let body = serde_json::json!({
+            "model": cfg.model_name,
+            "messages": [{ "role": "user", "content": prompt }],
+            "max_tokens": 350,
+            "temperature": 0.2,
+            "stream": false
+        });
+        let mut req = self
+            .http
+            .post(&url)
+            .timeout(Duration::from_secs(90))
+            .header("content-type", "application/json")
+            .body(body.to_string());
+        if let Some(key) = self.raw_api_key().filter(|k| !k.trim().is_empty()) {
+            req = req.bearer_auth(key);
+        }
+        let resp = req.send().await.map_err(|e| format!("本地模型调用失败：{e}"))?;
+        let status = resp.status();
+        let bytes = resp.bytes().await.map_err(|e| format!("本地模型响应读取失败：{e}"))?;
+        let value: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|e| format!("本地模型响应无法解析：{e}"))?;
+        if !status.is_success() {
+            let detail = value
+                .get("error")
+                .and_then(|e| e.get("message").and_then(|m| m.as_str()).or_else(|| e.as_str()))
+                .unwrap_or("模型返回错误");
+            return Err(format!("本地模型调用失败：{detail}"));
+        }
+        let advice = value
+            .pointer("/choices/0/message/content")
+            .and_then(|c| c.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "本地模型没有给出诊断结果".to_string())?;
+        self.logs.log("INFO", "app", "DIAGNOSE_OK", "本地模型已完成诊断".to_string());
+        Ok(advice)
+    }
+
+    /// Windows firewall diagnosis for the remote ingress port (100.x listener).
+    pub async fn remote_firewall(&self) -> Option<LanFirewall> {
+        let cfg = self.config();
+        let exe = std::env::current_exe().ok();
+        diagnose_lan_firewall(exe, cfg.remote_ingress_port, None).await
+    }
+
+    /// Ask the OS for admin rights once and allow inbound traffic on the remote
+    /// ingress port. The rule is derived only from the current exe and port.
+    pub async fn fix_remote_firewall(&self) -> Result<(), String> {
+        let _guard = self.fix_lock.lock().await;
+        let cfg = self.config();
+        let exe = std::env::current_exe().map_err(|e| format!("无法定位当前程序：{e}"))?;
+        if let Err(e) = apply_lan_firewall_fix(&exe, cfg.remote_ingress_port).await {
+            self.logs.log("WARN", "app", "REMOTE_FIREWALL_FIX_FAILED", e.clone());
+            return Err(e);
+        }
+        self.logs.log(
+            "INFO",
+            "app",
+            "REMOTE_FIREWALL_FIXED",
+            format!("port={}", cfg.remote_ingress_port),
+        );
+        Ok(())
+    }
+
     pub async fn tailscale_status(&self) -> TailscaleStatus {
         let cfg = self.config();
         TailscaleProvider::new(cfg.tailscale_bin).status().await
+    }
+
+    pub async fn open_tailscale_login(&self) -> Result<bool, String> {
+        let cfg = self.config();
+        let ts = TailscaleProvider::new(cfg.tailscale_bin);
+        Ok(ts.open_login().await)
     }
 
     pub async fn start_tailscale(&self) -> Result<TailscaleStatus, String> {

@@ -66,7 +66,11 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/requests", get(requests))
         .route("/api/tailscale", get(tailscale))
         .route("/api/tailscale/start", post(start_tailscale))
+        .route("/api/tailscale/open-login", post(open_tailscale_login))
         .route("/api/tailscale/install", post(install_tailscale))
+        .route("/api/diagnose", post(diagnose))
+        .route("/api/remote/firewall", get(remote_firewall))
+        .route("/api/remote/firewall/fix", post(fix_remote_firewall))
         .route("/api/strata/install", post(install_strata))
         .route("/api/engines", get(engines))
         .route("/api/engines/install", post(install_engine))
@@ -83,6 +87,7 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/models/download/cancel", post(model_download_cancel))
         .route("/api/downloads", get(downloads_list))
         .route("/api/dialog/folder", post(dialog_folder))
+        .route("/api/dialog/file", post(dialog_file))
         .route("/api/accel", get(accel))
         .route("/api/updates", get(updates))
         .route("/api/connect", get(connect))
@@ -135,6 +140,17 @@ async fn stop(State(ctx): State<Ctx>) -> Json<Value> {
     match ctx.rt.stop_service().await {
         Ok(_) => Json(json!({ "ok": true, "data": snapshot_value(&ctx.rt) })),
         Err(e) => Json(json!({ "ok": false, "error": e, "data": snapshot_value(&ctx.rt) })),
+    }
+}
+
+async fn remote_firewall(State(ctx): State<Ctx>) -> Json<Value> {
+    Json(json!({ "ok": true, "data": ctx.rt.remote_firewall().await }))
+}
+
+async fn fix_remote_firewall(State(ctx): State<Ctx>) -> Json<Value> {
+    match ctx.rt.fix_remote_firewall().await {
+        Ok(()) => Json(json!({ "ok": true, "data": ctx.rt.remote_firewall().await })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
     }
 }
 
@@ -218,6 +234,13 @@ async fn tailscale(State(ctx): State<Ctx>) -> Json<Value> {
     Json(json!({ "ok": true, "data": ctx.rt.tailscale_status().await }))
 }
 
+async fn open_tailscale_login(State(ctx): State<Ctx>) -> Json<Value> {
+    match ctx.rt.open_tailscale_login().await {
+        Ok(opened) => Json(json!({ "ok": true, "data": { "opened": opened } })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
 async fn start_tailscale(State(ctx): State<Ctx>) -> Json<Value> {
     match ctx.rt.start_tailscale().await {
         Ok(st) => Json(json!({ "ok": true, "data": st })),
@@ -225,15 +248,25 @@ async fn start_tailscale(State(ctx): State<Ctx>) -> Json<Value> {
     }
 }
 
-async fn install_tailscale() -> Json<Value> {
+async fn diagnose(State(ctx): State<Ctx>) -> Json<Value> {
+    match ctx.rt.diagnose().await {
+        Ok(advice) => Json(json!({ "ok": true, "data": { "advice": advice } })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn install_tailscale(State(ctx): State<Ctx>) -> Json<Value> {
     let started = crate::install::claim_install(
         crate::install::COMPONENT_TAILSCALE,
         "获取 Tailscale 最新版本",
     );
     if started {
+        let cfg = ctx.rt.config();
+        let mirror = cfg.tailscale_mirror.clone();
+        let local = cfg.tailscale_installer.clone();
         // Run detached from the HTTP request so switching pages or dropping the request cannot cancel it.
         tokio::spawn(async move {
-            let _ = crate::install::install_tailscale().await;
+            let _ = crate::install::install_tailscale(&mirror, &local).await;
         });
     }
     Json(json!({ "ok": true, "started": started, "running": true }))
@@ -372,6 +405,14 @@ async fn downloads_list(State(ctx): State<Ctx>) -> Json<Value> {
 async fn dialog_folder(State(_ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
     let initial = body.get("initial").and_then(Value::as_str);
     match crate::dialog::pick_folder(initial).await {
+        Ok(path) => Json(json!({ "ok": true, "data": { "path": path } })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn dialog_file(State(_ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let initial = body.get("initial").and_then(Value::as_str);
+    match crate::dialog::pick_file(initial).await {
         Ok(path) => Json(json!({ "ok": true, "data": { "path": path } })),
         Err(e) => Json(json!({ "ok": false, "error": e })),
     }

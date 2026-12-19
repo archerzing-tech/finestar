@@ -660,11 +660,72 @@ fn failure_text(out: &Output) -> String {
     format!("：{short}")
 }
 
-pub async fn install_tailscale() -> Result<String, String> {
+/// Candidate URLs for a Tailscale package: the user's mirror first (when set), then the official site.
+fn tailscale_url_candidates(official_url: &str, mirror: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let m = mirror.trim().trim_end_matches('/');
+    if !m.is_empty() && (m.starts_with("http://") || m.starts_with("https://")) {
+        if let Some(path) = official_url.strip_prefix("https://pkgs.tailscale.com") {
+            out.push(format!("{m}{path}"));
+        }
+    }
+    out.push(official_url.to_string());
+    out
+}
+
+/// Reject an HTML error page saved as an installer file.
+fn validate_installer_file(path: &Path) -> Result<(), String> {
+    let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if len < 64 * 1024 {
+        return Err(format!("安装包文件过小（{len} 字节），可能下载失败"));
+    }
+    let mut head = [0u8; 64];
+    let n = std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+        .unwrap_or(0);
+    let text = String::from_utf8_lossy(&head[..n]).trim_start().to_ascii_lowercase();
+    if text.starts_with("<!doctype") || text.starts_with("<html") || text.starts_with("<?xml") {
+        return Err("下载到的是网页而不是安装包".into());
+    }
+    Ok(())
+}
+
+/// Download a Tailscale installer, trying the configured mirror then the official site.
+async fn download_tailscale_package(
+    official_url: &str,
+    mirror: &str,
+    dest: &Path,
+) -> Result<(), String> {
+    let candidates = tailscale_url_candidates(official_url, mirror);
+    let mut errors = Vec::new();
+    for candidate in &candidates {
+        match download_one(COMPONENT_TAILSCALE, candidate, dest).await {
+            Ok(()) => match validate_installer_file(dest) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    let _ = std::fs::remove_file(dest);
+                    let _ = std::fs::remove_file(part_of(dest));
+                    errors.push(format!("{candidate}：{e}"));
+                }
+            },
+            Err(e) => {
+                let _ = std::fs::remove_file(part_of(dest));
+                errors.push(format!("{candidate}：{e}"));
+            }
+        }
+    }
+    Err(if errors.is_empty() {
+        "Tailscale 安装包下载失败".into()
+    } else {
+        format!("Tailscale 安装包下载失败：{}", errors.join("；"))
+    })
+}
+
+pub async fn install_tailscale(mirror: &str, local_installer: &str) -> Result<String, String> {
     let result = if cfg!(target_os = "macos") {
-        install_tailscale_macos().await
+        install_tailscale_macos(mirror, local_installer).await
     } else if cfg!(target_os = "windows") {
-        install_tailscale_windows().await
+        install_tailscale_windows(mirror, local_installer).await
     } else if cfg!(target_os = "linux") {
         install_tailscale_linux().await
     } else {
@@ -674,9 +735,20 @@ pub async fn install_tailscale() -> Result<String, String> {
     result
 }
 
-async fn install_tailscale_macos() -> Result<String, String> {
-    let pkg = std::env::temp_dir().join("finestar-tailscale.pkg");
-    download(COMPONENT_TAILSCALE, TAILSCALE_MAC_PKG, &pkg).await?;
+async fn install_tailscale_macos(mirror: &str, local_installer: &str) -> Result<String, String> {
+    begin(COMPONENT_TAILSCALE, InstallPhase::Resolving, "准备 Tailscale 安装包");
+    let local = local_installer.trim();
+    let (pkg, downloaded) = if !local.is_empty() {
+        let p = PathBuf::from(local);
+        if !p.is_file() {
+            return Err(format!("指定的本地安装包不存在：{}", p.display()));
+        }
+        (p, false)
+    } else {
+        let pkg = std::env::temp_dir().join("finestar-tailscale.pkg");
+        download_tailscale_package(TAILSCALE_MAC_PKG, mirror, &pkg).await?;
+        (pkg, true)
+    };
     update_progress(COMPONENT_TAILSCALE, |p| {
         p.phase = InstallPhase::Installing;
         p.message = "正在安装 Tailscale".into();
@@ -691,7 +763,9 @@ async fn install_tailscale_macos() -> Result<String, String> {
         path
     );
     let out = run_command("osascript", &["-e", &script], 900).await;
-    let _ = std::fs::remove_file(&pkg);
+    if downloaded {
+        let _ = std::fs::remove_file(&pkg);
+    }
     let out = out?;
     if !out.status.success() {
         return Err(format!("Tailscale 安装失败{}", failure_text(&out)));
@@ -705,50 +779,84 @@ async fn install_tailscale_macos() -> Result<String, String> {
     Ok("Tailscale 已安装并启动，请在 Tailscale 中登录".into())
 }
 
-async fn install_tailscale_windows() -> Result<String, String> {
-    begin(COMPONENT_TAILSCALE, InstallPhase::Resolving, "获取 Tailscale 最新版本");
+/// Look up the latest Windows version: official HEAD first, then the configured mirror, then the JSON index.
+async fn tailscale_windows_version(mirror: &str) -> Option<String> {
     let client = reqwest::Client::builder()
         .user_agent("FineStar/0.1")
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(15))
         .build()
-        .map_err(|e| format!("初始化下载失败：{e}"))?;
-    let mut ver = String::new();
-    match client.head(TAILSCALE_WIN_LATEST).send().await {
-        Ok(resp) if resp.status().is_success() => {
-            let final_url = resp.url().as_str().to_string();
-            let file = final_url.rsplit('/').next().unwrap_or("");
-            if let Some(found) = extract_version(file) {
-                ver = found;
-            }
-        }
-        _ => {}
+        .ok()?;
+    // A mirror may expose the versioned files but not the redirect, so official HEAD and JSON come first.
+    let mut probes = vec![TAILSCALE_WIN_LATEST.to_string()];
+    let m = mirror.trim().trim_end_matches('/');
+    if !m.is_empty() && (m.starts_with("http://") || m.starts_with("https://")) {
+        probes.push(format!("{m}/stable/tailscale-setup-latest.exe"));
     }
-    if ver.is_empty() {
-        ver = latest_tailscale_version()
+    for probe in probes {
+        match client.head(&probe).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                let final_url = resp.url().as_str().to_string();
+                let file = final_url.rsplit('/').next().unwrap_or("");
+                if let Some(found) = extract_version(file) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    latest_tailscale_version().await
+}
+
+async fn install_tailscale_windows(mirror: &str, local_installer: &str) -> Result<String, String> {
+    begin(COMPONENT_TAILSCALE, InstallPhase::Resolving, "获取 Tailscale 最新版本");
+    let local = local_installer.trim();
+    let (dest, downloaded) = if !local.is_empty() {
+        let p = PathBuf::from(local);
+        if !p.is_file() {
+            return Err(format!("指定的本地安装包不存在：{}", p.display()));
+        }
+        (p, false)
+    } else {
+        let ver = tailscale_windows_version(mirror)
             .await
             .ok_or_else(|| "无法获取 Tailscale 版本".to_string())?;
-    }
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "amd64",
-        "aarch64" => "arm64",
-        "x86" => "x86",
-        _ => "amd64",
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "amd64",
+            "aarch64" => "arm64",
+            "x86" => "x86",
+            _ => "amd64",
+        };
+        let url = format!("https://pkgs.tailscale.com/stable/tailscale-setup-{ver}-{arch}.msi");
+        let dest = std::env::temp_dir().join(format!("finestar-tailscale-{ver}-{arch}.msi"));
+        download_tailscale_package(&url, mirror, &dest).await?;
+        (dest, true)
     };
-    let url = format!("https://pkgs.tailscale.com/stable/tailscale-setup-{ver}-{arch}.msi");
-    let dest = std::env::temp_dir().join(format!("finestar-tailscale-{ver}.msi"));
-    download(COMPONENT_TAILSCALE, &url, &dest).await?;
     update_progress(COMPONENT_TAILSCALE, |p| {
         p.phase = InstallPhase::Installing;
         p.message = "正在安装 Tailscale".into();
         p.speed_bps = 0;
     });
-    let ps = format!(
-        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $p = Start-Process -FilePath msiexec.exe -ArgumentList '/i \"{}\" /qn /norestart' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
-        dest.display()
-    );
+    let is_exe = dest
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("exe"))
+        .unwrap_or(false);
+    let ps = if is_exe {
+        format!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $p = Start-Process -FilePath \"{}\" -ArgumentList '/S' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
+            dest.display()
+        )
+    } else {
+        format!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $p = Start-Process -FilePath msiexec.exe -ArgumentList '/i \"{}\" /qn /norestart' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
+            dest.display()
+        )
+    };
     let out = run_command("powershell", &["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps], 900).await;
-    let _ = std::fs::remove_file(&dest);
+    if downloaded {
+        let _ = std::fs::remove_file(&dest);
+    }
     let out = out?;
     let code = out.status.code().unwrap_or(-1);
     if code != 0 && code != 3010 {

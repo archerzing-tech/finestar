@@ -12,6 +12,9 @@ pub struct TailscaleStatus {
     pub ipv4: Option<String>,
     pub version: Option<String>,
     pub detail: Option<String>,
+    /// Login URL when the client is installed and running but not signed in.
+    #[serde(default)]
+    pub auth_url: Option<String>,
 }
 
 impl TailscaleStatus {
@@ -34,6 +37,32 @@ fn spawn_up(bin: &str) -> Result<(), String> {
     cmd.spawn()
         .map(|_| ())
         .map_err(|e| format!("无法执行 {bin} up：{e}"))
+}
+
+/// Open a URL in the user's default browser. Best effort; errors are ignored.
+fn open_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = std::process::Command::new("rundll32");
+        cmd.args(["url.dll,FileProtocolHandler", url])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        crate::process::std_no_window(&mut cmd);
+        let _ = cmd.spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        let _ = url;
+    }
 }
 
 fn resolve_bin(bin: &str) -> String {
@@ -140,6 +169,11 @@ impl TailscaleProvider {
                 .and_then(Value::as_str)
                 .and_then(crate::install::extract_version),
         };
+        let auth_url = parsed
+            .get("AuthURL")
+            .and_then(Value::as_str)
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty());
         let ipv4 = parsed
             .get("Self")
             .and_then(|s| s.get("TailscaleIPs"))
@@ -154,24 +188,44 @@ impl TailscaleProvider {
             ipv4,
             version,
             detail: if running { None } else { Some(format!("Tailscale 状态：{}", if backend.is_empty() { "Unknown" } else { backend })) },
+            auth_url,
+        }
+    }
+
+    /// Open the current login URL in the default browser when one exists.
+    pub async fn open_login(&self) -> bool {
+        let status = self.status().await;
+        if let Some(url) = status.auth_url.as_deref() {
+            open_browser(url);
+            true
+        } else {
+            false
         }
     }
 
     /// Start Tailscale on the host and trigger login if needed.
     pub async fn start(&self) -> Result<TailscaleStatus, String> {
-        self.start_host().await?;
+        let native_ui = self.start_host().await?;
         let mut last = self.status().await;
         for _ in 0..12 {
-            if last.ready() || last.running {
+            if last.ready() || last.running || last.auth_url.is_some() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
             last = self.status().await;
         }
+        // Not signed in yet: open the login page in the browser, unless the
+        // native Tailscale app (Windows tray / macOS menu) already shows it.
+        if !last.ready() && !native_ui {
+            if let Some(url) = last.auth_url.as_deref() {
+                open_browser(url);
+            }
+        }
         Ok(last)
     }
 
-    async fn start_host(&self) -> Result<(), String> {
+    /// Returns true when the native Tailscale app was started and shows the login UI itself.
+    async fn start_host(&self) -> Result<bool, String> {
         #[cfg(windows)]
         {
             let bin = resolve_bin(&self.bin);
@@ -196,6 +250,7 @@ impl TailscaleProvider {
             } else {
                 std::path::PathBuf::from(r"C:\Program Files\Tailscale\tailscale-ipn.exe")
             };
+            let mut tray = false;
             if ipn.exists() {
                 let mut cmd = std::process::Command::new(&ipn);
                 cmd.stdin(std::process::Stdio::null())
@@ -203,24 +258,25 @@ impl TailscaleProvider {
                     .stderr(std::process::Stdio::null());
                 cmd.spawn()
                     .map_err(|e| format!("无法启动 Tailscale 托盘程序：{e}"))?;
+                tray = true;
             }
             let _ = spawn_up(&bin);
-            Ok(())
+            Ok(tray)
         }
         #[cfg(target_os = "macos")]
         {
             let out = self.run_program("open", &["-a", "Tailscale"], 15).await;
             if out.map(|o| o.status.success()).unwrap_or(false) {
-                return Ok(());
+                return Ok(true);
             }
             let _ = spawn_up(&resolve_bin(&self.bin));
-            Ok(())
+            Ok(false)
         }
         #[cfg(target_os = "linux")]
         {
             let _ = self.run_program("pkexec", &["systemctl", "start", "tailscaled"], 60).await;
             let _ = spawn_up(&resolve_bin(&self.bin));
-            Ok(())
+            Ok(false)
         }
         #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {

@@ -54,6 +54,14 @@ pub struct AppConfig {
     pub language: String,
     pub startup_timeout_secs: u64,
     pub tailscale_bin: String,
+    /// Optional mirror base URL that serves the same paths as https://pkgs.tailscale.com.
+    /// Empty means use the official site only. Used as a fallback when the official site fails or is slow.
+    #[serde(default)]
+    pub tailscale_mirror: String,
+    /// Optional local Tailscale installer file (.msi/.exe on Windows, .pkg on macOS).
+    /// When set, it is used instead of downloading an installer.
+    #[serde(default)]
+    pub tailscale_installer: String,
     #[serde(default)]
     pub autostart_app: bool,
     #[serde(default)]
@@ -114,6 +122,8 @@ impl Default for AppConfig {
             language: "zh".into(),
             startup_timeout_secs: 300,
             tailscale_bin: "tailscale".into(),
+            tailscale_mirror: String::new(),
+            tailscale_installer: String::new(),
             autostart_app: false,
             autostart_service: false,
             tune_before_start: false,
@@ -412,6 +422,14 @@ impl AppConfig {
         if self.tailscale_bin.trim().is_empty() {
             self.tailscale_bin = "tailscale".into();
         }
+        self.tailscale_mirror = self.tailscale_mirror.trim().trim_end_matches('/').to_string();
+        if !self.tailscale_mirror.is_empty()
+            && !self.tailscale_mirror.starts_with("http://")
+            && !self.tailscale_mirror.starts_with("https://")
+        {
+            self.tailscale_mirror.clear();
+        }
+        self.tailscale_installer = self.tailscale_installer.trim().to_string();
         if self.startup_timeout_secs == 0 || self.startup_timeout_secs == 15 {
             self.startup_timeout_secs = 300;
         }
