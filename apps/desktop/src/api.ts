@@ -8,6 +8,7 @@ export interface TailscaleStatus {
   ipv4: string | null;
   version: string | null;
   detail: string | null;
+  auth_url: string | null;
 }
 
 export interface StrataProbe {
@@ -72,6 +73,8 @@ export interface AppConfig {
   language: string;
   startup_timeout_secs: number;
   tailscale_bin: string;
+  tailscale_mirror: string;
+  tailscale_installer: string;
   autostart_app: boolean;
   autostart_service: boolean;
   tune_before_start: boolean;
@@ -315,9 +318,54 @@ export interface InstallStartResult {
   running?: boolean;
 }
 
+export async function openTailscaleLogin(): Promise<{ ok: boolean; opened?: boolean; error?: string }> {
+  try {
+    const res = await request<{ ok: boolean; data?: { opened: boolean }; error?: string }>('/api/tailscale/open-login', {
+      method: 'POST',
+      body: '{}',
+    });
+    return { ok: res.ok, opened: res.data?.opened, error: res.error };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
 export async function installTailscale(): Promise<InstallStartResult> {
   try {
     return await request<InstallStartResult>('/api/tailscale/install', { method: 'POST', body: '{}' });
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function fetchRemoteFirewall(): Promise<LanFirewall | null> {
+  try {
+    const res = await request<{ ok: boolean; data?: LanFirewall | null }>('/api/remote/firewall');
+    return res.ok && res.data ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fixRemoteFirewall(): Promise<{ ok: boolean; data?: LanFirewall | null; error?: string }> {
+  try {
+    const res = await request<{ ok: boolean; data?: LanFirewall | null; error?: string }>('/api/remote/firewall/fix', {
+      method: 'POST',
+      body: '{}',
+    });
+    return { ok: res.ok, data: res.data ?? null, error: res.error };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function diagnose(): Promise<{ ok: boolean; advice?: string; error?: string }> {
+  try {
+    const res = await request<{ ok: boolean; data?: { advice: string }; error?: string }>('/api/diagnose', {
+      method: 'POST',
+      body: '{}',
+    });
+    return { ok: res.ok, advice: res.data?.advice, error: res.error };
   } catch (e) {
     return { ok: false, error: String(e) };
   }
@@ -439,6 +487,18 @@ export async function cancelDownload(id: string) {
 export async function pickFolder(initial?: string): Promise<{ ok: boolean; path?: string | null; error?: string }> {
   try {
     const res = await request<{ ok: boolean; data?: { path: string | null }; error?: string }>('/api/dialog/folder', {
+      method: 'POST',
+      body: JSON.stringify({ initial: initial ?? '' }),
+    });
+    return { ok: res.ok, path: res.data?.path ?? null, error: res.error };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function pickFile(initial?: string): Promise<{ ok: boolean; path?: string | null; error?: string }> {
+  try {
+    const res = await request<{ ok: boolean; data?: { path: string | null }; error?: string }>('/api/dialog/file', {
       method: 'POST',
       body: JSON.stringify({ initial: initial ?? '' }),
     });

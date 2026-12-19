@@ -10,6 +10,7 @@ import {
   installEngine,
   installStrata as installStrataApi,
   installTailscale,
+  pickFile,
   pickFolder,
   postAction,
   rotateApiKey,
@@ -283,6 +284,17 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
     if (!cfg) return;
     const res = await pickFolder(cfg.models_dir || undefined);
     if (res.ok && res.path) update('models_dir', res.path);
+    else if (!res.ok && res.error) onToast(res.error);
+  };
+
+  const pickTsInstaller = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    if (!cfg) return;
+    const res = await pickFile(cfg.tailscale_installer || undefined);
+    if (res.ok && res.path) update('tailscale_installer', res.path);
     else if (!res.ok && res.error) onToast(res.error);
   };
 
@@ -734,9 +746,41 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                         </div>
                       )}
                     </div>
+                    <div className="field">
+                      <label>{t('set.tsMirror')}</label>
+                      <input
+                        type="text"
+                        value={cfg.tailscale_mirror}
+                        onChange={(e) => update('tailscale_mirror', e.target.value)}
+                        placeholder="https://mirror.example.com/tailscale"
+                      />
+                      <span className="hint">{t('set.tsMirrorHint')}</span>
+                    </div>
+                    <div className="field">
+                      <label>{t('set.tsInstaller')}</label>
+                      <div className="rowflex" style={{ alignItems: 'stretch', flexWrap: 'nowrap' }}>
+                        <input
+                          type="text"
+                          value={cfg.tailscale_installer}
+                          onChange={(e) => update('tailscale_installer', e.target.value)}
+                          placeholder={t('set.tsInstallerPlaceholder')}
+                          style={{ flex: 1, minWidth: 0 }}
+                        />
+                        <button className="btn ghost" type="button" onClick={pickTsInstaller} style={{ flex: 'none', fontSize: 11, padding: '4px 10px' }}>
+                          {t('set.browse')}
+                        </button>
+                        {cfg.tailscale_installer && (
+                          <button className="btn ghost" type="button" onClick={() => update('tailscale_installer', '')} style={{ flex: 'none', fontSize: 11, padding: '4px 10px' }}>
+                            {t('set.reset')}
+                          </button>
+                        )}
+                      </div>
+                      <span className="hint">{t('set.tsInstallerHint')}</span>
+                    </div>
                   </div>
                   <div className="formactions">
                     <span className="small muted">{t('set.accelNote')}</span>
+                    <button className="btn amber" disabled={saving} onClick={save}>{saving ? t('c.saving') : t('set.save')}</button>
                   </div>
                 </>
               ) : (
