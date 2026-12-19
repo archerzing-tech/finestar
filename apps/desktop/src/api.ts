@@ -49,8 +49,24 @@ export async function checkAppUpdate(): Promise<AppUpdateInfo | null> {
   }
 }
 
-export async function applyAppUpdate(): Promise<{ ok: boolean; error?: string; version?: string }> {
+export interface AppUpdateProgress {
+  phase: 'idle' | 'downloading' | 'extracting' | 'ready' | 'failed';
+  downloaded: number;
+  total: number | null;
+  error: string | null;
+}
+
+export async function applyAppUpdate(): Promise<{ ok: boolean; error?: string }> {
   return postAction('/api/app/update/apply');
+}
+
+export async function fetchAppUpdateProgress(): Promise<AppUpdateProgress | null> {
+  try {
+    const res = await request<{ ok: boolean; data?: AppUpdateProgress }>('/api/app/update/progress');
+    return res.ok && res.data ? res.data : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface ConnectInfo {

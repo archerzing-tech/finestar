@@ -92,6 +92,7 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/updates", get(updates))
         .route("/api/app/update", get(app_update))
         .route("/api/app/update/apply", post(app_update_apply))
+        .route("/api/app/update/progress", get(app_update_progress))
         .route("/api/connect", get(connect))
         .fallback(static_file)
         .layer(axum::middleware::from_fn(cors))
@@ -542,22 +543,18 @@ async fn app_update(State(ctx): State<Ctx>) -> Json<Value> {
     Json(json!({ "ok": true, "data": info }))
 }
 
+async fn app_update_progress() -> Json<Value> {
+    Json(json!({ "ok": true, "data": crate::updater::progress() }))
+}
+
 async fn app_update_apply(State(ctx): State<Ctx>) -> Json<Value> {
     let mirror = ctx.rt.config().github_mirror;
     let info = crate::updater::check(&mirror).await;
     if !info.available {
         return Json(json!({ "ok": false, "error": info.error.unwrap_or_else(|| "已是最新版本".into()) }));
     }
-    let staged = match crate::updater::stage(&info, &ctx.rt.data_dir(), &mirror).await {
-        Ok(p) => p,
-        Err(e) => return Json(json!({ "ok": false, "error": e })),
-    };
-    let install_dir = match crate::updater::install_dir() {
-        Ok(p) => p,
-        Err(e) => return Json(json!({ "ok": false, "error": e })),
-    };
-    match crate::updater::spawn_apply(&install_dir, &staged) {
-        Ok(()) => Json(json!({ "ok": true, "restart": true, "version": info.latest_version })),
+    match crate::updater::start_apply(info, ctx.rt.data_dir(), mirror) {
+        Ok(()) => Json(json!({ "ok": true, "started": true })),
         Err(e) => Json(json!({ "ok": false, "error": e })),
     }
 }

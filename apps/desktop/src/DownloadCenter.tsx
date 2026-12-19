@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { translate, type I18nKey } from './i18n';
 import {
+  applyAppUpdate,
+  checkAppUpdate,
+  fetchAppUpdateProgress,
   fetchDownloads,
   pauseDownload,
   pauseInstall,
   resumeInstall,
   startDownload,
+  type AppUpdateInfo,
+  type AppUpdateProgress,
   type DownloadJob,
   type InstallProgress,
   type InstallProgressMap,
@@ -16,6 +21,8 @@ interface Props {
   lang: Lang;
   progress: InstallProgressMap;
   active: boolean;
+  appUpdate: AppUpdateInfo | null;
+  onAppUpdate: (info: AppUpdateInfo | null) => void;
   onToast: (msg: string) => void;
 }
 
@@ -114,12 +121,68 @@ function useDownloadJobs(active: boolean): DownloadJob[] {
   return jobs;
 }
 
-export default function DownloadCenter({ lang, progress, active, onToast }: Props) {
+function closeForUpdate() {
+  const tauri = (window as unknown as { __TAURI__?: { window?: { getCurrentWindow?: () => { close: () => void } } } }).__TAURI__;
+  const win = tauri?.window?.getCurrentWindow?.();
+  if (win) win.close();
+  else window.close();
+}
+
+export default function DownloadCenter({ lang, progress, active, appUpdate, onAppUpdate, onToast }: Props) {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const [open, setOpen] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [updProgress, setUpdProgress] = useState<AppUpdateProgress | null>(null);
+  const [updBusy, setUpdBusy] = useState(false);
+  const closeRef = useRef(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const jobs = useDownloadJobs(active);
+
+  // App update progress is polled even when the panel is closed. This keeps
+  // the header button in sync and lets the app restart as soon as an update
+  // started from Settings is ready.
+  useEffect(() => {
+    if (!active) return;
+    let alive = true;
+    const tick = async () => {
+      const p = await fetchAppUpdateProgress();
+      if (!alive || !p) return;
+      if (p.phase !== 'idle') setUpdProgress(p);
+      if (p.phase === 'failed') setUpdBusy(false);
+      if (p.phase === 'ready' && !closeRef.current) {
+        closeRef.current = true;
+        setUpdBusy(false);
+        window.setTimeout(closeForUpdate, 700);
+      }
+    };
+    void tick();
+    const timer = window.setInterval(tick, open || updBusy ? 1000 : 2500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [active, open, updBusy]);
+
+  useEffect(() => {
+    if (!open || !active) return;
+    checkAppUpdate().then((info) => {
+      if (info) onAppUpdate(info);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, active]);
+
+  const startAppUpdate = async () => {
+    if (updBusy) return;
+    closeRef.current = false;
+    setUpdBusy(true);
+    setUpdProgress({ phase: 'downloading', downloaded: 0, total: appUpdate?.asset_size ?? null, error: null });
+    const res = await applyAppUpdate();
+    if (!res.ok) {
+      setUpdBusy(false);
+      setUpdProgress({ phase: 'failed', downloaded: 0, total: null, error: res.error ?? null });
+      onToast(`${t('upd.failed')}${res.error ? `${lang === 'zh' ? '：' : ': '}${res.error}` : ''}`);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -208,33 +271,92 @@ export default function DownloadCenter({ lang, progress, active, onToast }: Prop
   });
 
   const anyActive = items.some((i) => i.active);
+  const updPhase = updProgress?.phase ?? 'idle';
+  const updActive = updPhase === 'downloading' || updPhase === 'extracting';
+  const showAppCard = !!appUpdate?.available || (updProgress !== null && updPhase !== 'idle');
+  const updPct = updProgress && updProgress.total && updProgress.total > 0
+    ? Math.max(0, Math.min(100, (updProgress.downloaded / updProgress.total) * 100))
+    : null;
+  const totalCount = items.length + (showAppCard ? 1 : 0);
 
   return (
     <div className="dlwrap" ref={wrapRef}>
       <button
-        className={`dl-btn${anyActive ? ' live' : ''}${items.length > 0 ? ' has' : ''}`}
+        className={`dl-btn${anyActive || updActive ? ' live' : ''}${totalCount > 0 ? ' has' : ''}${appUpdate?.available ? ' has-update' : ''}`}
         onClick={() => setOpen((v) => !v)}
         aria-label={t('dl.title')}
-        title={t('dl.title')}
+        title={appUpdate?.available ? `${t('dl.title')} · ${t('upd.available', { latest: appUpdate.latest_version ?? '' })}` : t('dl.title')}
       >
         <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
           <path d="M10 3v9" />
           <path d="M6.2 8.6 10 12.4l3.8-3.8" />
           <path d="M3.5 15.8h13" />
         </svg>
-        {items.length > 0 && <span className="dl-count">{items.length}</span>}
-        {anyActive && <i className="dl-breath" />}
+        {totalCount > 0 && <span className="dl-count">{totalCount}</span>}
+        {appUpdate?.available && !updActive && <i className="dl-dot" />}
+        {(anyActive || updActive) && <i className="dl-breath" />}
       </button>
       {open && (
         <div className="dl-pop" role="dialog" aria-label={t('dl.title')}>
           <div className="dl-pop-hd">
             <b>{t('dl.title')}</b>
-            <span>{items.length > 0 ? t('dl.count', { n: items.length }) : ''}</span>
+            <span>{totalCount > 0 ? t('dl.count', { n: totalCount }) : ''}</span>
           </div>
-          {items.length === 0 ? (
+          {totalCount === 0 ? (
             <div className="dl-empty">{t('dl.empty')}</div>
           ) : (
             <div className="dl-list">
+              {showAppCard && (
+                <div className="dl-card dl-card-app">
+                  <div className="dl-card-top">
+                    <b>{t('upd.appTitle')}</b>
+                    <span className={`dl-state${updPhase === 'failed' ? ' paused' : ''}`}>
+                      {updPhase === 'downloading'
+                        ? `${t('prog.downloading')}${updPct !== null ? ` · ${Math.round(updPct)}%` : ''}`
+                        : updPhase === 'extracting'
+                          ? t('upd.extracting')
+                          : updPhase === 'ready'
+                            ? t('upd.ready')
+                            : updPhase === 'failed'
+                              ? t('upd.failed')
+                              : appUpdate?.latest_version
+                                ? `v${appUpdate.latest_version}`
+                                : ''}
+                    </span>
+                  </div>
+                  <div className="dl-sub">
+                    FineStar {appUpdate?.current_version ?? ''}
+                    {appUpdate?.latest_version ? ` → ${appUpdate.latest_version}` : ''}
+                  </div>
+                  {(updPhase === 'downloading' || updPhase === 'extracting') && (
+                    <div className={`dl-bar${updPhase === 'downloading' && updPct === null ? ' indet' : updPhase === 'extracting' ? ' indet' : ''}`}>
+                      <i style={updPhase === 'downloading' && updPct !== null ? { width: `${updPct}%` } : undefined} />
+                    </div>
+                  )}
+                  {updPhase === 'failed' && updProgress?.error && (
+                    <div className="dl-sub" style={{ color: '#E08A78' }} title={updProgress.error}>{updProgress.error}</div>
+                  )}
+                  {updPhase === 'downloading' && (
+                    <div className="dl-meta">
+                      <span>
+                        {updProgress?.total
+                          ? t('prog.downloaded', { done: fmtBytes(updProgress?.downloaded ?? 0), total: fmtBytes(updProgress.total) })
+                          : fmtBytes(updProgress?.downloaded ?? 0)}
+                      </span>
+                    </div>
+                  )}
+                  {!updActive && updPhase !== 'ready' && (appUpdate?.available || updPhase === 'failed') && (
+                    <div className="dl-meta">
+                      <span>{t('upd.installNote')}</span>
+                      <span className="dl-actions">
+                        <button className="btn amber" disabled={updBusy} onClick={() => void startAppUpdate()}>
+                          {updPhase === 'failed' ? t('upd.retry') : t('upd.install')}
+                        </button>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
               {items.map((item) => {
                 const pct = item.percent;
                 return (

@@ -907,6 +907,12 @@ input, select, textarea{ font:inherit; }
 .dl-btn:hover{ color:var(--ink); border-color:#454A4E; background:#1B1E20; }
 .dl-btn.has{ color:#E7B878; border-color:#5E4A2B; }
 .dl-btn.live{ color:#F4B455; border-color:#E9A23C; animation:dlBreath 1.6s ease-in-out infinite; }
+.dl-btn.has-update{ color:#E7B878; border-color:#5E4A2B; }
+.dl-btn .dl-dot{ position:absolute; top:-3px; right:-3px; width:8px; height:8px; border-radius:50%;
+  background:#F0A94A; box-shadow:0 0 0 2px #141517, 0 0 8px rgba(240,169,74,.85); }
+.dl-card-app{ background:#1D1B16; }
+.dl-card-app .dl-meta{ align-items:flex-start; line-height:1.45; }
+.dl-card-app .dl-meta > span:first-child{ white-space:normal; }
 @keyframes dlBreath{
   0%,100%{ box-shadow:0 0 0 0 rgba(233,162,60,0); background:transparent; }
   50%{ box-shadow:0 0 10px 2px rgba(233,162,60,.55); background:#2A2114; }

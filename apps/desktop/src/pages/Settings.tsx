@@ -111,13 +111,8 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
       onToast(`${t('upd.failed')}${res.error ? `: ${res.error}` : ''}`);
       return;
     }
-    setUpdateStatus(t('upd.restarting'));
-    window.setTimeout(() => {
-      const tauri = (window as unknown as { __TAURI__?: { window?: { getCurrentWindow?: () => { close: () => void } } } }).__TAURI__;
-      const win = tauri?.window?.getCurrentWindow?.();
-      if (win) win.close();
-      else window.close();
-    }, 600);
+    setInstallingUpdate(false);
+    setUpdateStatus(t('upd.started'));
   };
 
   useEffect(() => {

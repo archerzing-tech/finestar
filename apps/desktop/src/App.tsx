@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { translate, type I18nKey } from './i18n';
 import { demoSnapshot, type DemoMode } from './demo';
-import { checkAppUpdate, fetchConfig, fetchSnapshot, postAction, saveConfig } from './api';
+import { checkAppUpdate, fetchConfig, fetchSnapshot, postAction, saveConfig, type AppUpdateInfo } from './api';
 import { useInstallProgressMap } from './InstallProgress';
 import DownloadCenter from './DownloadCenter';
 import Overview from './pages/Overview';
@@ -83,6 +83,7 @@ export default function App() {
   const [lang, setLang] = useState<Lang>(initialLang);
   const [demoMode, setDemoMode] = useState<DemoMode>('running');
   const [toast, setToast] = useState('');
+  const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
   const [real, setReal] = useState<boolean | null>(null);
   const [live, setLive] = useState<ServiceSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
@@ -155,7 +156,9 @@ export default function App() {
     if (real !== true || updateCheckedRef.current) return;
     updateCheckedRef.current = true;
     checkAppUpdate().then((info) => {
-      if (info?.available && info.latest_version) {
+      if (!info) return;
+      setAppUpdate(info);
+      if (info.available && info.latest_version) {
         showToast(translate(lang, 'upd.appAvailable', { latest: info.latest_version }));
       }
     });
@@ -352,7 +355,7 @@ export default function App() {
         <button className="btn ghost" onClick={diagnostics}>
           {t('top.diag')}
         </button>
-        <DownloadCenter lang={lang} progress={installProgress} active={real === true} onToast={showToast} />
+        <DownloadCenter lang={lang} progress={installProgress} active={real === true} appUpdate={appUpdate} onAppUpdate={setAppUpdate} onToast={showToast} />
       </div>
 
       <div className="body">

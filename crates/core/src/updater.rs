@@ -8,13 +8,52 @@
 
 use crate::accel::github_url_candidates;
 use crate::process::{decode_output, std_no_window};
+use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::Value;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const REPO_API: &str = "https://api.github.com/repos/archerzing-tech/finestar";
 const REQUEST_TIMEOUT_SECS: u64 = 20;
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+pub struct UpdateProgress {
+    /// idle | downloading | extracting | ready | failed
+    pub phase: String,
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub error: Option<String>,
+}
+
+fn progress_slot() -> &'static Mutex<UpdateProgress> {
+    static SLOT: OnceLock<Mutex<UpdateProgress>> = OnceLock::new();
+    SLOT.get_or_init(|| {
+        Mutex::new(UpdateProgress {
+            phase: "idle".into(),
+            ..Default::default()
+        })
+    })
+}
+
+pub fn progress() -> UpdateProgress {
+    progress_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+fn set_progress(phase: &str, downloaded: u64, total: Option<u64>, error: Option<String>) {
+    let mut slot = progress_slot().lock().unwrap_or_else(|e| e.into_inner());
+    *slot = UpdateProgress {
+        phase: phase.into(),
+        downloaded,
+        total,
+        error,
+    };
+}
 
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
 pub struct UpdateInfo {
@@ -170,7 +209,7 @@ pub async fn check(github_mirror: &str) -> UpdateInfo {
     info
 }
 
-async fn download_asset(url: &str, mirror: &str, dest: &Path) -> Result<(), String> {
+async fn download_asset(url: &str, mirror: &str, dest: &Path, known_total: Option<u64>) -> Result<(), String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(600))
         .connect_timeout(Duration::from_secs(8))
@@ -181,8 +220,17 @@ async fn download_asset(url: &str, mirror: &str, dest: &Path) -> Result<(), Stri
     for candidate in github_url_candidates(url, mirror) {
         match client.get(&candidate).send().await {
             Ok(resp) if resp.status().is_success() => {
-                let bytes = resp.bytes().await.map_err(|e| format!("读取安装包失败：{e}"))?;
-                std::fs::write(dest, &bytes).map_err(|e| format!("写入安装包失败：{e}"))?;
+                let total = resp.content_length().or(known_total);
+                let mut file = std::fs::File::create(dest).map_err(|e| format!("写入安装包失败：{e}"))?;
+                let mut stream = resp.bytes_stream();
+                let mut downloaded: u64 = 0;
+                set_progress("downloading", 0, total, None);
+                while let Some(chunk) = stream.next().await {
+                    let chunk = chunk.map_err(|e| format!("读取安装包失败：{e}"))?;
+                    file.write_all(&chunk).map_err(|e| format!("写入安装包失败：{e}"))?;
+                    downloaded += chunk.len() as u64;
+                    set_progress("downloading", downloaded, total, None);
+                }
                 return Ok(());
             }
             Ok(resp) => last_error = format!("HTTP {}", resp.status().as_u16()),
@@ -258,7 +306,9 @@ pub async fn stage(info: &UpdateInfo, data_dir: &Path, github_mirror: &str) -> R
     let staging = base.join("staged");
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&base).map_err(|e| format!("无法创建更新目录：{e}"))?;
-    download_asset(url, github_mirror, &zip).await?;
+    let total = info.asset_size;
+    download_asset(url, github_mirror, &zip, total).await?;
+    set_progress("extracting", total.unwrap_or(0), total, None);
     extract_zip(&zip, &staging)?;
     let _ = std::fs::remove_file(&zip);
     find_extracted_root(&staging).ok_or_else(|| "安装包里没有找到 FineStar 程序".to_string())
@@ -311,6 +361,39 @@ pub fn spawn_apply(install_dir: &Path, staged: &Path) -> Result<(), String> {
         cmd.spawn().map_err(|e| format!("无法启动更新脚本：{e}"))?;
         Ok(())
     }
+}
+
+/// Start the update in the background. Progress is exposed with [`progress`].
+pub fn start_apply(info: UpdateInfo, data_dir: PathBuf, github_mirror: String) -> Result<(), String> {
+    {
+        let slot = progress_slot().lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(slot.phase.as_str(), "downloading" | "extracting" | "ready") {
+            return Err("更新已在进行中".into());
+        }
+    }
+    set_progress("downloading", 0, info.asset_size, None);
+    tokio::spawn(async move {
+        let staged = match stage(&info, &data_dir, &github_mirror).await {
+            Ok(p) => p,
+            Err(e) => {
+                set_progress("failed", 0, info.asset_size, Some(e));
+                return;
+            }
+        };
+        let install_dir = match install_dir() {
+            Ok(p) => p,
+            Err(e) => {
+                set_progress("failed", 0, info.asset_size, Some(e));
+                return;
+            }
+        };
+        if let Err(e) = spawn_apply(&install_dir, &staged) {
+            set_progress("failed", 0, info.asset_size, Some(e));
+            return;
+        }
+        set_progress("ready", info.asset_size.unwrap_or(0), info.asset_size, None);
+    });
+    Ok(())
 }
 
 /// Folder that contains the running executable. This is the portable install
