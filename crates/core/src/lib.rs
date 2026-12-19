@@ -15,6 +15,7 @@ pub mod process;
 pub mod logs;
 pub mod models;
 pub mod providers;
+pub mod resources;
 pub mod runtime;
 pub mod secrets;
 pub mod routes;

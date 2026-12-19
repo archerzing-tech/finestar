@@ -152,6 +152,7 @@ pub struct AppRuntime {
     machine: Mutex<ServiceMachine>,
     auth: Arc<RwLock<AuthSettings>>,
     live: Arc<LiveMetrics>,
+    resources: Arc<Mutex<ResourcesView>>,
     telemetry: TelemetryStore,
     telemetry_tx: TelemetryHandle,
     logs: LogHub,
@@ -215,6 +216,11 @@ fn bind_gateway_listener(ipv6: bool, port: u16) -> std::io::Result<tokio::net::T
     tokio::net::TcpListener::from_std(listener)
 }
 
+/// Round a sample to one decimal so memory shows as e.g. `10.5` instead of `10.5244…`.
+fn round1(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
 fn new_run_id() -> String {
     use rand::RngCore;
     let mut buf = [0u8; 4];
@@ -257,6 +263,7 @@ impl AppRuntime {
             machine: Mutex::new(ServiceMachine::new()),
             auth,
             live: Arc::new(LiveMetrics::default()),
+            resources: Arc::new(Mutex::new(ResourcesView::default())),
             telemetry,
             telemetry_tx,
             logs,
@@ -371,7 +378,11 @@ impl AppRuntime {
         let uptime_seconds = running_guard.as_ref().map(|r| r.started_at.elapsed().as_secs());
         let is_up = running_guard.is_some() && matches!(state, ServiceState::Available | ServiceState::LoadingModel);
         let live = if is_up { Some(self.live.snapshot()) } else { None };
-        let resources = if is_up { Some(ResourcesView::default()) } else { None };
+        let resources = if is_up {
+            Some(self.resources.lock().unwrap_or_else(|e| e.into_inner()).clone())
+        } else {
+            None
+        };
         let remote = self.remote.read().unwrap_or_else(|e| e.into_inner()).clone();
         let remote_base_url = if remote.state == "on" {
             self.remote_url.read().unwrap_or_else(|e| e.into_inner()).clone()
@@ -776,7 +787,9 @@ impl AppRuntime {
         let upstream = cfg.upstream_url.clone();
         let remote_view = self.remote.clone();
         let live_metrics = self.live.clone();
+        let resource_state = self.resources.clone();
         let slots_key = internal_key.clone();
+        *resource_state.lock().unwrap_or_else(|e| e.into_inner()) = ResourcesView::default();
         let upstream_healthy = Arc::new(AtomicBool::new(true));
         let healthy_flag = upstream_healthy.clone();
         tokio::spawn(async move {
@@ -819,6 +832,18 @@ impl AppRuntime {
                             remote_entry_ok: remote_ok,
                             note: None,
                         });
+                        // 5 s hardware / context sample for the overview sensors.
+                        let gpu = crate::resources::fetch_gpu_sample().await;
+                        let (context_tokens, context_max) =
+                            crate::resources::fetch_engine_context(&http, &upstream, slots_key.as_deref()).await;
+                        let view = ResourcesView {
+                            gpu_pct: gpu.as_ref().map(|g| round1(g.utilization_pct)),
+                            memory_used_gb: gpu.as_ref().map(|g| round1(g.memory_used_mb / 1024.0)),
+                            memory_total_gb: gpu.as_ref().map(|g| round1(g.memory_total_mb / 1024.0)),
+                            context_tokens,
+                            context_max,
+                        };
+                        *resource_state.lock().unwrap_or_else(|e| e.into_inner()) = view;
                     }
                 }
             }
@@ -888,6 +913,7 @@ impl AppRuntime {
         }
         running.upstream_healthy.store(false, Ordering::Relaxed);
         self.live.reset();
+        *self.resources.lock().unwrap_or_else(|e| e.into_inner()) = ResourcesView::default();
         *self.remote_url.write().unwrap_or_else(|e| e.into_inner()) = None;
         self.reset_remote_idle(cfg.remote_enabled);
         {

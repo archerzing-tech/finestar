@@ -504,7 +504,11 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
             <div className="link">→</div>
             <div className="node">
               <div className="t">Engine</div>
-              <div className="m">Metal · 0.1.81</div>
+              <div className="m">
+                {readyEngines.length > 0
+                  ? `${readyEngines[0].label}${shortVersion(readyEngines[0].version)}`
+                  : '—'}
+              </div>
               <div className="ledline">
                 <i className="on" />
                 <i className="on" />
