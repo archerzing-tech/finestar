@@ -5,6 +5,13 @@ pub enum UpstreamRoute {
     ChatCompletions,
     Responses,
     Messages,
+    MediaModels,
+    MediaUpload,
+    MediaAsset,
+    MediaJobs,
+    MediaJob,
+    MediaJobCancel,
+    MediaJobContent,
 }
 
 impl UpstreamRoute {
@@ -14,6 +21,23 @@ impl UpstreamRoute {
             UpstreamRoute::ChatCompletions | UpstreamRoute::Responses | UpstreamRoute::Messages
         )
     }
+
+    pub fn is_media(self) -> bool {
+        matches!(
+            self,
+            UpstreamRoute::MediaModels
+                | UpstreamRoute::MediaUpload
+                | UpstreamRoute::MediaAsset
+                | UpstreamRoute::MediaJobs
+                | UpstreamRoute::MediaJob
+                | UpstreamRoute::MediaJobCancel
+                | UpstreamRoute::MediaJobContent
+        )
+    }
+}
+
+fn valid_media_id(id: &str) -> bool {
+    id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 fn valid_model_id(id: &str) -> bool {
@@ -51,6 +75,29 @@ pub fn match_route(method: &str, raw_path: &str) -> Option<UpstreamRoute> {
             } else {
                 None
             }
+        }
+        ("GET", "/v1/media/models") => Some(UpstreamRoute::MediaModels),
+        ("POST", "/v1/media/assets") => Some(UpstreamRoute::MediaUpload),
+        ("GET", p) if p.starts_with("/v1/media/assets/") => {
+            let id = &p["/v1/media/assets/".len()..];
+            valid_media_id(id).then_some(UpstreamRoute::MediaAsset)
+        }
+        ("GET", "/v1/media/jobs") | ("POST", "/v1/media/jobs") => Some(UpstreamRoute::MediaJobs),
+        ("GET", p) if p.starts_with("/v1/media/jobs/") => {
+            let rest = &p["/v1/media/jobs/".len()..];
+            if let Some(id) = rest.strip_suffix("/content") {
+                valid_media_id(id).then_some(UpstreamRoute::MediaJobContent)
+            } else if let Some(id) = rest.strip_suffix("/cancel") {
+                valid_media_id(id).then_some(UpstreamRoute::MediaJobCancel)
+            } else {
+                valid_media_id(rest).then_some(UpstreamRoute::MediaJob)
+            }
+        }
+        ("POST", p) if p.starts_with("/v1/media/jobs/") && p.ends_with("/cancel") => {
+            let id = p
+                .trim_start_matches("/v1/media/jobs/")
+                .trim_end_matches("/cancel");
+            valid_media_id(id).then_some(UpstreamRoute::MediaJobCancel)
         }
         _ => None,
     }
@@ -99,6 +146,28 @@ mod tests {
             ("PUT", "/v1/chat/completions"),
             ("GET", "/v1/chat/completions"),
             ("POST", "/v1/models"),
+        ] {
+            assert_eq!(match_route(m, p), None, "{m} {p} should be blocked");
+        }
+    }
+
+    #[test]
+    fn allows_only_whitelisted_media_routes() {
+        assert_eq!(match_route("GET", "/v1/media/models"), Some(UpstreamRoute::MediaModels));
+        assert_eq!(match_route("POST", "/v1/media/assets"), Some(UpstreamRoute::MediaUpload));
+        assert_eq!(match_route("GET", "/v1/media/assets/0123456789abcdef"), Some(UpstreamRoute::MediaAsset));
+        assert_eq!(match_route("GET", "/v1/media/jobs"), Some(UpstreamRoute::MediaJobs));
+        assert_eq!(match_route("POST", "/v1/media/jobs"), Some(UpstreamRoute::MediaJobs));
+        assert_eq!(match_route("GET", "/v1/media/jobs/0123456789abcdef"), Some(UpstreamRoute::MediaJob));
+        assert_eq!(match_route("POST", "/v1/media/jobs/0123456789abcdef/cancel"), Some(UpstreamRoute::MediaJobCancel));
+        assert_eq!(match_route("GET", "/v1/media/jobs/0123456789abcdef/content"), Some(UpstreamRoute::MediaJobContent));
+        for (m, p) in [
+            ("GET", "/api/media/jobs"),
+            ("POST", "/v1/media/jobs/0123456789abcdef/retry"),
+            ("DELETE", "/v1/media/jobs/0123456789abcdef"),
+            ("POST", "/v1/media/models"),
+            ("GET", "/v1/media/jobs/not-an-id"),
+            ("GET", "/v1/media/jobs/0123456789abcdef/../settings"),
         ] {
             assert_eq!(match_route(m, p), None, "{m} {p} should be blocked");
         }

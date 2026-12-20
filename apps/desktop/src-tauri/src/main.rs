@@ -42,6 +42,7 @@ fn quit_with_service<R: tauri::Runtime>(app: tauri::AppHandle<R>, rt: Arc<AppRun
     }
     tauri::async_runtime::spawn(async move {
         let _ = rt.stop_service().await;
+        rt.shutdown_media().await;
         app.exit(0);
     });
 }
@@ -116,6 +117,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    rt.attach_media();
     let port = finestar_core::http::default_http_port();
     let ui_dir = finestar_core::http::resolve_ui_dir();
     let rt_http = rt.clone();
@@ -186,6 +188,7 @@ fn main() {
                     let rt = rt_run.clone();
                     tauri::async_runtime::spawn(async move {
                         let _ = rt.stop_service().await;
+                        rt.shutdown_media().await;
                         app.exit(0);
                     });
                 }

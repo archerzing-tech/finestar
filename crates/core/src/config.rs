@@ -69,6 +69,56 @@ pub struct AppConfig {
     /// Optional: tune the Strata engine on this computer before the first start and reuse the saved result.
     #[serde(default)]
     pub tune_before_start: bool,
+    /// Media workspace (`tela`) binary name or absolute path.
+    #[serde(default = "default_media_tela_bin")]
+    pub media_tela_bin: String,
+    /// Media model root (`TELA_MODELS`); empty means `~/.tela/models`.
+    #[serde(default)]
+    pub media_models_dir: String,
+    /// Media output root; empty means `<data_dir>/media/outputs`.
+    #[serde(default)]
+    pub media_output_dir: String,
+    /// `exclusive` (one GPU per engine, default) or `partition` (LLM and media use different GPUs).
+    #[serde(default = "default_media_gpu_mode")]
+    pub media_gpu_mode: String,
+    #[serde(default)]
+    pub media_gpu_device: Option<u32>,
+    #[serde(default)]
+    pub llm_gpu_device: Option<u32>,
+    #[serde(default)]
+    pub media_auto_yield: bool,
+    #[serde(default)]
+    pub media_ffmpeg_dir: String,
+    #[serde(default)]
+    pub media_vram_budget_gb: Option<u32>,
+    #[serde(default)]
+    pub media_setup_done: bool,
+    #[serde(default = "default_media_remote_max_queued")]
+    pub media_remote_max_queued: u32,
+    #[serde(default = "default_media_remote_priority")]
+    pub media_remote_priority: i64,
+    #[serde(default = "default_media_upload_max_mb")]
+    pub media_upload_max_mb: u64,
+}
+
+fn default_media_tela_bin() -> String {
+    "tela".into()
+}
+
+fn default_media_gpu_mode() -> String {
+    "exclusive".into()
+}
+
+fn default_media_remote_max_queued() -> u32 {
+    8
+}
+
+fn default_media_remote_priority() -> i64 {
+    10
+}
+
+fn default_media_upload_max_mb() -> u64 {
+    1024
 }
 
 impl Default for AppConfig {
@@ -127,6 +177,19 @@ impl Default for AppConfig {
             autostart_app: false,
             autostart_service: false,
             tune_before_start: false,
+            media_tela_bin: default_media_tela_bin(),
+            media_models_dir: String::new(),
+            media_output_dir: String::new(),
+            media_gpu_mode: default_media_gpu_mode(),
+            media_gpu_device: None,
+            llm_gpu_device: None,
+            media_auto_yield: false,
+            media_ffmpeg_dir: String::new(),
+            media_vram_budget_gb: None,
+            media_setup_done: false,
+            media_remote_max_queued: default_media_remote_max_queued(),
+            media_remote_priority: default_media_remote_priority(),
+            media_upload_max_mb: default_media_upload_max_mb(),
         }
     }
 }
@@ -369,6 +432,22 @@ impl AppConfig {
         }
         if self.language != "en" {
             self.language = "zh".into();
+        }
+        self.media_tela_bin = self.media_tela_bin.trim().to_string();
+        if self.media_tela_bin.is_empty() {
+            self.media_tela_bin = default_media_tela_bin();
+        }
+        self.media_models_dir = self.media_models_dir.trim().to_string();
+        self.media_output_dir = self.media_output_dir.trim().to_string();
+        self.media_ffmpeg_dir = self.media_ffmpeg_dir.trim().to_string();
+        if self.media_gpu_mode != "partition" {
+            self.media_gpu_mode = default_media_gpu_mode();
+        }
+        if self.media_remote_max_queued == 0 {
+            self.media_remote_max_queued = default_media_remote_max_queued();
+        }
+        if self.media_upload_max_mb == 0 {
+            self.media_upload_max_mb = default_media_upload_max_mb();
         }
         self.models_dir = self.models_dir.trim().to_string();
         self.engine = self.engine.trim().to_ascii_lowercase();

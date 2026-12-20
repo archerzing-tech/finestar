@@ -119,6 +119,19 @@ export interface AppConfig {
   autostart_app: boolean;
   autostart_service: boolean;
   tune_before_start: boolean;
+  media_tela_bin: string;
+  media_models_dir: string;
+  media_output_dir: string;
+  media_gpu_mode: string;
+  media_gpu_device: number | null;
+  llm_gpu_device: number | null;
+  media_auto_yield: boolean;
+  media_ffmpeg_dir: string;
+  media_vram_budget_gb: number | null;
+  media_setup_done: boolean;
+  media_remote_max_queued: number;
+  media_remote_priority: number;
+  media_upload_max_mb: number;
 }
 
 export interface LocalModel {

@@ -32,6 +32,8 @@ pub struct CatalogModel {
     pub recommended_ram_gb: u32,
     pub description: String,
     pub recommended: bool,
+    #[serde(skip)]
+    pub sha256: Option<String>,
 }
 
 fn model(
@@ -67,6 +69,7 @@ fn model(
         recommended_ram_gb,
         description: description.into(),
         recommended,
+        sha256: None,
     }
 }
 

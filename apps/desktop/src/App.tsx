@@ -2,18 +2,20 @@ import { useEffect, useRef, useState } from 'react';
 import { translate, type I18nKey } from './i18n';
 import { demoSnapshot, type DemoMode } from './demo';
 import { checkAppUpdate, fetchConfig, fetchSnapshot, postAction, saveConfig, type AppUpdateInfo } from './api';
+import { cancelMediaJob, fetchMediaJobs, yieldGpu } from './mediaApi';
 import { useInstallProgressMap } from './InstallProgress';
 import DownloadCenter from './DownloadCenter';
 import Overview from './pages/Overview';
 import Board from './pages/Board';
 import Models from './pages/Models';
+import Studio from './pages/Studio';
 import Remote from './pages/Remote';
 import Connect from './pages/Connect';
 import Activity from './pages/Activity';
 import Settings from './pages/Settings';
 import type { Lang, Page, ServiceSnapshot } from './types';
 
-const NAV: Page[] = ['overview', 'board', 'models', 'remote', 'connect', 'activity', 'settings'];
+const NAV: Page[] = ['overview', 'board', 'models', 'studio', 'remote', 'connect', 'activity', 'settings'];
 const STARTING = ['preparing', 'starting', 'loading_model'];
 
 type AppWindow = {
@@ -88,6 +90,13 @@ export default function App() {
   const [live, setLive] = useState<ServiceSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [startPending, setStartPending] = useState(false);
+  const [gpuConflict, setGpuConflict] = useState<{
+    error: string;
+    reason: 'use' | 'idle';
+    holderLabel: string;
+    device: number;
+  } | null>(null);
+  const [gpuResolving, setGpuResolving] = useState(false);
   const installProgress = useInstallProgressMap();
   const prevInstallRef = useRef<typeof installProgress | null>(null);
 
@@ -252,8 +261,64 @@ export default function App() {
       showToast(t('toast.started'));
     } else {
       setStartPending(false);
-      if (res.data) setLive(res.data);
+      const raw = res as unknown as {
+        code?: string;
+        data?:
+          | ServiceSnapshot
+          | {
+              reason?: string;
+              holder?: { label?: string; device?: number };
+              snapshot?: ServiceSnapshot;
+            };
+      };
+      const payload = raw.data && !('state' in (raw.data as object)) ? (raw.data as { reason?: string; holder?: { label?: string; device?: number }; snapshot?: ServiceSnapshot }) : undefined;
+      if (raw.code === 'gpu_busy' && payload) {
+        if (payload.snapshot) setLive(payload.snapshot);
+        setGpuConflict({
+          error: res.error ?? '显卡正被占用',
+          reason: payload.reason === 'use' ? 'use' : 'idle',
+          holderLabel: payload.holder?.label ?? t(`nav.studio`) ?? '创作任务',
+          device: payload.holder?.device ?? 0,
+        });
+        return;
+      }
+      if (res.data) setLive(res.data as ServiceSnapshot);
       showToast(res.error ?? t('svc.unavailableTitle'));
+    }
+  };
+
+  const resolveGpuConflict = async () => {
+    if (!gpuConflict || gpuResolving) return;
+    setGpuResolving(true);
+    try {
+      if (gpuConflict.reason === 'use') {
+        const jobs = await fetchMediaJobs();
+        const active = jobs.filter((j) => ['queued', 'preparing', 'running', 'finishing'].includes(j.status));
+        for (const job of active) {
+          await cancelMediaJob(job.id);
+        }
+      }
+      let yielded = false;
+      for (let i = 0; i < 40; i += 1) {
+        const r = await yieldGpu();
+        if (r.ok) {
+          yielded = true;
+          break;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 400));
+      }
+      if (!yielded) {
+        showToast(lang === 'zh' ? '暂时无法释放显卡，请稍后再试' : 'Could not release GPU yet');
+        setGpuResolving(false);
+        return;
+      }
+      setGpuConflict(null);
+      setGpuResolving(false);
+      setBusy(false);
+      await start();
+    } catch {
+      setGpuResolving(false);
+      showToast(lang === 'zh' ? '处理失败，请稍后重试' : 'Failed to resolve GPU conflict');
     }
   };
 
@@ -366,7 +431,7 @@ export default function App() {
               className={page === item ? 'on' : ''}
               onClick={() => setPage(item)}
               title={t(`nav.${item}` as I18nKey)}
-              data-divider={idx === 6}
+              data-divider={idx === NAV.length - 1}
             >
               <NavIcon name={item} />
               <span>{t(`nav.${item}` as I18nKey)}</span>
@@ -400,6 +465,7 @@ export default function App() {
           {page === 'models' && (
             <Models snapshot={snapshot} lang={lang} demo={demo} onToast={showToast} onSnapshot={setLive} onGo={setPage} />
           )}
+          {page === 'studio' && <Studio lang={lang} onToast={showToast} />}
           {page === 'remote' && (
             <Remote snapshot={snapshot} lang={lang} demo={demo} onCopy={copy} onToast={showToast} onSnapshot={setLive} />
           )}
@@ -412,6 +478,76 @@ export default function App() {
           )}
         </main>
       </div>
+      {gpuConflict && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+          }}
+          onClick={() => {
+            if (!gpuResolving) setGpuConflict(null);
+          }}
+        >
+          <div
+            style={{
+              width: 440,
+              maxWidth: '90vw',
+              background: '#17181a',
+              border: '1px solid #33363a',
+              borderRadius: 12,
+              padding: 18,
+              color: '#e8eaed',
+              boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: '0 0 8px', fontSize: 16 }}>
+              {lang === 'zh' ? '显卡正被创作任务占用' : 'GPU is busy with a Studio job'}
+            </h3>
+            <p style={{ margin: '0 0 8px', fontSize: 13, lineHeight: 1.6 }}>
+              {lang === 'zh'
+                ? `GPU ${gpuConflict.device} 正被“${gpuConflict.holderLabel}”占用。`
+                : `GPU ${gpuConflict.device} is held by ${gpuConflict.holderLabel}.`}
+            </p>
+            <p style={{ margin: '0 0 14px', fontSize: 13, lineHeight: 1.6, color: '#9aa0a6' }}>
+              {gpuConflict.reason === 'use'
+                ? lang === 'zh'
+                  ? '创作任务正在使用显卡。可以先停止当前创作任务，再启动聊天服务。'
+                  : 'A render is running. Stop the active Studio tasks, then start the chat service.'
+                : lang === 'zh'
+                  ? '创作台当前保留着显卡但未在渲染，可以让出显卡后启动聊天服务。'
+                  : 'Studio holds the GPU lease while idle. Yield the GPU, then start the chat service.'}
+            </p>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <button
+                className="btn ghost"
+                disabled={gpuResolving}
+                onClick={() => setGpuConflict(null)}
+              >
+                {lang === 'zh' ? '取消' : 'Cancel'}
+              </button>
+              <button className="btn" disabled={gpuResolving} onClick={resolveGpuConflict}>
+                {gpuResolving
+                  ? lang === 'zh'
+                    ? '处理中…'
+                    : 'Working…'
+                  : gpuConflict.reason === 'use'
+                    ? lang === 'zh'
+                      ? '停止创作任务并启动服务'
+                      : 'Stop Studio tasks and start'
+                    : lang === 'zh'
+                      ? '让出显卡并启动服务'
+                      : 'Yield GPU and start'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className={`toast${toast ? ' on' : ''}`}>{toast}</div>
     </div>
   );
@@ -439,6 +575,14 @@ function NavIcon({ name }: { name: Page }) {
       <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4">
         <path d="M10 2.6 17 6.3v7.4L10 17.4 3 13.7V6.3z" />
         <path d="M3 6.3l7 3.8 7-3.8M10 10.1v7.3" />
+      </svg>
+    );
+  }
+  if (name === 'studio') {
+    return (
+      <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4">
+        <rect x="2.8" y="4.5" width="14.4" height="11" rx="1.6" />
+        <path d="M7.6 4.5v11M7.6 8.2h9.6M7.6 11.8h9.6" />
       </svg>
     );
   }

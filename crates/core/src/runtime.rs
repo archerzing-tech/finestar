@@ -2,6 +2,8 @@ use crate::config::AppConfig;
 use crate::downloads::DownloadManager;
 use crate::engines::{self, EngineKind, EngineProvider};
 use crate::gateway::{router as gateway_router, AuthSettings, GatewayState};
+use crate::gpu::{GpuArbiter, GpuOwner, GpuView, LeaseResult};
+use crate::media::{LlmStatus, MediaHost, MediaService, MediaSettings, MediaStore};
 use crate::lan::{apply_lan_firewall_fix, diagnose_lan_firewall, LanFirewall};
 use crate::live::{LiveMetrics, LiveSnapshot};
 use crate::logs::{LogHub, LogRow};
@@ -30,6 +32,7 @@ pub struct AppPaths {
     pub secrets_path: PathBuf,
     pub logs_path: PathBuf,
     pub logs_dir: PathBuf,
+    pub media_db_path: PathBuf,
 }
 
 impl AppPaths {
@@ -41,6 +44,7 @@ impl AppPaths {
             secrets_path: root.join("secrets.json"),
             logs_path: root.join("finestar.jsonl"),
             logs_dir: root.join("logs"),
+            media_db_path: root.join("media.sqlite"),
             data_dir: root,
         }
     }
@@ -126,6 +130,7 @@ pub struct Snapshot {
     pub error: Option<String>,
     pub start_elapsed_secs: Option<u64>,
     pub start_message: Option<String>,
+    pub gpu: GpuView,
 }
 
 #[derive(Default)]
@@ -170,6 +175,8 @@ pub struct AppRuntime {
     op_lock: AsyncMutex<()>,
     fix_lock: AsyncMutex<()>,
     downloads: DownloadManager,
+    gpu: Arc<GpuArbiter>,
+    media: Arc<MediaService>,
     host_name: String,
     platform: String,
 }
@@ -203,10 +210,14 @@ fn bind_gateway_listener(ipv6: bool, port: u16) -> std::io::Result<tokio::net::T
     let socket = if ipv6 {
         let s = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
         s.set_only_v6(true)?;
+        #[cfg(unix)]
+        s.set_reuse_address(true)?;
         s.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)).into())?;
         s
     } else {
         let s = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
+        #[cfg(unix)]
+        s.set_reuse_address(true)?;
         s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)).into())?;
         s
     };
@@ -257,6 +268,10 @@ impl AppRuntime {
         let logs = LogHub::new(paths.logs_path.clone());
         let downloads = DownloadManager::new(&paths.data_dir);
         let remote = RemoteView::idle(cfg.remote_enabled);
+        let gpu = Arc::new(GpuArbiter::new(&paths.data_dir));
+        gpu.refresh_gpus();
+        let media_store = Arc::new(MediaStore::open(&paths.media_db_path)?);
+        let media = MediaService::new(media_store, gpu.clone());
         let runtime = Self {
             paths: paths.clone(),
             config: RwLock::new(cfg),
@@ -285,6 +300,8 @@ impl AppRuntime {
             op_lock: AsyncMutex::new(()),
             fix_lock: AsyncMutex::new(()),
             downloads,
+            gpu,
+            media,
             host_name: host_name(),
             platform: platform_name(),
         };
@@ -372,6 +389,7 @@ impl AppRuntime {
             .with_live(self.live.clone())
             .with_internal_key(internal)
             .with_upstream_loading(self.model_loading.clone())
+            .with_media(self.media.clone())
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -436,10 +454,12 @@ impl AppRuntime {
             error: self.last_error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             start_elapsed_secs,
             start_message,
+            gpu: self.media.gpu_view(),
         }
     }
 
     fn fail_start(&self, message: String) -> Result<Snapshot, String> {
+        self.gpu.release_owner(GpuOwner::Llm);
         self.model_loading.store(false, Ordering::Relaxed);
         *self.start_begin.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.start_message.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -583,6 +603,13 @@ impl AppRuntime {
         if already_running {
             return Ok(self.snapshot());
         }
+        let device = self.config().llm_gpu_device.unwrap_or(0);
+        if let LeaseResult::Busy { holder } = self.gpu.request(GpuOwner::Llm, device, "LLM 服务") {
+            let msg = format!("显卡 GPU {device} 正被{}占用", holder.label);
+            *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
+            self.logs.log("WARN", "gpu", "GPU_LEASE_DENIED", format!("owner=llm device={device} holder={}", holder.label));
+            return Err(msg);
+        }
         let mut cfg = self.config();
         if cfg.model_path.trim().is_empty() {
             let msg = "尚未选择模型文件，请先在设置中配置模型路径".to_string();
@@ -654,10 +681,30 @@ impl AppRuntime {
         }
         self.model_loading.store(true, Ordering::Relaxed);
 
-        let local_listener = match bind_gateway_listener(false, cfg.local_port) {
-            Ok(l) => l,
-            Err(e) => {
-                let msg = format!("无法监听本机端口 {}：{e}", cfg.local_port);
+        let mut last_err: Option<std::io::Error> = None;
+        let mut bound = None;
+        for attempt in 0..10 {
+            match bind_gateway_listener(false, cfg.local_port) {
+                Ok(l) => {
+                    bound = Some(l);
+                    break;
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    if attempt < 9 {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                }
+            }
+        }
+        let local_listener = match bound {
+            Some(l) => l,
+            None => {
+                let msg = format!(
+                    "无法监听本机端口 {}：{}",
+                    cfg.local_port,
+                    last_err.map(|e| e.to_string()).unwrap_or_default()
+                );
                 return self.fail_start(msg);
             }
         };
@@ -879,6 +926,7 @@ impl AppRuntime {
         let cfg = self.config();
         let running = self.running.lock().unwrap_or_else(|e| e.into_inner()).take();
         let Some(running) = running else {
+            self.gpu.release_owner(GpuOwner::Llm);
             {
                 let mut m = self.machine.lock().unwrap_or_else(|e| e.into_inner());
                 if matches!(m.state(), ServiceState::Unavailable) {
@@ -916,6 +964,7 @@ impl AppRuntime {
             crate::process::kill_process_tree(&mut child).await;
         }
         running.upstream_healthy.store(false, Ordering::Relaxed);
+        self.gpu.release_owner(GpuOwner::Llm);
         self.live.reset();
         *self.resources.lock().unwrap_or_else(|e| e.into_inner()) = ResourcesView::default();
         *self.remote_url.write().unwrap_or_else(|e| e.into_inner()) = None;
@@ -1645,5 +1694,150 @@ impl AppRuntime {
 
     pub fn log(&self, level: &str, component: &str, event: &str, message: impl Into<String>) {
         self.logs.log(level, component, event, message);
+    }
+
+    pub fn media(&self) -> &Arc<MediaService> {
+        &self.media
+    }
+
+    pub fn gpu(&self) -> &Arc<GpuArbiter> {
+        &self.gpu
+    }
+
+    pub fn llm_gpu_conflict(&self) -> Option<crate::gpu::GpuLease> {
+        let device = self.config().llm_gpu_device.unwrap_or(0);
+        match self.gpu.request(GpuOwner::Llm, device, "LLM 服务") {
+            LeaseResult::Granted(_) => None,
+            LeaseResult::Busy { holder } => Some(holder),
+        }
+    }
+
+    pub fn llm_is_busy(&self) -> bool {
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        if !running {
+            return false;
+        }
+        let active = self.live.snapshot().active_streams.unwrap_or(0);
+        active > 0 || matches!(self.machine.lock().unwrap_or_else(|e| e.into_inner()).state(), ServiceState::Preparing | ServiceState::Starting | ServiceState::LoadingModel)
+    }
+
+    pub fn media_settings(&self) -> MediaSettings {
+        let cfg = self.config();
+        MediaSettings {
+            tela_bin: cfg.media_tela_bin.clone(),
+            models_dir: cfg.media_models_dir.clone(),
+            output_dir: cfg.media_output_dir.clone(),
+            gpu_mode: cfg.media_gpu_mode.clone(),
+            gpu_device: cfg.media_gpu_device,
+            llm_device: cfg.llm_gpu_device,
+            auto_yield: cfg.media_auto_yield,
+            ffmpeg_dir: cfg.media_ffmpeg_dir.clone(),
+            vram_budget_gb: cfg.media_vram_budget_gb,
+            setup_done: cfg.media_setup_done,
+            remote_max_queued: cfg.media_remote_max_queued,
+            remote_priority: cfg.media_remote_priority,
+            upload_max_mb: cfg.media_upload_max_mb,
+        }
+    }
+
+    /// Wire the media service to this runtime and start its queue worker.
+    pub fn attach_media(self: &Arc<Self>) {
+        let host: Arc<dyn MediaHost> = Arc::new(RuntimeMediaHost {
+            rt: Arc::downgrade(self),
+        });
+        self.media.attach_host(host);
+        self.media.start_worker();
+        let media = self.media.clone();
+        tokio::spawn(async move {
+            let _ = media.probe_engine().await;
+        });
+    }
+
+    pub async fn shutdown_media(&self) {
+        self.media.shutdown().await;
+    }
+}
+
+struct RuntimeMediaHost {
+    rt: std::sync::Weak<AppRuntime>,
+}
+
+impl MediaHost for RuntimeMediaHost {
+    fn media_settings(&self) -> MediaSettings {
+        match self.rt.upgrade() {
+            Some(rt) => rt.media_settings(),
+            None => MediaSettings::default(),
+        }
+    }
+
+    fn llm_status(&self) -> LlmStatus {
+        match self.rt.upgrade() {
+            Some(rt) => LlmStatus {
+                running: rt.running.lock().unwrap_or_else(|e| e.into_inner()).is_some(),
+                busy: rt.llm_is_busy(),
+            },
+            None => LlmStatus::default(),
+        }
+    }
+
+    fn stop_llm(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        let rt = self.rt.upgrade();
+        Box::pin(async move {
+            if let Some(rt) = rt {
+                let _ = rt.stop_service().await;
+            }
+        })
+    }
+
+    fn log_event(&self, level: &str, event: &str, message: String) {
+        if let Some(rt) = self.rt.upgrade() {
+            rt.logs.log(level, "media", event, message);
+        }
+    }
+
+    fn data_dir(&self) -> PathBuf {
+        self.rt
+            .upgrade()
+            .map(|rt| rt.paths.data_dir.clone())
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    fn hf_endpoint(&self) -> String {
+        self.rt
+            .upgrade()
+            .map(|rt| rt.config().hf_endpoint)
+            .unwrap_or_else(|| crate::accel::DEFAULT_HF_ENDPOINT.to_string())
+    }
+
+    fn github_mirror(&self) -> String {
+        self.rt
+            .upgrade()
+            .map(|rt| rt.config().github_mirror)
+            .unwrap_or_else(|| "ghspeed".to_string())
+    }
+
+    fn downloads(&self) -> DownloadManager {
+        match self.rt.upgrade() {
+            Some(rt) => rt.downloads().clone(),
+            None => DownloadManager::new(&self.data_dir()),
+        }
+    }
+
+    fn set_media_tela_bin(&self, path: String) -> Result<(), String> {
+        let Some(rt) = self.rt.upgrade() else {
+            return Err("服务未就绪".into());
+        };
+        let mut cfg = rt.config();
+        cfg.media_tela_bin = path;
+        rt.update_config(cfg).map(|_| ())
+    }
+
+    fn set_media_ffmpeg_dir(&self, path: String) -> Result<(), String> {
+        let Some(rt) = self.rt.upgrade() else {
+            return Err("服务未就绪".into());
+        };
+        let mut cfg = rt.config();
+        cfg.media_ffmpeg_dir = path;
+        rt.update_config(cfg).map(|_| ())
     }
 }

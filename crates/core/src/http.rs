@@ -1,5 +1,5 @@
 use axum::body::Body;
-use axum::extract::{Query, Request, State};
+use axum::extract::{Path as AxPath, Query, Request, State};
 use axum::http::{header, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -94,6 +94,28 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/app/update/apply", post(app_update_apply))
         .route("/api/app/update/progress", get(app_update_progress))
         .route("/api/connect", get(connect))
+        .route("/api/media/snapshot", get(media_snapshot))
+        .route("/api/media/catalog", get(media_catalog))
+        .route("/api/media/models/download", post(media_models_download))
+        .route("/api/media/setup/engine", post(media_setup_engine))
+        .route("/api/media/setup", get(media_setup))
+        .route("/api/media/setup/apply", post(media_setup_apply))
+        .route("/api/media/models/delete", post(media_models_delete))
+        .route("/api/media/probe", post(media_probe))
+        .route("/api/media/doctor", post(media_doctor))
+        .route("/api/media/preflight", post(media_preflight))
+        .route("/api/media/jobs", get(media_jobs).post(media_job_create))
+        .route("/api/media/jobs/{id}/cancel", post(media_job_cancel))
+        .route("/api/media/jobs/{id}/retry", post(media_job_retry))
+        .route("/api/media/jobs/{id}/log", get(media_job_log))
+        .route("/api/media/queue/pause", post(media_queue_pause))
+        .route("/api/media/queue/resume", post(media_queue_resume))
+        .route("/api/media/gpu/yield", post(media_gpu_yield))
+        .route("/api/media/outputs", get(media_outputs))
+        .route("/api/media/outputs/{id}/star", post(media_output_star))
+        .route("/api/media/outputs/{id}/delete", post(media_output_delete))
+        .route("/api/media/outputs/{id}/file", get(media_output_file))
+        .route("/api/media/outputs/{id}/export", post(media_output_export))
         .fallback(static_file)
         .layer(axum::middleware::from_fn(cors))
         .with_state(ctx);
@@ -132,6 +154,18 @@ async fn snapshot(State(ctx): State<Ctx>) -> Json<Value> {
 }
 
 async fn start(State(ctx): State<Ctx>) -> Json<Value> {
+    if let Some(holder) = ctx.rt.llm_gpu_conflict() {
+        return Json(json!({
+            "ok": false,
+            "code": "gpu_busy",
+            "error": format!("显卡 GPU {} 正被{}占用", holder.device, holder.label),
+            "data": {
+                "holder": holder,
+                "reason": if ctx.rt.media().has_running_job() { "use" } else { "idle" },
+                "snapshot": snapshot_value(&ctx.rt)
+            }
+        }));
+    }
     let rt = ctx.rt.clone();
     tokio::spawn(async move {
         let _ = rt.start_service().await;
@@ -618,6 +652,268 @@ fn content_type(path: &Path) -> &'static str {
         "woff" => "font/woff",
         _ => "application/octet-stream",
     }
+}
+
+fn valid_short_id(id: &str) -> bool {
+    id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+async fn media_snapshot(State(ctx): State<Ctx>) -> Json<Value> {
+    Json(json!({ "ok": true, "data": ctx.rt.media().snapshot() }))
+}
+
+async fn media_catalog(State(ctx): State<Ctx>) -> Json<Value> {
+    Json(json!({ "ok": true, "data": ctx.rt.media().catalog_view() }))
+}
+
+async fn media_models_download(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let ids: Vec<String> = body
+        .get("model_ids")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let result = if let Some(bundle) = body.get("bundle_id").and_then(Value::as_str) {
+        ctx.rt.media().start_bundle_download(bundle)
+    } else if !ids.is_empty() {
+        ctx.rt.media().start_model_downloads(ids)
+    } else {
+        Err("缺少 bundle_id 或 model_ids".into())
+    };
+    match result {
+        Ok(queued) => Json(json!({ "ok": true, "data": { "queued": queued } })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn media_setup_engine(State(ctx): State<Ctx>) -> Json<Value> {
+    match ctx.rt.media().start_engine_install() {
+        Ok(()) => Json(json!({ "ok": true, "data": ctx.rt.media().engine_setup() })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn media_setup(State(ctx): State<Ctx>) -> Json<Value> {
+    let media = ctx.rt.media();
+    let steps = media.setup_steps();
+    let snap = media.snapshot();
+    Json(json!({
+        "ok": true,
+        "data": {
+            "steps": steps,
+            "ready": snap.readiness.ready,
+            "setup_done": snap.settings.setup_done,
+            "engine_setup": snap.engine_setup,
+            "ffmpeg_setup": snap.ffmpeg_setup,
+        }
+    }))
+}
+
+async fn media_setup_apply(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let step = body.get("step").and_then(Value::as_str).unwrap_or("");
+    let result = match step {
+        "engine" => ctx.rt.media().start_engine_install(),
+        "ffmpeg" => ctx.rt.media().start_ffmpeg_install(),
+        other => Err(format!("不支持的步骤：{other}")),
+    };
+    match result {
+        Ok(()) => Json(json!({ "ok": true, "data": ctx.rt.media().snapshot() })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn media_models_delete(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let id = body.get("model_id").and_then(Value::as_str).unwrap_or("").trim();
+    if id.is_empty() {
+        return Json(json!({ "ok": false, "error": "缺少 model_id" }));
+    }
+    match ctx.rt.media().delete_model(id) {
+        Ok(()) => Json(json!({ "ok": true, "data": ctx.rt.media().snapshot() })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn media_probe(State(ctx): State<Ctx>) -> Json<Value> {
+    let probe = ctx.rt.media().probe_engine().await;
+    Json(json!({ "ok": true, "data": probe }))
+}
+
+async fn media_doctor(State(ctx): State<Ctx>) -> Json<Value> {
+    let doc = ctx.rt.media().doctor().await;
+    Json(json!({ "ok": true, "data": doc }))
+}
+
+async fn media_preflight(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let Some(recipe_value) = body.get("recipe") else {
+        return Json(json!({ "ok": false, "code": "invalid", "error": "缺少 recipe" }));
+    };
+    let recipe: crate::media::MediaRecipe = match serde_json::from_value(recipe_value.clone()) {
+        Ok(r) => r,
+        Err(e) => return Json(json!({ "ok": false, "code": "invalid", "error": format!("配方格式错误：{e}") })),
+    };
+    let items = ctx.rt.media().preflight(&recipe);
+    Json(json!({ "ok": true, "data": { "items": items } }))
+}
+
+async fn media_jobs(State(ctx): State<Ctx>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+    let limit = q.get("limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(100);
+    let statuses: Vec<&str> = q
+        .get("status")
+        .map(|s| s.split(',').map(str::trim).filter(|v| !v.is_empty()).collect())
+        .unwrap_or_default();
+    let filter = if statuses.is_empty() { None } else { Some(statuses.as_slice()) };
+    match ctx.rt.media().store.list_jobs(filter, limit) {
+        Ok(jobs) => Json(json!({ "ok": true, "data": jobs })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn media_job_create(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let Some(recipe_value) = body.get("recipe") else {
+        return Json(json!({ "ok": false, "code": "invalid", "error": "缺少 recipe" }));
+    };
+    let mut recipe: crate::media::MediaRecipe = match serde_json::from_value(recipe_value.clone()) {
+        Ok(r) => r,
+        Err(e) => return Json(json!({ "ok": false, "code": "invalid", "error": format!("配方格式错误：{e}") })),
+    };
+    if let Err(e) = ctx.rt.media().resolve_submission_refs(&mut recipe) {
+        return Json(json!({ "ok": false, "code": "invalid_ref", "error": e }));
+    }
+    let issues = ctx.rt.media().preflight(&recipe);
+    if issues.iter().any(|i| i.level == "error") {
+        return Json(json!({ "ok": false, "code": "preflight_failed", "error": "预检未通过", "data": { "issues": issues } }));
+    }
+    match ctx.rt.media().submit(recipe, "local", 0) {
+        Ok(job) => Json(json!({ "ok": true, "data": job })),
+        Err(crate::media::SubmitError::Invalid(issues)) => {
+            Json(json!({ "ok": false, "code": "preflight_failed", "error": "预检未通过", "data": { "issues": issues } }))
+        }
+        Err(crate::media::SubmitError::Storage(e)) => Json(json!({ "ok": false, "code": "storage", "error": e })),
+    }
+}
+
+async fn media_job_cancel(State(ctx): State<Ctx>, AxPath(id): AxPath<String>) -> Json<Value> {
+    if !valid_short_id(&id) {
+        return Json(json!({ "ok": false, "code": "not_found", "error": "任务不存在" }));
+    }
+    match ctx.rt.media().cancel(&id) {
+        Ok(true) => Json(json!({ "ok": true })),
+        Ok(false) => Json(json!({ "ok": false, "code": "not_found", "error": "任务无法取消或不存在" })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn media_job_retry(State(ctx): State<Ctx>, AxPath(id): AxPath<String>) -> Json<Value> {
+    if !valid_short_id(&id) {
+        return Json(json!({ "ok": false, "code": "not_found", "error": "任务不存在" }));
+    }
+    match ctx.rt.media().retry(&id) {
+        Ok(true) => Json(json!({ "ok": true })),
+        Ok(false) => Json(json!({ "ok": false, "code": "invalid", "error": "只有失败、取消或中断的任务可以重试" })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn media_job_log(State(ctx): State<Ctx>, AxPath(id): AxPath<String>) -> Json<Value> {
+    if !valid_short_id(&id) {
+        return Json(json!({ "ok": false, "code": "not_found", "error": "任务不存在" }));
+    }
+    let path = ctx.rt.paths().data_dir.join("logs").join("media").join(format!("{id}.log"));
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(200);
+    Json(json!({ "ok": true, "data": { "log": lines[start..].join("\n") } }))
+}
+
+async fn media_queue_pause(State(ctx): State<Ctx>) -> Json<Value> {
+    ctx.rt.media().pause_queue();
+    Json(json!({ "ok": true, "data": ctx.rt.media().snapshot() }))
+}
+
+async fn media_queue_resume(State(ctx): State<Ctx>) -> Json<Value> {
+    ctx.rt.media().resume_queue();
+    Json(json!({ "ok": true, "data": ctx.rt.media().snapshot() }))
+}
+
+async fn media_gpu_yield(State(ctx): State<Ctx>) -> Json<Value> {
+    match ctx.rt.media().yield_gpu() {
+        Ok(()) => Json(json!({ "ok": true })),
+        Err(code) => Json(json!({ "ok": false, "code": code, "error": "创作任务正在使用显卡" })),
+    }
+}
+
+async fn media_outputs(State(ctx): State<Ctx>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+    let kind = q.get("kind").map(String::as_str).filter(|v| matches!(*v, "video" | "image"));
+    let starred = q.get("starred").map(|v| v == "1" || v == "true").unwrap_or(false);
+    let limit = q.get("limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(60);
+    let offset = q.get("offset").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+    match ctx.rt.media().store.list_outputs(kind, starred, limit, offset) {
+        Ok(rows) => Json(json!({ "ok": true, "data": rows })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn media_output_star(State(ctx): State<Ctx>, AxPath(id): AxPath<String>, Json(body): Json<Value>) -> Json<Value> {
+    let starred = body.get("starred").and_then(Value::as_bool).unwrap_or(false);
+    match ctx.rt.media().store.set_starred(&id, starred) {
+        Ok(true) => Json(json!({ "ok": true })),
+        Ok(false) => Json(json!({ "ok": false, "code": "not_found", "error": "作品不存在" })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn media_output_delete(State(ctx): State<Ctx>, AxPath(id): AxPath<String>) -> Json<Value> {
+    match ctx.rt.media().delete_output(&id) {
+        Ok(true) => Json(json!({ "ok": true })),
+        Ok(false) => Json(json!({ "ok": false, "code": "not_found", "error": "作品不存在" })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn media_output_export(State(ctx): State<Ctx>, AxPath(id): AxPath<String>, Json(body): Json<Value>) -> Json<Value> {
+    let Some(dir) = body.get("dir").and_then(Value::as_str) else {
+        return Json(json!({ "ok": false, "code": "invalid", "error": "缺少导出目录" }));
+    };
+    let Some(row) = ctx.rt.media().store.get_output(&id).ok().flatten() else {
+        return Json(json!({ "ok": false, "code": "not_found", "error": "作品不存在" }));
+    };
+    let src = Path::new(&row.path);
+    let Some(name) = src.file_name() else {
+        return Json(json!({ "ok": false, "code": "invalid", "error": "作品文件路径无效" }));
+    };
+    let dest_dir = Path::new(dir);
+    if !dest_dir.is_dir() {
+        return Json(json!({ "ok": false, "code": "invalid", "error": "导出目录不存在" }));
+    }
+    let dest = dest_dir.join(name);
+    match std::fs::copy(src, &dest) {
+        Ok(_) => Json(json!({ "ok": true, "data": { "path": dest.to_string_lossy() } })),
+        Err(e) => Json(json!({ "ok": false, "code": "io", "error": format!("导出失败：{e}") })),
+    }
+}
+
+async fn media_output_file(State(ctx): State<Ctx>, AxPath(id): AxPath<String>) -> Response {
+    let Some(row) = ctx.rt.media().store.get_output(&id).ok().flatten() else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let path = PathBuf::from(&row.path);
+    if !path.is_file() {
+        return (StatusCode::NOT_FOUND, "file missing").into_response();
+    }
+    let Ok(bytes) = std::fs::read(&path) else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "read failed").into_response();
+    };
+    let mime = match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        _ => "image/png",
+    };
+    ([(header::CONTENT_TYPE, mime)], Body::from(bytes)).into_response()
 }
 
 async fn static_file(State(ctx): State<Ctx>, method: Method, uri: Uri) -> Response {

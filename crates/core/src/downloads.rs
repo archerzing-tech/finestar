@@ -656,6 +656,59 @@ impl DownloadManager {
         Ok(job)
     }
 
+    /// Start a media model download (catalog file with pinned SHA-256).
+    pub fn start_media(
+        &self,
+        model: &crate::media::catalog::MediaModel,
+        models_dir: &Path,
+        hf_endpoint: &str,
+    ) -> Result<DownloadJob, String> {
+        let dest = crate::media::catalog::model_path(models_dir, model);
+        let id = crate::media::catalog::download_id(model.id);
+        if dest.is_file() {
+            let len = file_len(&dest);
+            if len == model.size_bytes {
+                let synth = media_catalog_model(model, &id);
+                return Ok(self.mark_ready(&synth, &dest));
+            }
+        }
+        if self.has_active() {
+            return Err("已有模型正在下载，请等待完成或先暂停/取消".into());
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("无法创建模型目录 {}：{e}", parent.display()))?;
+        }
+        let part = part_path(&dest);
+        let downloaded = file_len(&part);
+        let now = now_secs();
+        let job = DownloadJob {
+            id: id.clone(),
+            display_name: model.display_name.to_string(),
+            file_name: model.filename.to_string(),
+            dest_path: display_path(&dest),
+            state: DownloadState::Queued,
+            total_bytes: model.size_bytes,
+            downloaded_bytes: downloaded,
+            speed_bps: 0,
+            eta_secs: None,
+            error: None,
+            started_at: now,
+            updated_at: now,
+            kind: "media_model".into(),
+            files: Vec::new(),
+        };
+        {
+            let mut map = self.inner.data.lock().unwrap_or_else(|e| e.into_inner());
+            map.insert(id.clone(), job.clone());
+        }
+        persist_inner(&self.inner);
+        let synth = media_catalog_model(model, &id);
+        let urls = crate::media::catalog::download_urls(model, hf_endpoint);
+        self.spawn_job(synth, dest, urls);
+        Ok(job)
+    }
+
     fn spawn_job(&self, model: CatalogModel, dest: PathBuf, urls: Vec<String>) {
         if let Some(parent) = dest.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -848,6 +901,44 @@ impl DownloadManager {
         }
         persist_inner(&self.inner);
     }
+}
+
+fn media_catalog_model(m: &crate::media::catalog::MediaModel, id: &str) -> CatalogModel {
+    CatalogModel {
+        id: id.to_string(),
+        display_name: m.display_name.to_string(),
+        family: "MiniMax-H3".into(),
+        params: String::new(),
+        quant: m.precision.to_string(),
+        file_name: m.filename.to_string(),
+        repo: m.repo.to_string(),
+        size_bytes: m.size_bytes,
+        license: String::new(),
+        source_url: format!("https://huggingface.co/{}", m.repo),
+        capabilities: Vec::new(),
+        context_length: 0,
+        min_ram_gb: 0,
+        recommended_ram_gb: 0,
+        description: String::new(),
+        recommended: m.recommended,
+        sha256: Some(m.sha256.to_string()),
+    }
+}
+
+fn file_sha256(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| format!("无法读取文件：{e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 1024 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("读取文件失败：{e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 async fn run_job(inner: &Arc<Inner>, model: &CatalogModel, dest: &Path, urls: &[String], flag: &Arc<AtomicU8>) {
@@ -1055,6 +1146,33 @@ async fn run_job(inner: &Arc<Inner>, model: &CatalogModel, dest: &Path, urls: &[
             j.downloaded_bytes = downloaded;
             j.total_bytes = total;
         });
+        if let Some(expected) = model.sha256.as_deref().filter(|s| !s.is_empty()) {
+            set_job(inner, id, true, |j| {
+                j.state = DownloadState::Verifying;
+                j.speed_bps = 0;
+                j.eta_secs = None;
+            });
+            let part_for_hash = part.clone();
+            let expected_owned = expected.to_string();
+            let actual = tokio::task::spawn_blocking(move || file_sha256(&part_for_hash)).await;
+            match actual {
+                Ok(Ok(got)) if got.eq_ignore_ascii_case(&expected_owned) => {}
+                Ok(Ok(got)) => {
+                    let _ = tokio::fs::remove_file(&part).await;
+                    let err = format!("SHA-256 校验失败：期望 {expected_owned}，实际 {got}");
+                    errors.push(format!("{url}：{err}"));
+                    continue 'urls;
+                }
+                Ok(Err(e)) => {
+                    errors.push(format!("{url}：{e}"));
+                    continue 'urls;
+                }
+                Err(e) => {
+                    errors.push(format!("{url}：校验任务失败 {e}"));
+                    continue 'urls;
+                }
+            }
+        }
         finalize(inner, &part, dest, total);
         return;
         }
@@ -1404,6 +1522,7 @@ mod tests {
             recommended_ram_gb: 2,
             description: String::new(),
             recommended: false,
+            sha256: None,
         }
     }
 

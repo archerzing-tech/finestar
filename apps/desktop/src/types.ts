@@ -10,7 +10,7 @@ export type ServiceState =
   | 'stopped'
   | 'unavailable';
 
-export type Page = 'overview' | 'board' | 'models' | 'remote' | 'connect' | 'activity' | 'settings';
+export type Page = 'overview' | 'board' | 'models' | 'studio' | 'remote' | 'connect' | 'activity' | 'settings';
 
 export interface RequestRow {
   at: string;
@@ -95,6 +95,13 @@ export interface ServiceSnapshot {
   error: string | null;
   start_elapsed_secs?: number | null;
   start_message?: string | null;
+  gpu?: {
+    mode: string;
+    llm_device: number;
+    media_device: number;
+    leases: { owner: 'llm' | 'media'; device: number; pid?: number | null; label: string; acquired_at: number }[];
+    gpus: { index: number; name: string; vram_total_mb: number; vram_used_mb: number; arch?: string | null }[];
+  };
 }
 
 export interface HealthItem {
