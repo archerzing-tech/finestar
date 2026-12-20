@@ -109,29 +109,35 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     is_prerelease(current) && !is_prerelease(latest)
 }
 
-fn platform_asset_suffix() -> &'static str {
+fn platform_asset_key() -> &'static str {
     if cfg!(target_os = "windows") {
-        "windows-x64.zip"
+        "windows-x64"
     } else if cfg!(target_os = "macos") {
         if cfg!(target_arch = "aarch64") {
-            "macos-arm64.zip"
+            "macos-arm64"
         } else {
-            "macos-x64.zip"
+            "macos-x64"
         }
     } else {
-        "linux-x64.zip"
+        "linux-x64"
     }
 }
 
-fn pick_asset<'a>(assets: &'a [Value], suffix: &str) -> Option<&'a Value> {
-    assets
-        .iter()
-        .find(|a| a.get("name").and_then(Value::as_str).is_some_and(|n| n.ends_with(suffix)))
+fn pick_asset<'a>(assets: &'a [Value], key: &str) -> Option<&'a Value> {
+    let stem = format!("-{key}");
+    let installer = format!("{stem}-setup.exe");
+    let exe = format!("{stem}.exe");
+    let zip = format!("{stem}.zip");
+    assets.iter().find(|a| {
+        a.get("name").and_then(Value::as_str).is_some_and(|n| {
+            n.ends_with(&installer) || n.ends_with(&exe) || n.ends_with(&zip)
+        })
+    })
 }
 
 fn release_asset(release: &Value) -> Option<&Value> {
     let assets = release.get("assets")?.as_array()?;
-    pick_asset(assets, platform_asset_suffix())
+    pick_asset(assets, platform_asset_key())
 }
 
 fn github_client() -> Result<reqwest::Client, String> {
@@ -175,7 +181,7 @@ async fn check_manifest(client: &reqwest::Client, github_mirror: &str) -> Option
             checked_at: local_time(),
             ..Default::default()
         };
-        let asset_key = platform_asset_suffix().trim_end_matches(".zip");
+        let asset_key = platform_asset_key();
         let asset = manifest
             .get("assets")
             .and_then(|a| a.get(asset_key))
@@ -410,28 +416,51 @@ fn find_extracted_root(staging: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Download and extract the new release into
-/// `<data_dir>/updates/staged`. Returns the folder that contains the new files.
-pub async fn stage(info: &UpdateInfo, data_dir: &Path, github_mirror: &str) -> Result<PathBuf, String> {
+pub struct StagedUpdate {
+    /// Extracted folder root, or the downloaded installer executable.
+    pub path: PathBuf,
+    /// True when `path` is a Windows installer (`.exe`) instead of a zip folder.
+    pub installer: bool,
+}
+
+/// Download the new release into `<data_dir>/updates`. Windows installers are
+/// kept as `setup.exe`; portable zips are extracted into `staged/`.
+pub async fn stage(info: &UpdateInfo, data_dir: &Path, github_mirror: &str) -> Result<StagedUpdate, String> {
     let Some(url) = info.asset_url.as_deref() else {
         return Err("没有可下载的安装包".into());
     };
     let base = data_dir.join("updates");
-    let zip = base.join("download.zip");
     let staging = base.join("staged");
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&base).map_err(|e| format!("无法创建更新目录：{e}"))?;
     let total = info.asset_size;
+    let path_only = url.split(['?', '#']).next().unwrap_or(url);
+    let is_installer = path_only.to_ascii_lowercase().ends_with(".exe");
+    if is_installer {
+        let setup = base.join("setup.exe");
+        let _ = std::fs::remove_file(&setup);
+        download_asset(url, github_mirror, &setup, total).await?;
+        return Ok(StagedUpdate {
+            path: setup,
+            installer: true,
+        });
+    }
+    let zip = base.join("download.zip");
     download_asset(url, github_mirror, &zip, total).await?;
     set_progress("extracting", total.unwrap_or(0), total, None);
     extract_zip(&zip, &staging)?;
     let _ = std::fs::remove_file(&zip);
-    find_extracted_root(&staging).ok_or_else(|| "安装包里没有找到 FineStar 程序".to_string())
+    let root = find_extracted_root(&staging)
+        .ok_or_else(|| "安装包里没有找到 FineStar 程序".to_string())?;
+    Ok(StagedUpdate {
+        path: root,
+        installer: false,
+    })
 }
 
-/// Start a helper that waits for this process to exit, replaces the program
-/// files in `install_dir`, then launches the new version.
-pub fn spawn_apply(install_dir: &Path, staged: &Path) -> Result<(), String> {
+/// Start a helper that waits for this process to exit, installs or replaces the
+/// program files, then launches the new version.
+pub fn spawn_apply(install_dir: &Path, staged: &StagedUpdate) -> Result<(), String> {
     let pid = std::process::id();
     let exe = install_dir.join(if cfg!(windows) {
         "finestar-desktop.exe"
@@ -441,11 +470,22 @@ pub fn spawn_apply(install_dir: &Path, staged: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
         let script_path = std::env::temp_dir().join(format!("finestar-update-{pid}.cmd"));
+        let apply = if staged.installer {
+            format!(
+                "\"{setup}\" /S\r\nstart \"\" \"{exe}\"\r\ndel /Q \"{setup}\"\r\n",
+                setup = staged.path.display(),
+                exe = exe.display()
+            )
+        } else {
+            format!(
+                "xcopy \"{staged}\\*\" \"{install}\\\" /E /Y /I >nul\r\nstart \"\" \"{exe}\"\r\nrmdir /S /Q \"{staged}\"\r\n",
+                staged = staged.path.display(),
+                install = install_dir.display(),
+                exe = exe.display()
+            )
+        };
         let script = format!(
-            "@echo off\r\nsetlocal\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" 2>nul | findstr /C:\"{pid}\" >nul\r\nif not errorlevel 1 (\r\n  timeout /t 1 /nobreak >nul\r\n  goto wait\r\n)\r\nxcopy \"{staged}\\*\" \"{install}\\\" /E /Y /I >nul\r\nstart \"\" \"{exe}\"\r\nrmdir /S /Q \"{staged}\"\r\ndel \"%~f0\"\r\n",
-            staged = staged.display(),
-            install = install_dir.display(),
-            exe = exe.display()
+            "@echo off\r\nsetlocal\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" 2>nul | findstr /C:\"{pid}\" >nul\r\nif not errorlevel 1 (\r\n  timeout /t 1 /nobreak >nul\r\n  goto wait\r\n)\r\n{apply}del \"%~f0\"\r\n"
         );
         std::fs::write(&script_path, script).map_err(|e| format!("无法写入更新脚本：{e}"))?;
         let mut cmd = std::process::Command::new("cmd.exe");
@@ -460,10 +500,13 @@ pub fn spawn_apply(install_dir: &Path, staged: &Path) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
+        if staged.installer {
+            return Err("此更新包不支持当前系统".into());
+        }
         let script_path = std::env::temp_dir().join(format!("finestar-update-{pid}.sh"));
         let script = format!(
             "#!/bin/sh\nwhile kill -0 {pid} 2>/dev/null; do sleep 1; done\ncp -R \"{staged}/.\" \"{install}/\"\nrm -rf \"{staged}\"\nopen \"{exe}\" 2>/dev/null || \"{exe}\" &\nrm -f \"$0\"\n",
-            staged = staged.display(),
+            staged = staged.path.display(),
             install = install_dir.display(),
             exe = exe.display()
         );
@@ -540,11 +583,17 @@ mod tests {
             serde_json::json!({"name": "finestar-v0.2.2-macos-arm64.zip"}),
             serde_json::json!({"name": "finestar-v0.2.2-windows-x64.zip"}),
         ];
-        let picked = pick_asset(&assets, "windows-x64.zip").unwrap();
+        let picked = pick_asset(&assets, "windows-x64").unwrap();
         assert_eq!(
             picked.get("name").and_then(Value::as_str),
             Some("finestar-v0.2.2-windows-x64.zip")
         );
-        assert!(pick_asset(&assets, "linux-x64.zip").is_none());
+        assert!(pick_asset(&assets, "linux-x64").is_none());
+        let setup_assets = vec![serde_json::json!({"name": "finestar-v0.2.8-windows-x64-setup.exe"})];
+        let setup = pick_asset(&setup_assets, "windows-x64").unwrap();
+        assert_eq!(
+            setup.get("name").and_then(Value::as_str),
+            Some("finestar-v0.2.8-windows-x64-setup.exe")
+        );
     }
 }
