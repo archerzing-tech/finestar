@@ -131,7 +131,16 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
   const [selectingId, setSelectingId] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<CatalogView | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [modelTab, setModelTab] = useState<'llm' | 'media'>('llm');
+  const [modelTab, setModelTab] = useState<'llm' | 'media'>(() => {
+    try {
+      const v = localStorage.getItem('finestar.modelsTab');
+      if (v === 'media' || v === 'llm') return v;
+    } catch {}
+    return 'llm';
+  });
+  useEffect(() => {
+    try { localStorage.removeItem('finestar.modelsTab'); } catch {}
+  }, []);
   const activeRef = useRef(false);
   const [mediaCatalog, setMediaCatalog] = useState<MediaCatalog | null>(null);
   const [mediaSnap, setMediaSnap] = useState<MediaSnapshot | null>(null);

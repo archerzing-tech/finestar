@@ -545,7 +545,7 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
               <div style={{ fontSize: 11, color: '#f28b82', marginTop: 6, wordBreak: 'break-all' }}>{modelDownload.error}</div>
             )}
             <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-              <button className="btn ghost" onClick={() => onGo && onGo('models')}>
+              <button className="btn ghost" onClick={() => { try { localStorage.setItem('finestar.modelsTab', 'media'); } catch {} onGo && onGo('models'); }}>
                 {readiness.models_ready ? '管理模型' : '前往模型页面下载'}
               </button>
             </div>
@@ -1026,7 +1026,7 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
               模型下载已统一到“模型”页面。那里可按“语言类 / 视频图片类”查看与下载，进度也会在那里显示。
             </div>
             <div style={{ marginTop: 10 }}>
-              <button className="btn" onClick={() => onGo && onGo('models')}>
+              <button className="btn" onClick={() => { try { localStorage.setItem('finestar.modelsTab', 'media'); } catch {} onGo && onGo('models'); }}>
                 前往“模型”页面下载
               </button>
             </div>
@@ -1108,7 +1108,7 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
                     ? `已安装 ${readiness.installed_models}/${readiness.total_models} 个模型文件`
                     : `已安装 ${readiness?.installed_models ?? 0}/${readiness?.total_models ?? 0} 个文件，至少完成一个套餐`,
                   action: (
-                    <button className="btn ghost" onClick={() => { setWizardDismissed(true); onGo && onGo('models'); }}>
+                    <button className="btn ghost" onClick={() => { setWizardDismissed(true); try { localStorage.setItem('finestar.modelsTab', 'media'); } catch {} onGo && onGo('models'); }}>
                       前往模型页面
                     </button>
                   ),
