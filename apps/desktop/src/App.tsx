@@ -465,7 +465,7 @@ export default function App() {
           {page === 'models' && (
             <Models snapshot={snapshot} lang={lang} demo={demo} onToast={showToast} onSnapshot={setLive} onGo={setPage} />
           )}
-          {page === 'studio' && <Studio lang={lang} onToast={showToast} />}
+          {page === 'studio' && <Studio lang={lang} onToast={showToast} onGo={setPage} />}
           {page === 'remote' && (
             <Remote snapshot={snapshot} lang={lang} demo={demo} onCopy={copy} onToast={showToast} onSnapshot={setLive} />
           )}

@@ -4,10 +4,7 @@ import Select from '../Select';
 import type { Lang } from '../types';
 import {
   cancelMediaJob,
-  deleteMediaModel,
   deleteOutput,
-  downloadMediaBundle,
-  downloadMediaModels,
   exportOutput,
   fetchJobLog,
   fetchMediaCatalog,
@@ -117,7 +114,7 @@ const inputStyle: React.CSSProperties = {
 const rowStyle: React.CSSProperties = { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' };
 const fieldStyle: React.CSSProperties = { flex: '1 1 160px', minWidth: 140 };
 
-export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: string) => void }) {
+export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (msg: string) => void; onGo?: (page: 'overview' | 'board' | 'models' | 'studio' | 'remote' | 'connect' | 'activity' | 'settings') => void }) {
   const [tab, setTab] = useState<Tab>('generate');
   const [snap, setSnap] = useState<MediaSnapshot | null>(null);
   const [jobs, setJobs] = useState<MediaJob[]>([]);
@@ -368,28 +365,6 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
     refreshCatalog();
   };
 
-  const startModelDownload = async (modelId: string) => {
-    const res = await downloadMediaModels([modelId]);
-    if (!res.ok) {
-      onToast(res.error ?? '启动模型下载失败');
-      return;
-    }
-    onToast(lang === 'zh' ? '已加入模型下载队列' : 'Model download queued');
-    refresh();
-    refreshCatalog();
-  };
-
-  const startBundleDownload = async (bundleId: string) => {
-    const res = await downloadMediaBundle(bundleId);
-    if (!res.ok) {
-      onToast(res.error ?? '启动模型下载失败');
-      return;
-    }
-    onToast(lang === 'zh' ? '已加入模型下载队列，进度见上方或下载中心' : 'Model download queued');
-    refresh();
-    refreshCatalog();
-  };
-
   const readyBundles: MediaBundleStatus[] = snap?.catalog_ready.filter((b) => b.ready) ?? [];
 
   return (
@@ -570,17 +545,8 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
               <div style={{ fontSize: 11, color: '#f28b82', marginTop: 6, wordBreak: 'break-all' }}>{modelDownload.error}</div>
             )}
             <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-              {!readiness.models_ready && (
-                <button
-                  className="btn"
-                  disabled={modelBusy}
-                  onClick={() => startBundleDownload(readiness.recommended_bundle)}
-                >
-                  {modelBusy ? '下载中…' : '一键下载推荐模型套餐'}
-                </button>
-              )}
-              <button className="btn ghost" onClick={() => setTab('engine')}>
-                {readiness.models_ready ? '管理模型' : '查看全部套餐'}
+              <button className="btn ghost" onClick={() => onGo && onGo('models')}>
+                {readiness.models_ready ? '管理模型' : '前往模型页面下载'}
               </button>
             </div>
           </div>
@@ -841,14 +807,14 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
             <button className="btn ghost" onClick={refreshOutputs}>刷新</button>
           </div>
           {outputs.length === 0 && <div style={{ fontSize: 13, color: '#9aa0a6' }}>还没有作品</div>}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 14 }}>
             {outputs.map((out) => (
               <div key={out.id} style={{ border: '1px solid #2a2c2f', borderRadius: 8, overflow: 'hidden', background: '#111214' }}>
-                <div style={{ height: 150, background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <div style={{ height: 260, background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   {out.kind === 'video' ? (
-                    <video src={outputFileUrl(out.id)} controls style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                    <video src={outputFileUrl(out.id)} controls style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />
                   ) : (
-                    <img src={outputFileUrl(out.id)} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                    <img src={outputFileUrl(out.id)} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />
                   )}
                 </div>
                 <div style={{ padding: 8, fontSize: 12 }}>
@@ -1055,117 +1021,15 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
           </div>
 
           <div style={sectionStyle}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <b style={{ fontSize: 13 }}>模型套餐</b>
-              <span style={{ fontSize: 12, color: '#9aa0a6' }}>
-                下载走 Hugging Face 镜像（hf-mirror.com），失败自动切换官方源；全部校验 SHA-256。
-              </span>
+            <b style={{ fontSize: 13 }}>模型下载</b>
+            <div style={{ fontSize: 12, color: '#9aa0a6', marginTop: 6, lineHeight: 1.6 }}>
+              模型下载已统一到“模型”页面。那里可按“语言类 / 视频图片类”查看与下载，进度也会在那里显示。
             </div>
-            {modelBusy && (
-              <div style={{ marginTop: 10 }}>
-                <div style={{ fontSize: 12, marginBottom: 4 }}>
-                  {modelDownload?.display_name ?? '准备下载'}
-                  {' · '}
-                  {fmtPct(modelDownload?.downloaded_bytes ?? 0, modelDownload?.total_bytes ?? 0)}%
-                  {modelDownload?.queued ? ` · 队列还有 ${modelDownload.queued} 个` : ''}
-                </div>
-                <div style={{ height: 6, background: '#2a2c2f', borderRadius: 999, overflow: 'hidden' }}>
-                  <div
-                    style={{
-                      height: '100%',
-                      width: `${fmtPct(modelDownload?.downloaded_bytes ?? 0, modelDownload?.total_bytes ?? 0)}%`,
-                      background: '#6fcf97',
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-            {modelDownload?.error && (
-              <div style={{ fontSize: 12, color: '#f28b82', marginTop: 8, wordBreak: 'break-all' }}>{modelDownload.error}</div>
-            )}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 10, marginTop: 12 }}>
-              {(catalog?.bundles ?? snap?.catalog_ready ?? []).map((b) => (
-                <div
-                  key={b.id}
-                  style={{
-                    border: `1px solid ${b.ready ? '#2f6f4f' : '#3a3d41'}`,
-                    borderRadius: 8,
-                    padding: 12,
-                    background: b.ready ? '#14231b' : '#111214',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <b style={{ fontSize: 13 }}>{b.display_name}</b>
-                    {b.recommended && (
-                      <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 999, background: '#1f3a55', color: '#9ecbff' }}>推荐</span>
-                    )}
-                    <span style={{ fontSize: 11, color: b.ready ? '#9be7bd' : '#f2c46b' }}>
-                      {b.ready ? '✓ 已安装' : `${b.installed_count}/${b.total_count} 文件`}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 12, color: '#9aa0a6', marginTop: 6, lineHeight: 1.5 }}>{b.description}</div>
-                  <div style={{ fontSize: 12, color: '#9aa0a6', marginTop: 6 }}>
-                    总计 {fmtBytes(b.total_bytes)} · 最低显存 {b.min_vram_gb} GB
-                    {!b.ready && ` · 还需下载 ${fmtBytes(b.missing_bytes)}`}
-                  </div>
-                  <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
-                    {!b.ready && (
-                      <button
-                        className="btn"
-                        disabled={modelBusy}
-                        onClick={() => startBundleDownload(b.id)}
-                      >
-                        {b.installed_count > 0 ? '下载缺失文件' : '一键下载套餐'}
-                      </button>
-                    )}
-                    {b.ready && <span style={{ fontSize: 12, color: '#9be7bd' }}>可用于创作</span>}
-                  </div>
-                </div>
-              ))}
+            <div style={{ marginTop: 10 }}>
+              <button className="btn" onClick={() => onGo && onGo('models')}>
+                前往“模型”页面下载
+              </button>
             </div>
-            {catalog && catalog.models.length > 0 && (
-              <div style={{ marginTop: 14 }}>
-                <b style={{ fontSize: 12, color: '#9aa0a6' }}>模型文件清单</b>
-                <div style={{ marginTop: 6, fontSize: 12 }}>
-                  {catalog.models.map((m) => (
-                    <div key={m.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0', borderTop: '1px solid #24262a' }}>
-                      <span style={{ width: 18, color: m.installed ? '#6fcf97' : '#6b7075' }}>{m.installed ? '✓' : '·'}</span>
-                      <span style={{ flex: 1, wordBreak: 'break-all' }}>{m.display_name}</span>
-                      <span style={{ color: '#6b7075' }}>{m.subdir}/{m.filename}</span>
-                      <span style={{ color: '#9aa0a6', whiteSpace: 'nowrap' }}>{fmtBytes(m.size_bytes)}</span>
-                      {!m.installed && (
-                        <button
-                          className="btn"
-                          style={{ padding: '2px 8px', fontSize: 11 }}
-                          disabled={modelBusy}
-                          onClick={() => startModelDownload(m.id)}
-                        >
-                          一键下载
-                        </button>
-                      )}
-                      {m.managed && (
-                        <button
-                          className="btn ghost"
-                          style={{ padding: '2px 8px', fontSize: 11 }}
-                          onClick={async () => {
-                            if (!window.confirm(`确定删除 ${m.display_name}？`)) return;
-                            const res = await deleteMediaModel(m.id);
-                            if (!res.ok) onToast(res.error ?? '删除失败');
-                            else {
-                              onToast(lang === 'zh' ? '已删除' : 'Deleted');
-                              refresh();
-                              refreshCatalog();
-                            }
-                          }}
-                        >
-                          删除
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         </>
       )}
@@ -1243,17 +1107,9 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
                   detail: readiness?.models_ready
                     ? `已安装 ${readiness.installed_models}/${readiness.total_models} 个模型文件`
                     : `已安装 ${readiness?.installed_models ?? 0}/${readiness?.total_models ?? 0} 个文件，至少完成一个套餐`,
-                  action: !readiness?.models_ready ? (
-                    <button
-                      className="btn"
-                      disabled={modelBusy}
-                      onClick={() => startBundleDownload(snap.readiness.recommended_bundle)}
-                    >
-                      {modelBusy ? '下载中…' : '一键下载推荐套餐'}
-                    </button>
-                  ) : (
-                    <button className="btn ghost" onClick={() => { setWizardDismissed(true); setTab('engine'); }}>
-                      查看全部
+                  action: (
+                    <button className="btn ghost" onClick={() => { setWizardDismissed(true); onGo && onGo('models'); }}>
+                      前往模型页面
                     </button>
                   ),
                 },

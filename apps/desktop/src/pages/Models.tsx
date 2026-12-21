@@ -17,6 +17,16 @@ import {
   type StrataCatalogItem,
 } from '../api';
 import type { Lang, Page, ServiceSnapshot } from '../types';
+import {
+  downloadMediaBundle,
+  downloadMediaModels,
+  fetchMediaCatalog,
+  fetchMediaSnapshot,
+  type MediaBundleStatus,
+  type MediaCatalog,
+  type MediaModelView,
+  type MediaSnapshot,
+} from '../mediaApi';
 
 interface Props {
   snapshot: ServiceSnapshot;
@@ -122,6 +132,9 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
   const [catalog, setCatalog] = useState<CatalogView | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const activeRef = useRef(false);
+  const [mediaCatalog, setMediaCatalog] = useState<MediaCatalog | null>(null);
+  const [mediaSnap, setMediaSnap] = useState<MediaSnapshot | null>(null);
+  const [mediaBusyId, setMediaBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     setName(snapshot.model_name);
@@ -148,6 +161,45 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
     activeRef.current = active;
   }, [demo, loadModels]);
 
+  const loadMedia = useCallback(async () => {
+    if (demo) return;
+    const [c, s] = await Promise.all([fetchMediaCatalog(), fetchMediaSnapshot()]);
+    if (c) setMediaCatalog(c);
+    if (s) setMediaSnap(s);
+  }, [demo]);
+
+  const startMediaBundle = async (bundleId: string) => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    setMediaBusyId(bundleId);
+    const res = await downloadMediaBundle(bundleId);
+    setMediaBusyId(null);
+    if (res.ok) {
+      onToast('已加入视频图片模型下载队列');
+      loadMedia();
+    } else {
+      onToast(res.error ?? '启动下载失败');
+    }
+  };
+
+  const startMediaModel = async (modelId: string) => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    setMediaBusyId(modelId);
+    const res = await downloadMediaModels([modelId]);
+    setMediaBusyId(null);
+    if (res.ok) {
+      onToast('已加入视频图片模型下载队列');
+      loadMedia();
+    } else {
+      onToast(res.error ?? '启动下载失败');
+    }
+  };
+
   const hasActiveJob = !!catalog && (
     catalog.models.some((m) => m.job && ACTIVE_STATES.includes(m.job.state))
     || (catalog.strata_models ?? []).some((m) => m.job && ACTIVE_STATES.includes(m.job.state))
@@ -157,7 +209,14 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
     if (demo) return;
     loadModels();
     loadCatalog();
-  }, [demo, loadModels, loadCatalog]);
+    loadMedia();
+  }, [demo, loadModels, loadCatalog, loadMedia]);
+
+  useEffect(() => {
+    if (demo) return;
+    const timer = window.setInterval(loadMedia, 4000);
+    return () => window.clearInterval(timer);
+  }, [demo, loadMedia]);
 
   useEffect(() => {
     if (demo || !hasActiveJob) return;
@@ -440,6 +499,7 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
                           <b>{name}</b>
                           {isCurrent && <span className="pill on" style={{ marginLeft: 6 }}>{t('mod.selected')}</span>}
                           {strata && <span className="pill strata" style={{ marginLeft: 6 }}>{t('mod.strataBadge')}</span>}
+                          <span className="pill off" style={{ marginLeft: 6, fontSize: 10 }}>语言类</span>
                           {(strata?.recommended || gguf?.recommended) && (
                             <span className="pill on" style={{ marginLeft: 6 }}>{t('mod.recommended')}</span>
                           )}
@@ -568,6 +628,113 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
               </table>
             </div>
           )}
+        </div>
+
+        <div className="panel" style={{ gridColumn: 'span 12' }}>
+          <div className="ph">
+            <h2>视频图片类模型（创作用）</h2>
+            <span className="en">MEDIA MODELS</span>
+            <div className="r">
+              <span className="small muted">
+                {mediaSnap ? `${mediaSnap.readiness.installed_models}/${mediaSnap.readiness.total_models} 已安装` : '读取中…'}
+              </span>
+            </div>
+          </div>
+          <div className="pb">
+            <div className="small muted" style={{ marginBottom: 8 }}>
+              这些模型供“创作”使用，下载进度与管理统一在此。类型标记为“视频图片类”。
+            </div>
+            {mediaSnap?.model_download?.active && (
+              <div style={{ marginBottom: 10 }}>
+                <div style={{ fontSize: 12, marginBottom: 4 }}>
+                  {mediaSnap.model_download.display_name ?? '准备下载'}
+                  {' · '}
+                  {Math.round(((mediaSnap.model_download.downloaded_bytes ?? 0) / Math.max(1, mediaSnap.model_download.total_bytes ?? 1)) * 100)}%
+                  {mediaSnap.model_download.queued ? ` · 队列还有 ${mediaSnap.model_download.queued} 个` : ''}
+                </div>
+                <div style={{ height: 6, background: '#2a2c2f', borderRadius: 999, overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      height: '100%',
+                      width: `${Math.round(((mediaSnap.model_download.downloaded_bytes ?? 0) / Math.max(1, mediaSnap.model_download.total_bytes ?? 1)) * 100)}%`,
+                      background: '#6fcf97',
+                      transition: 'width 0.3s',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+            {mediaSnap?.model_download?.error && (
+              <div style={{ fontSize: 11, color: '#f28b82', marginBottom: 8, wordBreak: 'break-all' }}>{mediaSnap.model_download.error}</div>
+            )}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
+              {(mediaCatalog?.bundles ?? mediaSnap?.catalog_ready ?? []).map((b: MediaBundleStatus) => (
+                <div
+                  key={b.id}
+                  style={{
+                    border: `1px solid ${b.ready ? '#2f6f4f' : '#3a3d41'}`,
+                    borderRadius: 8,
+                    padding: 12,
+                    background: b.ready ? '#14231b' : '#111214',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <b style={{ fontSize: 13 }}>{b.display_name}</b>
+                    <span className="pill off" style={{ fontSize: 10 }}>视频图片类</span>
+                    {b.recommended && (
+                      <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 999, background: '#1f3a55', color: '#9ecbff' }}>推荐</span>
+                    )}
+                    <span style={{ fontSize: 11, color: b.ready ? '#9be7bd' : '#f2c46b' }}>
+                      {b.ready ? '✓ 已安装' : `${b.installed_count}/${b.total_count} 文件`}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: '#9aa0a6', marginTop: 6, lineHeight: 1.5 }}>{b.description}</div>
+                  <div style={{ fontSize: 12, color: '#9aa0a6', marginTop: 6 }}>
+                    总计 {fmtBytes(b.total_bytes)} · 最低显存 {b.min_vram_gb} GB
+                    {!b.ready && ` · 还需下载 ${fmtBytes(b.missing_bytes)}`}
+                  </div>
+                  <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {!b.ready && (
+                      <button
+                        className="btn"
+                        disabled={!!mediaBusyId || !!mediaSnap?.model_download?.active}
+                        onClick={() => startMediaBundle(b.id)}
+                      >
+                        {b.installed_count > 0 ? '下载缺失文件' : '一键下载套餐'}
+                      </button>
+                    )}
+                    {b.ready && <span style={{ fontSize: 12, color: '#9be7bd' }}>可用于创作</span>}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {mediaCatalog && mediaCatalog.models.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <b style={{ fontSize: 12, color: '#9aa0a6' }}>模型文件清单</b>
+                <div style={{ marginTop: 6, fontSize: 12 }}>
+                  {mediaCatalog.models.map((m: MediaModelView) => (
+                    <div key={m.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0', borderTop: '1px solid #24262a' }}>
+                      <span style={{ width: 18, color: m.installed ? '#6fcf97' : '#6b7075' }}>{m.installed ? '✓' : '·'}</span>
+                      <span style={{ flex: 1, wordBreak: 'break-all' }}>{m.display_name}</span>
+                      <span className="pill off" style={{ fontSize: 10 }}>视频图片类</span>
+                      <span style={{ color: '#6b7075' }}>{m.subdir}/{m.filename}</span>
+                      <span style={{ color: '#9aa0a6', whiteSpace: 'nowrap' }}>{fmtBytes(m.size_bytes)}</span>
+                      {!m.installed && (
+                        <button
+                          className="btn"
+                          style={{ padding: '2px 8px', fontSize: 11 }}
+                          disabled={!!mediaBusyId || !!mediaSnap?.model_download?.active}
+                          onClick={() => startMediaModel(m.id)}
+                        >
+                          一键下载
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
       </div>
