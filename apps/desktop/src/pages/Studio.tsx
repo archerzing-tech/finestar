@@ -11,7 +11,6 @@ import {
   fetchMediaJobs,
   fetchMediaSnapshot,
   fetchOutputs,
-  installMediaAll,
   installMediaEngine,
   installMediaFfmpeg,
   outputFileUrl,
@@ -22,7 +21,6 @@ import {
   runDoctor,
   starOutput,
   submitMediaJob,
-  type MediaBundleStatus,
   type MediaCatalog,
   type MediaIssue,
   type MediaJob,
@@ -127,8 +125,6 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
   const [galleryStarred, setGalleryStarred] = useState(false);
   const [catalog, setCatalog] = useState<MediaCatalog | null>(null);
   const [engineSetupMsg, setEngineSetupMsg] = useState<string | null>(null);
-  const [wizardDismissed, setWizardDismissed] = useState(false);
-  const [wizardSaving, setWizardSaving] = useState(false);
 
   const [form, setForm] = useState({
     kind: 'video' as Kind,
@@ -302,10 +298,8 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
   const readiness = snap?.readiness;
   const engineSetup = snap?.engine_setup;
   const ffmpegSetup = snap?.ffmpeg_setup;
-  const modelDownload = snap?.model_download;
   const engineBusy = engineSetup?.state === 'downloading' || engineSetup?.state === 'extracting';
   const ffmpegBusy = ffmpegSetup?.state === 'downloading' || ffmpegSetup?.state === 'extracting';
-  const modelBusy = !!modelDownload?.active;
   const installedModels = (catalog?.models ?? []).filter((m) => m.role === 'dit' && m.installed);
 
   const startEngineInstall = async () => {
@@ -329,43 +323,6 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
     onToast(lang === 'zh' ? '已开始下载 FFmpeg' : 'FFmpeg download started');
     refresh();
   };
-
-  const finishWizard = async () => {
-    if (wizardSaving) return;
-    setWizardSaving(true);
-    const cfg = await fetchConfig();
-    if (cfg) {
-      await saveConfig({ ...cfg, media_setup_done: true });
-    }
-    setWizardSaving(false);
-    setWizardDismissed(true);
-    await refresh();
-    onToast(lang === 'zh' ? '准备完成，可以开始创作' : 'Setup finished');
-  };
-
-  const startAllDownloads = async () => {
-    setEngineSetupMsg(null);
-    const res = await installMediaAll();
-    if (!res.ok) {
-      onToast(res.error ?? '启动下载失败');
-      return;
-    }
-    const started = (res.data as { started?: string[] } | undefined)?.started ?? [];
-    if (started.length === 0) {
-      onToast(lang === 'zh' ? '没有需要下载的项目' : 'Nothing to download');
-    } else {
-      const label: Record<string, string> = { engine: 'tela 引擎', ffmpeg: 'FFmpeg', models: '模型' };
-      onToast(
-        lang === 'zh'
-          ? `已开始一键下载：${started.map((s) => label[s] ?? s).join('、')}`
-          : 'One-click download started',
-      );
-    }
-    refresh();
-    refreshCatalog();
-  };
-
-  const readyBundles: MediaBundleStatus[] = snap?.catalog_ready.filter((b) => b.ready) ?? [];
 
   return (
     <div style={{ padding: 16, overflow: 'auto', height: '100%', boxSizing: 'border-box', color: '#e8eaed' }}>
@@ -404,182 +361,38 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
         <div className="banner warn" style={{ marginBottom: 12 }}>队列已暂停，新任务不会开始</div>
       )}
 
-      {readiness && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10, marginBottom: 14 }}>
-          <div style={{ border: `1px solid ${readiness.env_ok ? '#2f6f4f' : '#7a5a24'}`, borderRadius: 10, padding: 12, background: readiness.env_ok ? '#14231b' : '#231d12' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-              <b style={{ fontSize: 13 }}>1. 运行环境</b>
-              <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, background: readiness.env_ok ? '#1f5137' : '#5a3f1a', color: readiness.env_ok ? '#9be7bd' : '#f2c46b' }}>
-                {readiness.env_ok ? '✓ 已就绪' : '未准备好'}
-              </span>
-            </div>
-            <div style={{ fontSize: 12, color: '#b7bcc2', lineHeight: 1.6 }}>
-              {gpus.length > 0 && (
-                <div>{gpus.map((g) => `GPU ${g.index}: ${g.name} ${Math.round(g.vram_total_mb / 1024)} GB`).join(' · ')}</div>
-              )}
-              <div style={{ color: readiness.ffmpeg_ready ? '#9be7bd' : '#f2c46b' }}>{readiness.ffmpeg_detail}</div>
-            </div>
-            {ffmpegBusy && (
-              <div style={{ marginTop: 8 }}>
-                <div style={{ fontSize: 12, color: '#e8eaed', marginBottom: 4 }}>
-                  {ffmpegSetup?.state === 'extracting'
-                    ? '正在解压 FFmpeg…'
-                    : `正在下载 FFmpeg · ${fmtPct(ffmpegSetup?.downloaded_bytes ?? 0, ffmpegSetup?.total_bytes ?? 0)}%`}
-                </div>
-                <div style={{ height: 6, background: '#2a2c2f', borderRadius: 999, overflow: 'hidden' }}>
-                  <div
-                    style={{
-                      height: '100%',
-                      width: `${ffmpegSetup?.state === 'extracting' ? 100 : fmtPct(ffmpegSetup?.downloaded_bytes ?? 0, ffmpegSetup?.total_bytes ?? 0)}%`,
-                      background: '#6fcf97',
-                      transition: 'width 0.3s',
-                    }}
-                  />
-                </div>
-                {ffmpegSetup?.message && <div style={{ fontSize: 11, color: '#9aa0a6', marginTop: 4 }}>{ffmpegSetup.message}</div>}
-              </div>
-            )}
-            {ffmpegSetup?.state === 'failed' && ffmpegSetup.message && (
-              <div style={{ fontSize: 11, color: '#f28b82', marginTop: 6, wordBreak: 'break-all' }}>{ffmpegSetup.message}</div>
-            )}
-            {!readiness.ffmpeg_ready && (
-              <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-                <button
-                  className="btn"
-                  disabled={!readiness.platform_ok || ffmpegBusy}
-                  onClick={startFfmpegInstall}
-                >
-                  {ffmpegBusy ? '下载中…' : '下载 FFmpeg'}
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div style={{ border: `1px solid ${readiness.engine_ready ? '#2f6f4f' : '#7a5a24'}`, borderRadius: 10, padding: 12, background: readiness.engine_ready ? '#14231b' : '#231d12' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-              <b style={{ fontSize: 13 }}>2. tela 引擎</b>
-              <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, background: readiness.engine_ready ? '#1f5137' : '#5a3f1a', color: readiness.engine_ready ? '#9be7bd' : '#f2c46b' }}>
-                {readiness.engine_ready ? '✓ 已就绪' : '未准备好'}
-              </span>
-            </div>
-            <div style={{ fontSize: 12, color: '#b7bcc2', lineHeight: 1.6 }}>{readiness.engine_detail}</div>
-            {engineBusy && (
-              <div style={{ marginTop: 8 }}>
-                <div style={{ fontSize: 12, color: '#e8eaed', marginBottom: 4 }}>
-                  {engineSetup?.state === 'extracting'
-                    ? '正在解压引擎…'
-                    : `正在下载 v${engineSetup?.version} · ${fmtPct(engineSetup?.downloaded_bytes ?? 0, engineSetup?.total_bytes ?? 0)}%`}
-                </div>
-                <div style={{ height: 6, background: '#2a2c2f', borderRadius: 999, overflow: 'hidden' }}>
-                  <div
-                    style={{
-                      height: '100%',
-                      width: `${engineSetup?.state === 'extracting' ? 100 : fmtPct(engineSetup?.downloaded_bytes ?? 0, engineSetup?.total_bytes ?? 0)}%`,
-                      background: '#6fcf97',
-                      transition: 'width 0.3s',
-                    }}
-                  />
-                </div>
-                {engineSetup?.message && <div style={{ fontSize: 11, color: '#9aa0a6', marginTop: 4 }}>{engineSetup.message}</div>}
-              </div>
-            )}
-            {engineSetup?.state === 'failed' && engineSetup.message && (
-              <div style={{ fontSize: 11, color: '#f28b82', marginTop: 6, wordBreak: 'break-all' }}>{engineSetup.message}</div>
-            )}
-            {engineSetupMsg && <div style={{ fontSize: 11, color: '#f28b82', marginTop: 6 }}>{engineSetupMsg}</div>}
-            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-              {!readiness.engine_ready && (
-                <button
-                  className="btn"
-                  disabled={engineBusy}
-                  onClick={startEngineInstall}
-                >
-                  {engineBusy ? '下载中…' : `一键下载引擎 v${readiness.engine_latest_version}`}
-                </button>
-              )}
-              {readiness.engine_ready && readiness.engine_update_available && (
-                <button className="btn" disabled={engineBusy} onClick={startEngineInstall}>
-                  {engineBusy ? '更新中…' : `更新到 v${readiness.engine_latest_version}`}
-                </button>
-              )}
-              <button className="btn ghost" onClick={() => setTab('engine')}>查看设置</button>
-            </div>
-          </div>
-
-          <div style={{ border: `1px solid ${readiness.models_ready ? '#2f6f4f' : '#7a5a24'}`, borderRadius: 10, padding: 12, background: readiness.models_ready ? '#14231b' : '#231d12' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-              <b style={{ fontSize: 13 }}>3. 模型</b>
-              <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, background: readiness.models_ready ? '#1f5137' : '#5a3f1a', color: readiness.models_ready ? '#9be7bd' : '#f2c46b' }}>
-                {readiness.models_ready ? '✓ 已就绪' : '未准备好'}
-              </span>
-            </div>
-            <div style={{ fontSize: 12, color: '#b7bcc2', lineHeight: 1.6 }}>
-              {readiness.models_ready
-                ? `已安装 ${readiness.installed_models}/${readiness.total_models} 个模型文件（${readyBundles.map((b) => b.display_name).join('、')}）`
-                : `已安装 ${readiness.installed_models}/${readiness.total_models} 个模型文件，至少需要完成一个模型套餐`}
-            </div>
-            {modelBusy && (
-              <div style={{ marginTop: 8 }}>
-                <div style={{ fontSize: 12, color: '#e8eaed', marginBottom: 4 }}>
-                  {modelDownload?.display_name ?? '准备下载'}
-                  {' · '}
-                  {fmtPct(modelDownload?.downloaded_bytes ?? 0, modelDownload?.total_bytes ?? 0)}%
-                  {modelDownload?.queued ? ` · 队列还有 ${modelDownload.queued} 个` : ''}
-                </div>
-                <div style={{ height: 6, background: '#2a2c2f', borderRadius: 999, overflow: 'hidden' }}>
-                  <div
-                    style={{
-                      height: '100%',
-                      width: `${fmtPct(modelDownload?.downloaded_bytes ?? 0, modelDownload?.total_bytes ?? 0)}%`,
-                      background: '#6fcf97',
-                      transition: 'width 0.3s',
-                    }}
-                  />
-                </div>
-                <div style={{ fontSize: 11, color: '#9aa0a6', marginTop: 4 }}>
-                  {fmtBytes(modelDownload?.downloaded_bytes)} / {fmtBytes(modelDownload?.total_bytes)}
-                </div>
-              </div>
-            )}
-            {modelDownload?.error && (
-              <div style={{ fontSize: 11, color: '#f28b82', marginTop: 6, wordBreak: 'break-all' }}>{modelDownload.error}</div>
-            )}
-            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-              <button className="btn ghost" onClick={() => { try { localStorage.setItem('finestar.modelsTab', 'media'); } catch {} onGo && onGo('models'); }}>
-                {readiness.models_ready ? '管理模型' : '前往模型页面下载'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {readiness && (
-        <div
-          className={readiness.ready ? 'banner' : 'banner warn'}
-          style={{ marginBottom: 12, background: readiness.ready ? '#173b2a' : undefined, color: readiness.ready ? '#9be7bd' : undefined, borderColor: readiness.ready ? '#2f6f4f' : undefined }}
-        >
-          {readiness.ready
-            ? '引擎与模型都已准备好，可以开始创作。'
-            : `完成以上准备后才能开始创作：${[
-                readiness.env_ok ? '' : '运行环境',
-                readiness.engine_ready ? '' : 'tela 引擎',
-                readiness.ffmpeg_ready ? '' : 'FFmpeg',
-                readiness.models_ready ? '' : '模型',
-              ]
-                .filter(Boolean)
-                .join('、')}`}
-          {!readiness.ready && (
-            <button
-              className="btn"
-              style={{ marginLeft: 'auto', flex: 'none' }}
-              disabled={engineBusy || ffmpegBusy || modelBusy}
-              onClick={startAllDownloads}
-            >
-              {engineBusy || ffmpegBusy || modelBusy ? '下载中…' : '一键下载'}
+      {readiness && !readiness.ready && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
+          <span style={{ fontSize: 12, padding: '4px 10px', borderRadius: 999, background: readiness.env_ok ? '#1f5137' : '#5a3f1a', color: readiness.env_ok ? '#9be7bd' : '#f2c46b' }}>
+            运行环境 {readiness.env_ok ? '✓' : '未就绪'}
+          </span>
+          {!readiness.ffmpeg_ready && (
+            <button className="btn ghost" style={{ padding: '4px 10px', fontSize: 12 }} disabled={!readiness.platform_ok || ffmpegBusy} onClick={startFfmpegInstall}>
+              {ffmpegBusy ? 'FFmpeg 下载中…' : '下载 FFmpeg'}
             </button>
           )}
+          <span style={{ fontSize: 12, padding: '4px 10px', borderRadius: 999, background: readiness.engine_ready ? '#1f5137' : '#5a3f1a', color: readiness.engine_ready ? '#9be7bd' : '#f2c46b' }}>
+            引擎 {readiness.engine_ready ? '✓' : '未就绪'}
+          </span>
+          {!readiness.engine_ready && (
+            <button className="btn ghost" style={{ padding: '4px 10px', fontSize: 12 }} disabled={engineBusy} onClick={startEngineInstall}>
+              {engineBusy ? '引擎下载中…' : `下载引擎 v${readiness.engine_latest_version}`}
+            </button>
+          )}
+          <span style={{ fontSize: 12, padding: '4px 10px', borderRadius: 999, background: readiness.models_ready ? '#1f5137' : '#5a3f1a', color: readiness.models_ready ? '#9be7bd' : '#f2c46b' }}>
+            模型 {readiness.models_ready ? '✓' : `${readiness.installed_models}/${readiness.total_models}`}
+          </span>
+          {!readiness.models_ready && (
+            <button className="btn ghost" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => { try { localStorage.setItem('finestar.modelsTab', 'media'); } catch {} onGo && onGo('models'); }}>
+              前往下载模型
+            </button>
+          )}
+          <button className="btn ghost" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => setTab('engine')}>引擎设置</button>
+          {engineSetupMsg && <span style={{ fontSize: 11, color: '#f28b82' }}>{engineSetupMsg}</span>}
         </div>
       )}
+
+
 
       {tab === 'generate' && (
         <>
@@ -1034,129 +847,6 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
         </>
       )}
 
-      {snap && !snap.settings.setup_done && !wizardDismissed && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 900,
-          }}
-        >
-          <div
-            style={{
-              width: 560,
-              maxWidth: '92vw',
-              maxHeight: '88vh',
-              overflow: 'auto',
-              background: '#17181a',
-              border: '1px solid #33363a',
-              borderRadius: 12,
-              padding: 20,
-              color: '#e8eaed',
-              boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-              <h3 style={{ margin: 0, fontSize: 17 }}>创作环境向导</h3>
-              <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, background: readiness?.ready ? '#1f5137' : '#5a3f1a', color: readiness?.ready ? '#9be7bd' : '#f2c46b' }}>
-                {readiness?.ready ? '全部就绪' : '还差几步'}
-              </span>
-            </div>
-            <p style={{ margin: '0 0 12px', fontSize: 12, color: '#9aa0a6', lineHeight: 1.6 }}>
-              按顺序准备好显卡环境、tela 引擎、FFmpeg 和模型。全部完成后才能开始创作；已有 ComfyUI 或 Hugging Face 缓存的模型会自动复用。
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {[
-                {
-                  key: 'env',
-                  title: '1. 运行环境与显卡',
-                  ok: !!readiness?.env_ok,
-                  detail: snap.readiness.env_detail,
-                  action: null as React.ReactNode,
-                },
-                {
-                  key: 'engine',
-                  title: '2. tela 引擎',
-                  ok: !!readiness?.engine_ready,
-                  detail: snap.readiness.engine_detail,
-                  action: !readiness?.engine_ready ? (
-                    <button className="btn" disabled={engineBusy} onClick={startEngineInstall}>
-                      {engineBusy ? '下载中…' : `一键下载 v${snap.readiness.engine_latest_version}`}
-                    </button>
-                  ) : null,
-                },
-                {
-                  key: 'ffmpeg',
-                  title: '3. FFmpeg',
-                  ok: !!readiness?.ffmpeg_ready,
-                  detail: snap.readiness.ffmpeg_detail,
-                  action: !readiness?.ffmpeg_ready ? (
-                    <button className="btn" disabled={!snap.readiness.platform_ok || ffmpegBusy} onClick={startFfmpegInstall}>
-                      {ffmpegBusy ? '下载中…' : '下载 FFmpeg'}
-                    </button>
-                  ) : null,
-                },
-                {
-                  key: 'models',
-                  title: '4. 模型套餐',
-                  ok: !!readiness?.models_ready,
-                  detail: readiness?.models_ready
-                    ? `已安装 ${readiness.installed_models}/${readiness.total_models} 个模型文件`
-                    : `已安装 ${readiness?.installed_models ?? 0}/${readiness?.total_models ?? 0} 个文件，至少完成一个套餐`,
-                  action: (
-                    <button className="btn ghost" onClick={() => { setWizardDismissed(true); try { localStorage.setItem('finestar.modelsTab', 'media'); } catch {} onGo && onGo('models'); }}>
-                      前往模型页面
-                    </button>
-                  ),
-                },
-              ].map((step) => (
-                <div
-                  key={step.key}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    padding: 10,
-                    borderRadius: 8,
-                    border: `1px solid ${step.ok ? '#2f6f4f' : '#3a3d41'}`,
-                    background: step.ok ? '#14231b' : '#111214',
-                  }}
-                >
-                  <span style={{ width: 20, color: step.ok ? '#6fcf97' : '#f2c46b' }}>{step.ok ? '✓' : '○'}</span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600 }}>{step.title}</div>
-                    <div style={{ fontSize: 12, color: '#9aa0a6', wordBreak: 'break-word' }}>{step.detail}</div>
-                  </div>
-                  {step.action}
-                </div>
-              ))}
-            </div>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14, flexWrap: 'wrap' }}>
-              {!readiness?.ready && (
-                <button
-                  className="btn amber"
-                  disabled={engineBusy || ffmpegBusy || modelBusy}
-                  onClick={startAllDownloads}
-                >
-                  {engineBusy || ffmpegBusy || modelBusy ? '下载中…' : '一键下载'}
-                </button>
-              )}
-              <button className="btn ghost" onClick={() => setWizardDismissed(true)}>稍后设置</button>
-              <button
-                className="btn"
-                disabled={!readiness?.ready || wizardSaving}
-                onClick={finishWizard}
-              >
-                {wizardSaving ? '保存中…' : readiness?.ready ? '完成并进入创作' : '全部就绪后可完成'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
