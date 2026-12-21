@@ -328,28 +328,22 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
     <div style={{ padding: 16, overflow: 'auto', height: '100%', boxSizing: 'border-box', color: '#e8eaed' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0, fontSize: 18 }}>{lang === 'zh' ? '创作' : 'Studio'}</h2>
-        {(['generate', 'queue', 'gallery', 'engine'] as Tab[]).map((t) => (
-          <button
-            key={t}
-            className={`btn${tab === t ? '' : ' ghost'}`}
-            onClick={() => setTab(t)}
-          >
-            {t === 'generate' && '生成'}
-            {t === 'queue' && `队列${snap ? ` (${snap.counts.running + snap.counts.queued})` : ''}`}
-            {t === 'gallery' && '作品库'}
-            {t === 'engine' && '引擎与模型'}
-          </button>
-        ))}
+        <div className="seg">
+          {(['generate', 'queue', 'gallery', 'engine'] as Tab[]).map((t) => (
+            <button
+              key={t}
+              className={tab === t ? 'on' : ''}
+              onClick={() => setTab(t)}
+            >
+              {t === 'generate' && '生成'}
+              {t === 'queue' && `队列${snap ? ` (${snap.counts.running + snap.counts.queued})` : ''}`}
+              {t === 'gallery' && '作品库'}
+              {t === 'engine' && '引擎与模型'}
+            </button>
+          ))}
+        </div>
         <div style={{ flex: 1 }} />
-        <span
-          style={{
-            fontSize: 12,
-            padding: '4px 10px',
-            borderRadius: 999,
-            background: readiness?.ready ? '#173b2a' : '#3a2f18',
-            color: readiness?.ready ? '#6fcf97' : '#f2b84a',
-          }}
-        >
+        <span className={`pill ${readiness?.ready ? 'on' : 'warn'}`}>
           {readiness?.ready ? '已就绪 · 可以开始创作' : '未就绪 · 请先完成准备'}
         </span>
       </div>
