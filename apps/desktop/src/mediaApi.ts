@@ -238,6 +238,10 @@ export async function installMediaFfmpeg(): Promise<MediaResult<MediaSnapshot>> 
   return call('/api/media/setup/apply', { method: 'POST', body: JSON.stringify({ step: 'ffmpeg' }) });
 }
 
+export async function installMediaAll(): Promise<MediaResult<{ started: string[] }>> {
+  return call('/api/media/setup/apply', { method: 'POST', body: JSON.stringify({ step: 'all' }) });
+}
+
 export interface MediaSetupStep {
   id: string;
   state: string;

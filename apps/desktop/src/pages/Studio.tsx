@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchConfig, pickFile, pickFolder, saveConfig } from '../api';
+import Select from '../Select';
 import type { Lang } from '../types';
 import {
   cancelMediaJob,
   deleteMediaModel,
   deleteOutput,
   downloadMediaBundle,
+  downloadMediaModels,
   exportOutput,
   fetchJobLog,
   fetchMediaCatalog,
   fetchMediaJobs,
   fetchMediaSnapshot,
   fetchOutputs,
+  installMediaAll,
   installMediaEngine,
   installMediaFfmpeg,
   outputFileUrl,
@@ -343,6 +346,39 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
     onToast(lang === 'zh' ? '准备完成，可以开始创作' : 'Setup finished');
   };
 
+  const startAllDownloads = async () => {
+    setEngineSetupMsg(null);
+    const res = await installMediaAll();
+    if (!res.ok) {
+      onToast(res.error ?? '启动下载失败');
+      return;
+    }
+    const started = (res.data as { started?: string[] } | undefined)?.started ?? [];
+    if (started.length === 0) {
+      onToast(lang === 'zh' ? '没有需要下载的项目' : 'Nothing to download');
+    } else {
+      const label: Record<string, string> = { engine: 'tela 引擎', ffmpeg: 'FFmpeg', models: '模型' };
+      onToast(
+        lang === 'zh'
+          ? `已开始一键下载：${started.map((s) => label[s] ?? s).join('、')}`
+          : 'One-click download started',
+      );
+    }
+    refresh();
+    refreshCatalog();
+  };
+
+  const startModelDownload = async (modelId: string) => {
+    const res = await downloadMediaModels([modelId]);
+    if (!res.ok) {
+      onToast(res.error ?? '启动模型下载失败');
+      return;
+    }
+    onToast(lang === 'zh' ? '已加入模型下载队列' : 'Model download queued');
+    refresh();
+    refreshCatalog();
+  };
+
   const startBundleDownload = async (bundleId: string) => {
     const res = await downloadMediaBundle(bundleId);
     if (!res.ok) {
@@ -480,10 +516,10 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
               {!readiness.engine_ready && (
                 <button
                   className="btn"
-                  disabled={!readiness.platform_ok || engineBusy}
+                  disabled={engineBusy}
                   onClick={startEngineInstall}
                 >
-                  {engineBusy ? '下载中…' : `下载引擎 v${readiness.engine_latest_version}`}
+                  {engineBusy ? '下载中…' : `一键下载引擎 v${readiness.engine_latest_version}`}
                 </button>
               )}
               {readiness.engine_ready && readiness.engine_update_available && (
@@ -537,10 +573,10 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
               {!readiness.models_ready && (
                 <button
                   className="btn"
-                  disabled={!readiness.platform_ok || modelBusy}
+                  disabled={modelBusy}
                   onClick={() => startBundleDownload(readiness.recommended_bundle)}
                 >
-                  {modelBusy ? '下载中…' : '下载推荐模型套餐'}
+                  {modelBusy ? '下载中…' : '一键下载推荐模型套餐'}
                 </button>
               )}
               <button className="btn ghost" onClick={() => setTab('engine')}>
@@ -566,6 +602,16 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
               ]
                 .filter(Boolean)
                 .join('、')}`}
+          {!readiness.ready && (
+            <button
+              className="btn"
+              style={{ marginLeft: 'auto', flex: 'none' }}
+              disabled={engineBusy || ffmpegBusy || modelBusy}
+              onClick={startAllDownloads}
+            >
+              {engineBusy || ffmpegBusy || modelBusy ? '下载中…' : '一键下载'}
+            </button>
+          )}
         </div>
       )}
 
@@ -575,35 +621,36 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
             <div style={rowStyle}>
               <div style={fieldStyle}>
                 <label style={labelStyle}>模式</label>
-                <select
-                  style={inputStyle}
+                <Select
+                  ariaLabel="模式"
                   value={form.kind}
-                  onChange={(e) => setForm({ ...form, kind: e.target.value as Kind })}
-                >
-                  <option value="video">视频生成</option>
-                  <option value="image">图片生成</option>
-                  <option value="swap">角色替换</option>
-                  <option value="upscale">AI 放大</option>
-                </select>
+                  options={[
+                    { value: 'video', label: '视频生成' },
+                    { value: 'image', label: '图片生成' },
+                    { value: 'swap', label: '角色替换' },
+                    { value: 'upscale', label: 'AI 放大' },
+                  ]}
+                  onChange={(v) => setForm({ ...form, kind: v as Kind })}
+                />
               </div>
               {form.kind !== 'upscale' && (
                 <div style={{ ...fieldStyle, flex: '2 1 280px' }}>
                   <label style={labelStyle}>模型（已安装）</label>
                   {installedModels.length > 0 ? (
-                    <select
-                      style={inputStyle}
+                    <Select
+                      ariaLabel="模型"
                       value={form.model}
-                      onChange={(e) => setForm({ ...form, model: e.target.value })}
-                    >
-                      {installedModels.map((m) => (
-                        <option key={m.id} value={m.filename}>
-                          {m.display_name} · {m.filename}
-                        </option>
-                      ))}
-                      {form.model && !installedModels.some((m) => m.filename === form.model) && (
-                        <option value={form.model}>{form.model}</option>
-                      )}
-                    </select>
+                      options={[
+                        ...installedModels.map((m) => ({
+                          value: m.filename,
+                          label: `${m.display_name} · ${m.filename}`,
+                        })),
+                        ...(form.model && !installedModels.some((m) => m.filename === form.model)
+                          ? [{ value: form.model, label: form.model }]
+                          : []),
+                      ]}
+                      onChange={(v) => setForm({ ...form, model: v })}
+                    />
                   ) : (
                     <input
                       style={inputStyle}
@@ -875,8 +922,8 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
             )}
             <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
               {!engine?.available && (
-                <button className="btn" disabled={!snap?.platform_supported || engineBusy} onClick={startEngineInstall}>
-                  {engineBusy ? '下载中…' : `下载引擎 v${catalog?.engine_latest_version ?? '0.5.25'}`}
+                <button className="btn" disabled={engineBusy} onClick={startEngineInstall}>
+                  {engineBusy ? '下载中…' : `一键下载引擎 v${catalog?.engine_latest_version ?? '0.5.25'}`}
                 </button>
               )}
               {engine?.available && readiness?.engine_update_available && (
@@ -970,14 +1017,15 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
                 <div style={{ ...rowStyle, marginTop: 10 }}>
                   <div style={fieldStyle}>
                     <label style={labelStyle}>显卡模式</label>
-                    <select
-                      style={inputStyle}
+                    <Select
+                      ariaLabel="显卡模式"
                       value={engineForm.gpu_mode}
-                      onChange={(e) => setEngineForm({ ...engineForm, gpu_mode: e.target.value })}
-                    >
-                      <option value="exclusive">单卡互斥（默认）</option>
-                      <option value="partition">按卡分工（多卡）</option>
-                    </select>
+                      options={[
+                        { value: 'exclusive', label: '单卡互斥（默认）' },
+                        { value: 'partition', label: '按卡分工（多卡）' },
+                      ]}
+                      onChange={(v) => setEngineForm({ ...engineForm, gpu_mode: v })}
+                    />
                   </div>
                   <div style={fieldStyle}>
                     <label style={labelStyle}>创作 GPU（留空自动）</label>
@@ -1064,10 +1112,10 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
                     {!b.ready && (
                       <button
                         className="btn"
-                        disabled={!snap?.platform_supported || modelBusy}
+                        disabled={modelBusy}
                         onClick={() => startBundleDownload(b.id)}
                       >
-                        {b.installed_count > 0 ? '下载缺失文件' : '下载套餐'}
+                        {b.installed_count > 0 ? '下载缺失文件' : '一键下载套餐'}
                       </button>
                     )}
                     {b.ready && <span style={{ fontSize: 12, color: '#9be7bd' }}>可用于创作</span>}
@@ -1085,6 +1133,16 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
                       <span style={{ flex: 1, wordBreak: 'break-all' }}>{m.display_name}</span>
                       <span style={{ color: '#6b7075' }}>{m.subdir}/{m.filename}</span>
                       <span style={{ color: '#9aa0a6', whiteSpace: 'nowrap' }}>{fmtBytes(m.size_bytes)}</span>
+                      {!m.installed && (
+                        <button
+                          className="btn"
+                          style={{ padding: '2px 8px', fontSize: 11 }}
+                          disabled={modelBusy}
+                          onClick={() => startModelDownload(m.id)}
+                        >
+                          一键下载
+                        </button>
+                      )}
                       {m.managed && (
                         <button
                           className="btn ghost"
@@ -1162,8 +1220,8 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
                   ok: !!readiness?.engine_ready,
                   detail: snap.readiness.engine_detail,
                   action: !readiness?.engine_ready ? (
-                    <button className="btn" disabled={!snap.readiness.platform_ok || engineBusy} onClick={startEngineInstall}>
-                      {engineBusy ? '下载中…' : `下载 v${snap.readiness.engine_latest_version}`}
+                    <button className="btn" disabled={engineBusy} onClick={startEngineInstall}>
+                      {engineBusy ? '下载中…' : `一键下载 v${snap.readiness.engine_latest_version}`}
                     </button>
                   ) : null,
                 },
@@ -1188,10 +1246,10 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
                   action: !readiness?.models_ready ? (
                     <button
                       className="btn"
-                      disabled={!snap.readiness.platform_ok || modelBusy}
+                      disabled={modelBusy}
                       onClick={() => startBundleDownload(snap.readiness.recommended_bundle)}
                     >
-                      {modelBusy ? '下载中…' : '下载推荐套餐'}
+                      {modelBusy ? '下载中…' : '一键下载推荐套餐'}
                     </button>
                   ) : (
                     <button className="btn ghost" onClick={() => { setWizardDismissed(true); setTab('engine'); }}>
@@ -1222,6 +1280,15 @@ export default function Studio({ lang, onToast }: { lang: Lang; onToast: (msg: s
               ))}
             </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14, flexWrap: 'wrap' }}>
+              {!readiness?.ready && (
+                <button
+                  className="btn amber"
+                  disabled={engineBusy || ffmpegBusy || modelBusy}
+                  onClick={startAllDownloads}
+                >
+                  {engineBusy || ffmpegBusy || modelBusy ? '下载中…' : '一键下载'}
+                </button>
+              )}
               <button className="btn ghost" onClick={() => setWizardDismissed(true)}>稍后设置</button>
               <button
                 className="btn"

@@ -117,7 +117,10 @@ fn main() {
             std::process::exit(1);
         }
     };
-    rt.attach_media();
+    let rt_media = rt.clone();
+    tauri::async_runtime::spawn(async move {
+        rt_media.attach_media();
+    });
     let port = finestar_core::http::default_http_port();
     let ui_dir = finestar_core::http::resolve_ui_dir();
     let rt_http = rt.clone();

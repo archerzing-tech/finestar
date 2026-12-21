@@ -547,10 +547,6 @@ impl MediaService {
     }
 
     pub fn start_model_downloads(self: &Arc<Self>, ids: Vec<String>) -> Result<Vec<String>, String> {
-        let (platform_ok, detail) = platform_supported();
-        if !platform_ok {
-            return Err(detail);
-        }
         let models_dir = self.models_dir();
         let mut accepted = Vec::new();
         let mut queue = self.model_queue.lock().unwrap_or_else(|e| e.into_inner());
@@ -678,6 +674,47 @@ impl MediaService {
                 }
             }
         }
+    }
+
+    pub fn start_all_install(self: &Arc<Self>) -> Result<Vec<String>, String> {
+        let (platform_ok, platform_detail) = platform_supported();
+        let snap = self.snapshot();
+        let mut started = Vec::new();
+        let mut errors = Vec::new();
+        if !snap.readiness.engine_ready {
+            if platform_ok {
+                match self.start_engine_install() {
+                    Ok(()) => started.push("engine".into()),
+                    Err(e) => errors.push(e),
+                }
+            } else {
+                errors.push(platform_detail.clone());
+            }
+        }
+        if !snap.readiness.ffmpeg_ready {
+            if platform_ok {
+                match self.start_ffmpeg_install() {
+                    Ok(()) => started.push("ffmpeg".into()),
+                    Err(e) => errors.push(e),
+                }
+            } else {
+                errors.push(platform_detail.clone());
+            }
+        }
+        if !snap.readiness.models_ready {
+            match self.start_bundle_download(&snap.readiness.recommended_bundle) {
+                Ok(queued) => {
+                    if !queued.is_empty() {
+                        started.push("models".into());
+                    }
+                }
+                Err(e) => errors.push(e),
+            }
+        }
+        if started.is_empty() && !errors.is_empty() {
+            return Err(errors.join("；"));
+        }
+        Ok(started)
     }
 
     pub fn start_engine_install(self: &Arc<Self>) -> Result<(), String> {

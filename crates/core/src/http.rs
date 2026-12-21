@@ -714,6 +714,12 @@ async fn media_setup(State(ctx): State<Ctx>) -> Json<Value> {
 
 async fn media_setup_apply(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
     let step = body.get("step").and_then(Value::as_str).unwrap_or("");
+    if step == "all" {
+        return match ctx.rt.media().start_all_install() {
+            Ok(started) => Json(json!({ "ok": true, "data": { "started": started } })),
+            Err(e) => Json(json!({ "ok": false, "error": e })),
+        };
+    }
     let result = match step {
         "engine" => ctx.rt.media().start_engine_install(),
         "ffmpeg" => ctx.rt.media().start_ffmpeg_install(),
