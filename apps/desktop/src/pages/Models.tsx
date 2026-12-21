@@ -131,6 +131,7 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
   const [selectingId, setSelectingId] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<CatalogView | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [modelTab, setModelTab] = useState<'llm' | 'media'>('llm');
   const activeRef = useRef(false);
   const [mediaCatalog, setMediaCatalog] = useState<MediaCatalog | null>(null);
   const [mediaSnap, setMediaSnap] = useState<MediaSnapshot | null>(null);
@@ -359,7 +360,13 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
         <span className="sub">{t('mod.sub')}</span>
       </div>
       <div className="pagescroll">
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        <button className={`btn${modelTab === 'llm' ? '' : ' ghost'}`} onClick={() => setModelTab('llm')}>语言类</button>
+        <button className={`btn${modelTab === 'media' ? '' : ' ghost'}`} onClick={() => setModelTab('media')}>视频图片类</button>
+      </div>
       <div className="grid">
+        {modelTab === 'llm' && (
+        <>
         <div className="panel" style={{ gridColumn: 'span 12' }}>
           <div className="ph">
             <h2>{t('mod.current')}</h2>
@@ -629,7 +636,10 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
             </div>
           )}
         </div>
+        </>
+        )}
 
+        {modelTab === 'media' && (
         <div className="panel" style={{ gridColumn: 'span 12' }}>
           <div className="ph">
             <h2>视频图片类模型（创作用）</h2>
@@ -736,6 +746,7 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
             )}
           </div>
         </div>
+        )}
       </div>
       </div>
     </section>
