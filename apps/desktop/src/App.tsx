@@ -2,20 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import { translate, type I18nKey } from './i18n';
 import { demoSnapshot, type DemoMode } from './demo';
 import { checkAppUpdate, fetchConfig, fetchSnapshot, postAction, saveConfig, type AppUpdateInfo } from './api';
-import { cancelMediaJob, fetchMediaJobs, yieldGpu } from './mediaApi';
+import { cancelMediaJob, fetchMediaJobs, fetchMediaSnapshot, yieldGpu } from './mediaApi';
 import { useInstallProgressMap } from './InstallProgress';
 import DownloadCenter from './DownloadCenter';
 import Overview from './pages/Overview';
 import Board from './pages/Board';
 import Models from './pages/Models';
-import Studio from './pages/Studio';
 import Remote from './pages/Remote';
 import Connect from './pages/Connect';
 import Activity from './pages/Activity';
 import Settings from './pages/Settings';
-import type { Lang, Page, ServiceSnapshot } from './types';
+import type { Domain, Lang, Page, ServiceSnapshot } from './types';
 
-const NAV: Page[] = ['overview', 'board', 'models', 'studio', 'remote', 'connect', 'activity', 'settings'];
+const NAV: Page[] = ['overview', 'board', 'models', 'remote', 'connect', 'activity', 'settings'];
 const STARTING = ['preparing', 'starting', 'loading_model'];
 
 type AppWindow = {
@@ -47,6 +46,10 @@ function initialLang(): Lang {
   const stored = localStorage.getItem('finestar.lang');
   if (stored === 'zh' || stored === 'en') return stored;
   return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'zh';
+}
+
+function initialDomain(): Domain {
+  return localStorage.getItem('finestar.domain') === 'view' ? 'view' : 'lang';
 }
 
 function offlineSnapshot(): ServiceSnapshot {
@@ -83,6 +86,11 @@ const DEMO_ALLOWED =
 export default function App() {
   const [page, setPageState] = useState<Page>(initialPage);
   const [lang, setLang] = useState<Lang>(initialLang);
+  const [domain, setDomainState] = useState<Domain>(initialDomain);
+  const changeDomain = (next: Domain) => {
+    setDomainState(next);
+    localStorage.setItem('finestar.domain', next);
+  };
   const [demoMode, setDemoMode] = useState<DemoMode>('running');
   const [toast, setToast] = useState('');
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
@@ -97,6 +105,7 @@ export default function App() {
     device: number;
   } | null>(null);
   const [gpuResolving, setGpuResolving] = useState(false);
+  const [mediaOwner, setMediaOwner] = useState<'llm' | 'media' | null>(null);
   const installProgress = useInstallProgressMap();
   const prevInstallRef = useRef<typeof installProgress | null>(null);
 
@@ -148,6 +157,24 @@ export default function App() {
       window.clearInterval(timer);
     };
   }, [real, liveStarting, startPending]);
+
+  useEffect(() => {
+    if (real !== true) return;
+    let alive = true;
+    const poll = () => {
+      fetchMediaSnapshot().then((m) => {
+        if (!alive) return;
+        const lease = m?.gpu.leases.find((l) => l.owner === 'media') ?? m?.gpu.leases[0] ?? null;
+        setMediaOwner(lease?.owner ?? null);
+      });
+    };
+    poll();
+    const timer = window.setInterval(poll, 1500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [real]);
 
   const demo = DEMO_ALLOWED && real === false;
   const snapshot = real === true && live ? live : demo ? demoSnapshot(demoMode) : offlineSnapshot();
@@ -277,7 +304,7 @@ export default function App() {
         setGpuConflict({
           error: res.error ?? '显卡正被占用',
           reason: payload.reason === 'use' ? 'use' : 'idle',
-          holderLabel: payload.holder?.label ?? t(`nav.studio`) ?? '创作任务',
+          holderLabel: payload.holder?.label ?? t(`nav.studio`) ?? '视频/图片任务',
           device: payload.holder?.device ?? 0,
         });
         return;
@@ -360,8 +387,37 @@ export default function App() {
     w[action]().catch(() => undefined);
   };
 
-  const titleKey: I18nKey = running ? 'top.running' : starting ? 'top.starting' : 'top.stopped';
-  const powerLabel = running ? t('power.stop') : starting || busy ? t('power.starting') : t('power.start');
+  const gpuOwner: Domain | null = running
+    ? 'lang'
+    : mediaOwner === 'media'
+      ? 'view'
+      : demo && demoMode === 'running'
+        ? 'lang'
+        : null;
+  const domainActive = gpuOwner !== null && gpuOwner === domain;
+  const topStatusKey: I18nKey = domainActive
+    ? domain === 'lang'
+      ? 'top.running'
+      : 'top.viewRunning'
+    : gpuOwner === null
+      ? domain === 'lang'
+        ? 'top.langWaiting'
+        : 'top.viewWaiting'
+      : gpuOwner === 'view'
+        ? 'top.langWaiting'
+        : 'top.viewWaiting';
+  const topOwnerKey: I18nKey = gpuOwner === 'view'
+    ? 'top.gpuView'
+    : gpuOwner === 'lang'
+      ? 'top.gpuLang'
+      : 'top.gpuFree';
+  const takeoverTarget: Domain = gpuOwner === 'view' ? 'lang' : 'view';
+  const takeOver = () => {
+    if (starting || busy) return;
+    changeDomain(takeoverTarget);
+    if (takeoverTarget === 'view' && running) stop();
+    else if (takeoverTarget === 'lang' && !running) start();
+  };
 
   return (
     <div className="app">
@@ -398,21 +454,40 @@ export default function App() {
           <i />
           {snapshot.host_name}
         </div>
-        {snapshot.model_name && (
-          <div className="modelchip">
-            <span className="sq" />
-            <b>{snapshot.model_name}</b>
-          </div>
-        )}
+        <div className="domain-seg" role="tablist">
+          <button className={domain === 'lang' ? 'on' : ''} onClick={() => changeDomain('lang')}>
+            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <path d="M3 4.8h14v8.8H9.2L5 16.4v-2.8H3z" />
+              <path d="M6.6 8.3h6.8M6.6 11h4.2" />
+            </svg>
+            {t('domain.lang')}
+          </button>
+          <button className={domain === 'view' ? 'on' : ''} onClick={() => changeDomain('view')}>
+            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <rect x="2.4" y="4.4" width="15.2" height="11.2" />
+              <path d="M8.1 7.3l4.6 2.7-4.6 2.7z" fill="currentColor" stroke="none" />
+            </svg>
+            {t('domain.view')}
+          </button>
+        </div>
+        <div className={`gpu-top${gpuOwner === 'view' ? ' teal' : ''}`}>
+          <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+            <rect x="2.4" y="5.4" width="15.2" height="9.2" />
+            <circle cx="8" cy="10" r="2.3" />
+            <path d="M12.8 8h2.6M12.8 12h2.6M5 14.6v2.4M15 14.6v2.4" />
+          </svg>
+          <span>GPU 0</span>
+          <b>{t(topOwnerKey)}</b>
+        </div>
         <div className="spacer" />
-        <div className={`statusline${running ? ' live' : ''}`}>
-          <span className={`led${running ? '' : ' off'}`} />
-          <b>{t(titleKey)}</b>
+        <div className={`statusline${domainActive ? ' live' : ''}`}>
+          <span className="led" />
+          <b>{t(topStatusKey)}</b>
           <span>·</span>
           <span>{snapshot.api_key_required ? t('top.keyRequired') : t('top.nokey')}</span>
         </div>
-        <button className="btn ghost" disabled={starting || busy} onClick={running ? stop : start}>
-          {powerLabel}
+        <button className="btn ghost" disabled={starting || busy} onClick={takeOver}>
+          {t(takeoverTarget === 'view' ? 'other.switchView' : 'other.switchLang')}
         </button>
         <button className="btn ghost" onClick={toggleLang} aria-label="Language">
           {lang === 'zh' ? 'EN' : '中'}
@@ -453,6 +528,8 @@ export default function App() {
             <Overview
               snapshot={snapshot}
               lang={lang}
+              domain={domain}
+              onDomain={changeDomain}
               demoMode={demo ? demoMode : null}
               onDemoMode={setDemoMode}
               onStart={start}
@@ -461,20 +538,19 @@ export default function App() {
               onCopy={copy}
             />
           )}
-          {page === 'board' && <Board snapshot={snapshot} lang={lang} demo={demo} onCopy={copy} />}
+          {page === 'board' && <Board snapshot={snapshot} lang={lang} domain={domain} demo={demo} onCopy={copy} />}
           {page === 'models' && (
-            <Models snapshot={snapshot} lang={lang} demo={demo} onToast={showToast} onSnapshot={setLive} onGo={setPage} />
+            <Models snapshot={snapshot} lang={lang} domain={domain} demo={demo} onToast={showToast} onSnapshot={setLive} onGo={setPage} />
           )}
-          {page === 'studio' && <Studio lang={lang} onToast={showToast} onGo={setPage} />}
           {page === 'remote' && (
             <Remote snapshot={snapshot} lang={lang} demo={demo} onCopy={copy} onToast={showToast} onSnapshot={setLive} />
           )}
           {page === 'connect' && (
-            <Connect snapshot={snapshot} lang={lang} demo={demo} onCopy={copy} onToast={showToast} onSnapshot={setLive} />
+            <Connect snapshot={snapshot} lang={lang} domain={domain} demo={demo} onCopy={copy} onToast={showToast} onSnapshot={setLive} />
           )}
-          {page === 'activity' && <Activity snapshot={snapshot} lang={lang} demo={demo} onCopy={copy} />}
+          {page === 'activity' && <Activity snapshot={snapshot} lang={lang} domain={domain} demo={demo} onCopy={copy} />}
           {page === 'settings' && (
-            <Settings snapshot={snapshot} lang={lang} demo={demo} onLang={changeLang} onToast={showToast} onCopy={copy} onSnapshot={setLive} onStart={start} onStop={stop} onGo={setPage} />
+            <Settings snapshot={snapshot} lang={lang} domain={domain} demo={demo} onLang={changeLang} onToast={showToast} onCopy={copy} onSnapshot={setLive} onStart={start} onStop={stop} onGo={setPage} />
           )}
         </main>
       </div>
@@ -507,7 +583,7 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
           >
             <h3 style={{ margin: '0 0 8px', fontSize: 16 }}>
-              {lang === 'zh' ? '显卡正被创作任务占用' : 'GPU is busy with a Studio job'}
+              {lang === 'zh' ? '显卡正被视频/图片任务占用' : 'GPU is busy with a Video/Image job'}
             </h3>
             <p style={{ margin: '0 0 8px', fontSize: 13, lineHeight: 1.6 }}>
               {lang === 'zh'
@@ -517,11 +593,11 @@ export default function App() {
             <p style={{ margin: '0 0 14px', fontSize: 13, lineHeight: 1.6, color: '#9aa0a6' }}>
               {gpuConflict.reason === 'use'
                 ? lang === 'zh'
-                  ? '创作任务正在使用显卡。可以先停止当前创作任务，再启动聊天服务。'
-                  : 'A render is running. Stop the active Studio tasks, then start the chat service.'
+                  ? '视频/图片任务正在使用显卡。可以先停止当前任务，再启动聊天服务。'
+                  : 'A media job is running. Stop the active media tasks, then start the chat service.'
                 : lang === 'zh'
-                  ? '创作台当前保留着显卡但未在渲染，可以让出显卡后启动聊天服务。'
-                  : 'Studio holds the GPU lease while idle. Yield the GPU, then start the chat service.'}
+                  ? '视频/图片服务当前保留着显卡但未在运行，可以让出显卡后启动聊天服务。'
+                  : 'The media service holds the GPU lease while idle. Yield the GPU, then start the chat service.'}
             </p>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
               <button
@@ -538,8 +614,8 @@ export default function App() {
                     : 'Working…'
                   : gpuConflict.reason === 'use'
                     ? lang === 'zh'
-                      ? '停止创作任务并启动服务'
-                      : 'Stop Studio tasks and start'
+                      ? '停止视频/图片任务并启动服务'
+                      : 'Stop media tasks and start'
                     : lang === 'zh'
                       ? '让出显卡并启动服务'
                       : 'Yield GPU and start'}

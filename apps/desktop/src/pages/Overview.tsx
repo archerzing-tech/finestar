@@ -1,13 +1,15 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
 import { fetchEngines, type EngineProbe } from '../api';
+import { fetchMediaSnapshot, type MediaSnapshot } from '../mediaApi';
 import { useInstallProgressMap } from '../InstallProgress';
-import CopyButton from '../CopyButton';
-import type { Lang, Page, RequestRow, ServiceSnapshot } from '../types';
+import type { Domain, Lang, Page, ServiceSnapshot } from '../types';
 
 interface Props {
   snapshot: ServiceSnapshot;
   lang: Lang;
+  domain: Domain;
+  onDomain: (d: Domain) => void;
   demoMode: 'first' | 'stopped' | 'running' | null;
   onDemoMode: (m: 'first' | 'stopped' | 'running') => void;
   onStart: () => void;
@@ -22,117 +24,134 @@ function fmtDuration(seconds: number): string {
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
-function fmtMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined) return '—';
-  return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
-}
-
-function fmtTokens(tokens: number | null | undefined): string {
-  if (tokens === null || tokens === undefined) return '—';
-  return tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : String(tokens);
-}
-
-function dialPath(): string {
-  return 'M18 72 A52 52 0 0 1 122 72';
-}
-
-function Dial({ value, idleLabel }: { value: number | null; idleLabel: string }) {
+function Gauge({ value, idleLabel }: { value: number | null; idleLabel: string }) {
   const running = value !== null;
-  const ticks = Array.from({ length: 13 }, (_, i) => i * 15);
-  const offset = running ? 100 * (1 - Math.min(1, Math.max(0, value) / 60)) : 100;
+  const pct = running ? Math.max(0, Math.min(1, value / 60)) : 0;
+  const ticks = Array.from({ length: 11 }, (_, i) => 180 - i * 18);
   return (
-    <svg className={`dial${running ? '' : ' off'}`} viewBox="0 0 140 84" aria-label="Decode speed">
-      <path className="trk" d={dialPath()} />
-      <path
-        className="val"
-        d={dialPath()}
-        pathLength={100}
-        strokeDasharray={100}
-        strokeDashoffset={offset}
-      />
-      <g>
+    <svg className="ov-gauge-svg" viewBox="0 0 160 100" aria-label="Decode speed">
+      <path d="M20 86 A60 60 0 0 1 140 86" fill="none" stroke="#26292C" strokeWidth="10" strokeLinecap="round" />
+      {running && (
+        <path
+          d="M20 86 A60 60 0 0 1 140 86"
+          fill="none"
+          stroke="#F5A83E"
+          strokeWidth="10"
+          strokeLinecap="round"
+          pathLength={100}
+          strokeDasharray={100}
+          strokeDashoffset={100 - pct * 100}
+        />
+      )}
+      <g fill="none" stroke="#B9B7AD" strokeLinecap="round">
         {ticks.map((deg) => {
-          const major = deg % 45 === 0;
+          const major = deg % 90 === 0;
           const a = (deg * Math.PI) / 180;
-          const r2 = major ? 64 : 61;
+          const rin = major ? 54 : 58;
+          const rout = major ? 65 : 62;
           return (
             <line
               key={deg}
-              className={major ? 'tk m' : 'tk'}
-              x1={(70 + 58 * Math.cos(a)).toFixed(1)}
-              y1={(72 - 58 * Math.sin(a)).toFixed(1)}
-              x2={(70 + r2 * Math.cos(a)).toFixed(1)}
-              y2={(72 - r2 * Math.sin(a)).toFixed(1)}
+              x1={(80 + rout * Math.cos(a)).toFixed(1)}
+              y1={(86 - rout * Math.sin(a)).toFixed(1)}
+              x2={(80 + rin * Math.cos(a)).toFixed(1)}
+              y2={(86 - rin * Math.sin(a)).toFixed(1)}
+              strokeWidth={major ? 2 : 1.2}
+              strokeOpacity={major ? 0.9 : 0.38}
             />
           );
         })}
       </g>
-      <text className="num" x="70" y="61" textAnchor="middle">
-        {running ? value.toFixed(1) : '—'}
-      </text>
-      <text className="unit" x="70" y="75" textAnchor="middle">
-        {running ? 'TOK/S' : idleLabel}
-      </text>
-      <text className="rl" x="15" y="82">
-        0
-      </text>
-      <text className="rl" x="125" y="82" textAnchor="end">
-        60
-      </text>
+      <text x="13" y="98" fontSize="8.5" fill="#7E827D" fontFamily="JetBrains Mono,monospace">0</text>
+      <text x="147" y="98" fontSize="8.5" fill="#7E827D" fontFamily="JetBrains Mono,monospace" textAnchor="end">60</text>
+      {running ? (
+        <>
+          <text x="80" y="75" textAnchor="middle" fontFamily="JetBrains Mono,monospace" fontSize="25" fontWeight="600" fill="#F7F2E7">
+            {value.toFixed(1)}
+          </text>
+          <text x="80" y="89" textAnchor="middle" fontFamily="JetBrains Mono,monospace" fontSize="8.5" fill="#9A9C95">
+            tok/s
+          </text>
+        </>
+      ) : (
+        <>
+          <rect x="70" y="78" width="20" height="3" fill="#8A8C86" />
+          <text x="80" y="93" textAnchor="middle" fontFamily="PingFang SC,sans-serif" fontSize="11" letterSpacing="1" fill="#9A9C95">
+            {idleLabel}
+          </text>
+        </>
+      )}
     </svg>
   );
 }
 
-function Hwr({ pct, kind }: { pct: number; kind: 'a' | 'r' }) {
+function Spark({ values }: { values: number[] }) {
+  const w = 300;
+  const h = 90;
+  const max = Math.max(...values, 60);
+  const pts = values.map((v, i) => {
+    const x = (i * w) / Math.max(1, values.length - 1);
+    const y = h - 8 - Math.max(4, Math.min(h - 20, (v / max) * (h - 20)));
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const line = pts.length > 1 ? pts.join(' ') : `0,${h - 24} ${w},${h - 24}`;
+  const last = values.length > 0
+    ? pts[pts.length - 1].split(',').map(Number)
+    : [w, h - 24];
   return (
-    <div className="hwr">
-      <div className="base" />
-      <div className={`fill${kind === 'r' ? ' r' : ''}`} style={{ width: `${pct}%` }} />
-      {Array.from({ length: 13 }, (_, i) => (
-        <div key={i} className={i % 3 === 0 ? 't m' : 't'} style={{ left: `${(i / 12) * 100}%` }} />
-      ))}
+    <svg className="ov-spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
+      <g stroke="#22262A" strokeWidth="1">
+        <path d={`M0 24H${w}M0 56H${w}`} />
+      </g>
+      <polyline points={`${line} ${w},${h} 0,${h}`} fill="#F5A83E" fillOpacity="0.14" stroke="none" />
+      <polyline points={line} fill="none" stroke="#F5A83E" strokeWidth="2" />
+      {values.length > 0 && <circle cx={last[0]} cy={last[1]} r="2.4" fill="#F5A83E" />}
+    </svg>
+  );
+}
+
+function FlowNode({ title, sub, warn, icon }: { title: string; sub: string; warn?: boolean; icon: string }) {
+  return (
+    <div className={`ov-node${warn ? ' warn' : ''}`}>
+      <div className="ov-node-top">
+        <span className={`ov-ico${warn ? ' warn' : ' ok'}`}>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4">
+            {icon === 'cube' && <><path d="M10 2.6 17 6.3v7.4L10 17.4 3 13.7V6.3z" /><path d="M3 6.3l7 3.8 7-3.8M10 10.1v7.3" /></>}
+            {icon === 'chip' && <><rect x="5.4" y="5.4" width="9.2" height="9.2" /><path d="M8 2.8v2.6M12 2.8v2.6M8 14.6v2.6M12 14.6v2.6M2.8 8h2.6M2.8 12h2.6M14.6 8h2.6M14.6 12h2.6" /></>}
+            {icon === 'api' && <><circle cx="10" cy="10" r="1.8" /><path d="M6.4 6.4a5.1 5.1 0 0 0 0 7.2M13.6 6.4a5.1 5.1 0 0 1 0 7.2M3.7 3.7a8.9 8.9 0 0 0 0 12.6M16.3 3.7a8.9 8.9 0 0 1 0 12.6" /></>}
+            {icon === 'globe' && <><circle cx="10" cy="10" r="6.4" /><path d="M3.6 10h12.8M10 3.6c2.6 2.1 2.6 10.7 0 12.8M10 3.6c-2.6 2.1-2.6 10.7 0 12.8" /></>}
+            {icon === 'film' && <><rect x="2.6" y="4.4" width="14.8" height="11.2" /><path d="M7.2 4.4v11.2M12.8 4.4v11.2M2.6 8h4.6M2.6 12h4.6M12.8 8h4.6M12.8 12h4.6" /></>}
+          </svg>
+        </span>
+        <div>
+          <div className="ov-node-ttl">{title}</div>
+          <div className="ov-node-sub">{sub}</div>
+        </div>
+      </div>
     </div>
   );
 }
 
-function Sparkline({ values }: { values: number[] }) {
-  const w = 320;
-  const h = 90;
-  if (values.length === 0) return null;
-  const max = Math.max(...values, 60);
-  const pts = values.map((v, i) => {
-    const x = 2 + (i * (w - 4)) / Math.max(1, values.length - 1);
-    const y = h - 10 - Math.max(4, Math.min(h - 22, (v / max) * (h - 22)));
-    return [x, y] as const;
-  });
-  const line = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-  const avg = values.reduce((a, b) => a + b, 0) / values.length;
-  const avgY = h - 10 - Math.max(4, Math.min(h - 22, (avg / max) * (h - 22)));
-  const last = pts[pts.length - 1];
+function FlowLink() {
   return (
-    <svg className="spark60" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
-      <line x1={2} y1={h - 8} x2={w - 2} y2={h - 8} stroke="#242628" strokeWidth={1} />
-      <line x1={2} y1={avgY} x2={w - 2} y2={avgY} stroke="#3A3D40" strokeWidth={1} strokeDasharray="3 4" />
-      <polyline points={line} fill="none" stroke="#F0A94A" strokeWidth={1.4} />
-      <circle cx={last[0]} cy={last[1]} r={2} fill="#F0A94A" />
-    </svg>
+    <div className="ov-link">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4">
+        <path d="M3.5 10h13M11.8 5.3L16.5 10l-4.7 4.7" />
+      </svg>
+    </div>
   );
 }
 
-function sourceColor(source: RequestRow['source']): string {
-  if (source === 'local') return 'var(--local)';
-  if (source === 'tailnet') return 'var(--remote)';
-  return 'var(--warn)';
-}
-
-export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart, onStop, onGo, onCopy }: Props) {
+export default function Overview({ snapshot, lang, domain, onDomain, demoMode, onDemoMode, onStart, onStop, onGo }: Props) {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const [engines, setEngines] = useState<EngineProbe[] | null>(null);
+  const [media, setMedia] = useState<MediaSnapshot | null>(null);
   const installProgress = useInstallProgressMap();
   const installStamp = `${installProgress.strata?.updated_at ?? 0}:${installProgress.llamacpp?.updated_at ?? 0}`;
+  const demo = demoMode !== null;
 
   useEffect(() => {
-    if (demoMode !== null) {
+    if (demo) {
       setEngines([{ engine: 'strata', label: 'Strata', available: true, version: '0.2.34', detail: null, bin: 'strata' }]);
       return;
     }
@@ -143,91 +162,184 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
     return () => {
       alive = false;
     };
-  }, [demoMode, installStamp]);
+  }, [demo, installStamp]);
+
+  useEffect(() => {
+    if (demo) {
+      setMedia(null);
+      return;
+    }
+    let alive = true;
+    fetchMediaSnapshot().then((m) => {
+      if (alive) setMedia(m);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [demo, installStamp, snapshot.state]);
 
   const readyEngines = (engines ?? []).filter((e) => e.available);
   const engineReady = readyEngines.length > 0;
-  const shortVersion = (version: string | null): string => {
-    if (!version) return '';
-    const match = version.match(/\d+\.\d+(?:\.\d+)?/);
-    return match ? ` ${match[0]}` : '';
-  };
-  const engineNames = readyEngines
-    .map((e) => `${e.label}${shortVersion(e.version)}`)
-    .join(' · ');
+  const engineNames = readyEngines.map((e) => e.label).join(' · ');
   const running = snapshot.state === 'available';
   const starting = ['preparing', 'starting', 'loading_model'].includes(snapshot.state);
   const stopping = snapshot.state === 'stopping';
   const unavailable = snapshot.state === 'unavailable';
   const first = snapshot.state === 'unprepared' || (!snapshot.model_path && snapshot.state !== 'available');
   const live = running ? snapshot.live : null;
-  const res = running ? snapshot.resources : null;
-  const remoteOn = running && snapshot.remote.state === 'on';
-  const remoteDirect = snapshot.remote.mode === 'direct';
-  const remotePort = snapshot.remote_base_url?.match(/:(\d+)\//)?.[1] ?? '8443';
-  const lanFirewall = snapshot.lan_firewall;
-  const lanBlocked = !!(
-    snapshot.lan_base_url &&
-    lanFirewall &&
-    lanFirewall.firewall &&
-    (lanFirewall.blocked || !lanFirewall.allowed)
+  const modelLoaded = running;
+  const localPort = snapshot.local_base_url.split(':')[2]?.split('/')[0] ?? '18400';
+
+  const viewInfo = demo
+    ? { envOk: true, engineReady: true, ffmpegReady: true, modelsReady: true, readyNow: true, installed: 3, total: 3, queued: 2, running: 0, engineLabel: 'tela 0.5.25' }
+    : {
+        envOk: media?.readiness.env_ok ?? false,
+        engineReady: media?.readiness.engine_ready ?? false,
+        ffmpegReady: media?.readiness.ffmpeg_ready ?? false,
+        modelsReady: media?.readiness.models_ready ?? false,
+        readyNow: media?.readiness.ready ?? false,
+        installed: media?.readiness.installed_models ?? 0,
+        total: media?.readiness.total_models ?? 0,
+        queued: media?.counts.queued ?? 0,
+        running: media?.counts.running ?? 0,
+        engineLabel: media?.engine.version ? `tela ${media.engine.version}` : 'tela',
+      };
+
+  const gpu = snapshot.gpu?.gpus?.[0];
+  const gpuUsed = gpu ? gpu.vram_used_mb / 1024 : 0;
+  const gpuTotal = gpu && gpu.vram_total_mb > 0 ? gpu.vram_total_mb / 1024 : 16;
+  const gpuPct = gpuTotal > 0 ? Math.min(100, Math.round((gpuUsed / gpuTotal) * 100)) : 0;
+
+  const langDomain = domain === 'lang';
+  const owner: Domain | null = running ? 'lang' : viewInfo.running > 0 ? 'view' : null;
+  const active = owner === domain;
+  const gpuChip = owner !== null && owner !== domain
+    ? { label: t('launch.gpuHeld'), ok: false }
+    : { label: t('launch.gpu'), ok: !starting };
+  const gaugeValue = langDomain && running ? live?.decode_tps ?? null : null;
+  const idleLabel = lang === 'zh' ? '待机' : 'Idle';
+
+  const title = langDomain
+    ? running
+      ? t('launch.langRunning')
+      : unavailable
+        ? t('svc.unavailableTitle')
+        : stopping
+          ? t('svc.stoppingTitle')
+          : starting
+            ? snapshot.start_message || t('svc.startingTitle')
+            : first
+              ? t('svc.notReady')
+              : t('launch.langReady')
+    : viewInfo.running > 0
+      ? t('launch.viewRunning')
+      : running
+        ? t('launch.viewIdle')
+        : viewInfo.readyNow
+          ? t('launch.viewReady')
+          : lang === 'zh'
+            ? '视图尚未准备'
+            : 'View not ready';
+
+  const meta = running && !langDomain
+    ? 'WAITING FOR GPU 0'
+    : running && langDomain
+      ? snapshot.uptime_seconds !== null
+        ? `RUNNING · ${fmtDuration(snapshot.uptime_seconds)}`
+        : 'RUNNING'
+      : viewInfo.running > 0 && !langDomain
+        ? 'RUNNING'
+        : unavailable
+          ? 'UNAVAILABLE'
+          : stopping
+            ? 'STOPPING'
+            : starting
+              ? `STARTING · ${snapshot.start_elapsed_secs ?? 0}s`
+              : langDomain
+                ? snapshot.model_path
+                  ? 'READY'
+                  : 'SETUP'
+                : viewInfo.readyNow
+                  ? 'READY'
+                  : 'SETUP';
+
+  const desc = langDomain ? (
+    <>
+      {snapshot.model_name || '—'} · {engineReady ? engineNames : '—'} · {running ? (lang === 'zh' ? '占用 GPU 0' : 'using GPU 0') : (lang === 'zh' ? '请求自动排队' : 'requests queue')}
+    </>
+  ) : (
+    <>
+      {viewInfo.engineLabel} · FFmpeg · {viewInfo.running > 0
+        ? t('other.tasksRunning', { n: viewInfo.running })
+        : running
+          ? `${t('launch.modelsUnloaded')} · ${viewInfo.queued > 0 ? t('other.tasksQueued', { n: viewInfo.queued }) : t('other.langUnloaded')}`
+          : viewInfo.modelsReady
+            ? t('other.viewReady', { done: viewInfo.installed, total: viewInfo.total })
+            : lang === 'zh' ? '模型未下载' : 'models missing'}
+    </>
   );
-  const remoteAddrText = remoteOn
-    ? snapshot.remote_base_url ?? ''
-    : snapshot.remote.state === 'paused' || snapshot.state === 'stopped'
-      ? t('addr.remotePaused')
-      : t('addr.remoteOff');
-  const remoteStateText = remoteOn
-    ? remoteDirect
-      ? t('foot.remoteOnDirect')
-      : t('foot.remoteOn')
-    : snapshot.remote.state === 'paused'
-      ? t('foot.remotePaused')
-      : snapshot.remote.state === 'unavailable'
-        ? t('foot.remoteUnavailable')
-        : t('foot.remoteOff');
 
-  const startSecs = snapshot.start_elapsed_secs ?? 0;
-  const startPhase = snapshot.start_message || (snapshot.state === 'preparing'
-    ? t('svc.phasePreparing')
-    : snapshot.state === 'loading_model'
-      ? t('svc.phaseLoading')
-      : t('svc.startingTitle'));
-  const title = running
-    ? t('svc.runningTitle')
-    : unavailable
-      ? t('svc.unavailableTitle')
-      : stopping
-        ? t('svc.stoppingTitle')
-        : starting
-          ? startPhase
-          : first
-            ? t('svc.notReady')
-            : t('svc.stoppedTitle');
-  const meta = running && snapshot.uptime_seconds !== null
-    ? `RUNNING · ${fmtDuration(snapshot.uptime_seconds)}`
-    : unavailable
-      ? 'UNAVAILABLE'
-      : stopping
-        ? 'STOPPING'
-        : starting
-          ? `STARTING · ${startSecs}s`
-          : first
-            ? t('svc.firstMeta')
-            : t('svc.stoppedMeta');
+  const chips = langDomain
+    ? [
+        { label: t('launch.env'), ok: engineReady },
+        gpuChip,
+        { label: t('launch.model'), ok: !!snapshot.model_path },
+        { label: t('launch.port'), ok: !!snapshot.local_base_url },
+      ]
+    : [
+        { label: t('launch.env'), ok: viewInfo.envOk },
+        { label: t('launch.model'), ok: viewInfo.modelsReady },
+        gpuChip,
+        { label: t('launch.port'), ok: !!snapshot.local_base_url },
+      ];
 
-  const goLabel = running
-    ? t('svc.goRunning')
-    : unavailable
-      ? t('svc.goStopped')
-      : t('svc.goStopped');
-  const altLabel = running ? t('svc.altRunning') : first ? t('svc.altFirst') : t('svc.altStopped');
-  const primaryDisabled = starting || stopping;
+  const primaryDisabled = langDomain && (starting || stopping);
+  const ctaLabel = langDomain
+    ? running
+      ? t('launch.stopLang')
+      : `⚡ ${t('launch.startLang')}`
+    : running
+      ? t('launch.stopView')
+      : `⚡ ${t('launch.startView')}`;
+  const ctaHint = langDomain
+    ? running
+      ? t('launch.runningHint')
+      : t('launch.chainHint')
+    : running
+      ? lang === 'zh'
+        ? '语言服务占用显卡 · 点击停止并让出'
+        : 'Language service holds the GPU · click to stop'
+      : t('launch.chainHint');
+  const goModels = () => {
+    try { localStorage.setItem('finestar.modelsTab', langDomain ? 'llm' : 'media'); } catch {}
+    onGo('models');
+  };
 
-  const sensPct = (v: number) => Math.max(0, Math.min(100, v));
-  const memPct = res && res.memory_used_gb !== null && res.memory_total_gb
-    ? (res.memory_used_gb / res.memory_total_gb) * 100
-    : 0;
+  const onCta = () => {
+    if (langDomain) {
+      if (running) onStop();
+      else onStart();
+    } else if (running) {
+      onStop();
+    } else {
+      onGo('studio');
+    }
+  };
+
+  const viewOther = !langDomain;
+  const otherRunning = viewOther ? running : viewInfo.running > 0;
+  const otherPill = otherRunning ? t('other.using') : t('other.wait');
+  const otherDesc = viewOther
+    ? running
+      ? t('other.langRunning', { tps: live?.decode_tps !== null && live?.decode_tps !== undefined ? live.decode_tps.toFixed(1) : '0', n: live?.active_streams ?? 0 })
+      : t('other.langUnloaded')
+    : viewInfo.running > 0
+      ? `${t('other.tasksRunning', { n: viewInfo.running })} · ${viewInfo.modelsReady ? t('other.viewReady', { done: viewInfo.installed, total: viewInfo.total }) : t('other.noModels')}`
+      : viewInfo.queued > 0
+        ? `${viewInfo.modelsReady ? t('other.viewReady', { done: viewInfo.installed, total: viewInfo.total }) : t('other.noModels')} · ${t('other.tasksQueued', { n: viewInfo.queued })}`
+        : viewInfo.modelsReady
+          ? t('other.viewReady', { done: viewInfo.installed, total: viewInfo.total })
+          : t('other.noModels');
 
   return (
     <section className="screen" id="screen-overview">
@@ -235,7 +347,7 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
         <h1>{t('ov.title')}</h1>
         <span className="tag">STATION · 01</span>
         <span className="sub">
-          {snapshot.host_name} · {snapshot.platform}
+          {snapshot.host_name} · {snapshot.platform} · {langDomain ? t('domain.lang') : t('domain.view')} · {t('domain.mutex')}
         </span>
         <div className="right">
           {demoMode !== null && (
@@ -259,338 +371,172 @@ export default function Overview({ snapshot, lang, demoMode, onDemoMode, onStart
         </div>
       </div>
       <div className="pagescroll">
-      <div className="grid">
-        <div className={`panel control${running ? ' running' : starting ? ' waiting' : ''}`}>
-          <div className="ph">
-            <h2>{t('card.service')}</h2>
-            <span className="en">SERVICE</span>
-            <div className="r">{snapshot.host_name}</div>
-          </div>
-          <div className="cbody">
-            <div className="state">
-              <Dial
-                value={live?.decode_tps ?? null}
-                idleLabel={first ? t('svc.startingUnit') : t('svc.stoppedUnit')}
-              />
-              <div className="info">
-                <div className="stline">
-                  <span className={`bigled${running ? '' : starting ? ' wait' : ' off'}`} />
-                  <b>{title}</b>
-                  <span className="r">{meta}</span>
-                </div>
-                <div className="meta">
-                  {running && live ? (
-                    <>
-                      <span>
-                        {t('svc.ttft')} <span className="num">{fmtMs(live.ttft_ms)}</span>
-                      </span>
-                      <span className="sep">|</span>
-                      <span>
-                        <span className="num">{live.slots_in_use ?? '—'}</span> / {live.slots_max ?? '—'} {t('svc.slots')}
-                      </span>
-                      <span className="sep">|</span>
-                      <span>
-                        <span className="num">{live.active_streams ?? '—'}</span> {t('svc.streams')}
-                      </span>
-                      <span className="sep">|</span>
-                      <span>
-                        <span className="num">{live.queue_length ?? '—'}</span> {t('svc.queue')}
-                      </span>
-                    </>
-                  ) : unavailable ? (
-                    <span>{snapshot.error || t('svc.unavailableHint')}</span>
-                  ) : first ? (
-                    <span>{snapshot.model_path ? t('svc.firstHint') : t('svc.firstNoModel')}</span>
-                  ) : starting ? (
-                    <span>{t('svc.startingHint', { secs: startSecs })}</span>
-                  ) : (
-                    <span>{t('svc.stoppedHint')}</span>
-                  )}
-                </div>
-                <div className="modelrow">
-                  <span>{t('svc.model')}</span>
-                  <b>{snapshot.model_name || '—'}</b>
-                  <span className={`pill ${snapshot.model_path ? 'on' : 'warn'}`} style={{ marginLeft: 6, fontSize: 10 }}>
-                    {snapshot.model_path ? t('set.modelReady') : t('set.modelNotReady')}
-                  </span>
-                  <button className="chip" onClick={() => onGo('models')}>
-                    {t('svc.switch')}
-                  </button>
-                </div>
-                <div className="modelrow">
-                  <span>{t('svc.engine')}</span>
-                  <b>{engineReady ? engineNames : '—'}</b>
-                  <span className={`pill ${engineReady ? 'on' : 'warn'}`} style={{ marginLeft: 6, fontSize: 10 }}>
-                    {engineReady ? t('svc.engineReady') : t('svc.engineNotReady')}
-                  </span>
-                  <button className="chip" onClick={() => onGo('settings')}>
-                    {t('svc.engineSwitch')}
-                  </button>
-                </div>
+        <div className="grid">
+          <div className="panel ov-launch">
+            <div className="ov-gauge-wrap">
+              <Gauge value={gaugeValue} idleLabel={idleLabel} />
+              <div className="ov-gauge-stats">
+                <span>
+                  <b>{live?.avg !== null && live?.avg !== undefined ? live.avg.toFixed(1) : '—'}</b>
+                  {lang === 'zh' ? '均值' : 'avg'}
+                </span>
+                <span>
+                  <b>{live?.active_streams ?? '—'}</b>
+                  {lang === 'zh' ? '会话' : 'streams'}
+                </span>
+                <span>
+                  <b>{live?.queue_length ?? 0}</b>
+                  {lang === 'zh' ? '排队' : 'queue'}
+                </span>
               </div>
             </div>
-            <div className="keys">
-              <button
-                className="btn amber big"
-                disabled={primaryDisabled}
-                onClick={running ? () => onGo('board') : onStart}
-              >
-                {primaryDisabled ? t('power.starting') : goLabel}
-              </button>
-              <button className="btn ghost" disabled={stopping || starting} onClick={running ? onStop : () => onGo('models')}>
-                {stopping ? t('svc.stoppingTitle') : altLabel}
-              </button>
-            </div>
-          </div>
-          <div className="addrbar">
-            <div className={`addr${running ? ' live' : ''}`}>
-              <span className="k">{t('addr.local')}</span>
-              <code>{snapshot.local_base_url}</code>
-              <CopyButton lang={lang} className="badge cpbadge" onClick={() => onCopy(snapshot.local_base_url)} />
-            </div>
-            {snapshot.lan_base_url && snapshot.lan_base_url !== snapshot.local_base_url && (
-              <div className={`addr${running ? ' live' : ''}`}>
-                <span className="k">{t('addr.lan')}</span>
-                <code>{snapshot.lan_base_url}</code>
-                <CopyButton lang={lang} className="badge cpbadge" onClick={() => onCopy(snapshot.lan_base_url ?? '')} />
-              </div>
-            )}
-            {snapshot.lan_base_url_v6 && snapshot.lan_base_url_v6 !== snapshot.lan_base_url && (
-              <div className={`addr${running ? ' live' : ''}`}>
-                <span className="k">{t('addr.lanV6')}</span>
-                <code>{snapshot.lan_base_url_v6}</code>
-                <CopyButton lang={lang} className="badge cpbadge" onClick={() => onCopy(snapshot.lan_base_url_v6 ?? '')} />
-              </div>
-            )}
-            <div className={`addr${remoteOn ? ' live' : ' off'}`}>
-              <span className="k">{t('addr.remote')}</span>
-              <code>{remoteAddrText}</code>
-              {remoteOn && (
-                <CopyButton lang={lang} className="badge cpbadge" onClick={() => onCopy(snapshot.remote_base_url ?? '')} />
-              )}
-            </div>
-          </div>
-          {lanBlocked && (
-            <button type="button" className="lanwarn" onClick={() => onGo('connect')}>
-              <span className="warnled" />
-              {t('ov.lanBlocked')}
-            </button>
-          )}
-          <div className="statusfoot">
-            <span>
-              {t('foot.key')} <b>{snapshot.api_key_required ? t('foot.required') : t('foot.nokey')}</b>
-            </span>
-            <span>
-              <i className={`dot${remoteOn ? '' : ' off'}`} />
-              {t('foot.remote')} <b>{remoteStateText}</b>
-            </span>
-            <span>
-              {t('foot.pub')} <b>{snapshot.public_enabled ? t('foot.remoteOn') : t('foot.pubOff')}</b>
-            </span>
-            <span style={{ marginLeft: 'auto' }}>{t('foot.connectHint')}</span>
-          </div>
-        </div>
 
-        <div className="panel" style={{ gridColumn: 'span 5' }}>
-          <div className="ph">
-            <h2>{t('card.res')}</h2>
-            <span className="en">SENSORS</span>
-            <div className="r">{t('sens.sample')}</div>
+            <div className="ov-mid">
+              <div className="ov-kicker">{t('launch.kicker')}</div>
+              <div className="ov-st">
+                <span className={`ov-led${active ? '' : ' off'}`} />
+                <b>{title}</b>
+                <span className="ov-meta">{meta}</span>
+              </div>
+              <div className="ov-desc">{desc}</div>
+              <div className="ov-chips">
+                {chips.map((c) => (
+                  <span key={c.label} className={`ov-chip${c.ok ? ' ok' : ' warn'}`}>
+                    {c.ok ? '✓ ' : '! '}
+                    {c.label}
+                  </span>
+                ))}
+                <span className="ov-chip">{t('launch.remoteOff')}</span>
+              </div>
+            </div>
+
+            <div className="ov-acts">
+              <button className={`btn ${running ? 'ghost' : 'amber'} big`} disabled={primaryDisabled} onClick={onCta}>
+                {ctaLabel}
+              </button>
+              <button className="btn ghost" disabled={stopping || starting} onClick={goModels}>
+                {t('nav.models')}
+              </button>
+              <div className="ov-hint">{ctaHint}</div>
+            </div>
           </div>
-          <div className="pb">
-            <div className={`sens${res ? '' : ' off'}`} style={{ '--sens-empty': JSON.stringify(t('sens.empty')) } as CSSProperties}>
-              <div className="sitem">
-                <div className="k">{t('sens.gpu')}</div>
-                <div className="v">
-                  {res?.gpu_pct ?? '—'}
-                  <span>%</span>
-                </div>
-                <Hwr pct={sensPct(res?.gpu_pct ?? 0)} kind="a" />
-              </div>
-              <div className="sitem">
-                <div className="k">{t('sens.mem')}</div>
-                <div className="v">
-                  {res?.memory_used_gb ?? '—'}
-                  <span>/ {res?.memory_total_gb ?? '—'} GB</span>
-                </div>
-                <Hwr pct={sensPct(memPct)} kind="r" />
-              </div>
-              <div className="sitem">
-                <div className="k">{t('sens.slots')}</div>
-                <div className="v">
-                  {live?.slots_in_use ?? '—'}
-                  <span>/ {live?.slots_max ?? '—'}</span>
-                </div>
-                <div className="slots4">
-                  {Array.from({ length: live?.slots_max ?? 4 }, (_, i) => (
-                    <i key={i} className={i < (live?.slots_in_use ?? 0) ? 'on' : ''} />
-                  ))}
-                </div>
-              </div>
-              <div className="sitem">
-                <div className="k">{t('sens.ctx')}</div>
-                <div className="v">
-                  {res?.context_tokens !== null && res?.context_tokens !== undefined
-                    ? (res.context_tokens / 1000).toFixed(1)
-                    : '—'}
-                  <span>k tok</span>
-                </div>
-                <div className="cap4">
-                  <i
-                    style={{
-                      width: `${
-                        res?.context_tokens && res.context_max
-                          ? (res.context_tokens / res.context_max) * 100
-                          : 0
-                      }%`,
-                    }}
+
+          <div className="panel" style={{ gridColumn: 'span 12' }}>
+            <div className="ph">
+              <h2>{t('pipe.title')}</h2>
+              <span className="en">PIPELINE</span>
+              <div className="r">{langDomain ? t('pipe.lang') : t('pipe.view')}</div>
+            </div>
+            <div className="ov-flow">
+              {langDomain ? (
+                <>
+                  <FlowNode
+                    icon="cube"
+                    title={t('pipe.model')}
+                    sub={`${snapshot.model_name || '—'} · ${modelLoaded ? t('pipe.loaded') : t('pipe.unloaded')}`}
+                    warn={!modelLoaded}
                   />
-                </div>
-                <div className="rg">
-                  <span>0</span>
-                  <span>{res?.context_max ? `${Math.round(res.context_max / 1000)}k` : '—'}</span>
-                </div>
-              </div>
-            </div>
-            <div className="note">
-              {running && live
-                ? t('sens.noteRunning', {
-                    tps: live.decode_tps !== null ? live.decode_tps.toFixed(1) : '—',
-                    ttft: fmtMs(live.ttft_ms),
-                    streams: live.active_streams ?? '—',
-                  })
-                : t('sens.noteIdle')}
-            </div>
-          </div>
-        </div>
-
-        <div className={`panel chain${running ? '' : ' off'}`} style={{ gridColumn: 'span 7' }}>
-          <div className="ph">
-            <h2>{t('card.path')}</h2>
-            <span className="en">PATH</span>
-            <div className="r">{running ? t('chain.pathOk') : t('chain.pathOff')}</div>
-          </div>
-          <div className="pb">
-            <div className="node">
-              <div className="t">{t('chain.client')}</div>
-              <div className="m">codex / claude / curl</div>
-              <div className="ledline">
-                <i className="on" />
-                <i className="on" />
-                <i />
-              </div>
-            </div>
-            <div className="link">→</div>
-            <div className="node">
-              <div className="t">FineGateway</div>
-              <div className="m">127.0.0.1:{snapshot.local_base_url.split(':')[2]?.split('/')[0] ?? '18400'}</div>
-              <div className="ledline">
-                <i className="on" />
-                <i className="on" />
-                <i className="on" />
-                <i className="on" />
-              </div>
-            </div>
-            <div className="link">→</div>
-            <div className="node">
-              <div className="t">Strata</div>
-              <div className="m">127.0.0.1</div>
-              <div className="ledline">
-                <i className="on" />
-                <i className="on" />
-                <i className="on" />
-              </div>
-            </div>
-            <div className="link">→</div>
-            <div className="node">
-              <div className="t">Engine</div>
-              <div className="m">
-                {readyEngines.length > 0
-                  ? `${readyEngines[0].label}${shortVersion(readyEngines[0].version)}`
-                  : '—'}
-              </div>
-              <div className="ledline">
-                <i className="on" />
-                <i className="on" />
-                <i className="on" />
-                <i className="on" />
-                <i className="on" />
-              </div>
-            </div>
-            <div className="link remote">⇢</div>
-            <div className="node remote">
-              <div className="t">Tailscale</div>
-              <div className="m">
-                {running && snapshot.remote.state === 'on'
-                  ? remoteDirect
-                    ? t('chain.tsDirect')
-                    : t('chain.tsOn', { port: remotePort })
-                  : t('chain.tsOff')}
-              </div>
-              <div className="ledline">
-                <i className={(remoteOn ? 'on' : '') as string} />
-                <i className={remoteOn ? 'on' : ''} />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className={`panel livecard${running ? '' : ' off'}`} style={{ gridColumn: 'span 12' }}>
-          <div className="ph">
-            <h2>{t('card.live')}</h2>
-            <span className="en">LIVE</span>
-            <div className="r">{t('live.window')}</div>
-          </div>
-          <div className="pb">
-            <div className="chart60" style={{ opacity: running ? 1 : snapshot.state === 'stopped' ? 0.4 : 1 }}>
-              <div className="hd">
-                <b>{t('live.rate')}</b>
-                <span>tok/s</span>
-                {live?.peak !== null && live?.avg !== null && live?.peak !== undefined && live?.avg !== undefined && (
-                  <span className="r">{t('live.peak', { peak: live.peak.toFixed(1), avg: live.avg.toFixed(1) })}</span>
-                )}
-              </div>
-              <div className="sparkwrap">{live && <Sparkline values={live.spark} />}</div>
-              <div className="empty">{t('live.empty')}</div>
-              <div className="hd" style={{ marginTop: 2 }}>
-                <span>{t('live.ago')}</span>
-                <span style={{ marginLeft: 'auto' }}>{t('live.now')}</span>
-              </div>
-            </div>
-            <div className="latest">
-              <div className="hd">
-                <b>{t('live.recent')}</b>
-                <span>{t('live.nobody')}</span>
-                <span className="r">{t('live.count', { n: snapshot.recent_requests.length })}</span>
-              </div>
-              {snapshot.recent_requests.length === 0 ? (
-                <div style={{ padding: '16px 0', textAlign: 'center', color: '#6B6E69', fontSize: 12 }}>
-                  {t('live.firstEmpty')}
-                </div>
+                  <FlowLink />
+                  <FlowNode icon="chip" title="Strata" sub={engineReady ? `${engineNames} · ${t('pipe.ready')}` : '—'} warn={!engineReady} />
+                  <FlowLink />
+                  <FlowNode icon="api" title={t('pipe.gateway')} sub={`127.0.0.1:${localPort}`} warn={!running} />
+                  <FlowLink />
+                  <FlowNode
+                    icon="globe"
+                    title={t('pipe.remote')}
+                    sub={snapshot.remote.state === 'on' ? t('pipe.ready') : t('pipe.off')}
+                    warn={snapshot.remote.state !== 'on'}
+                  />
+                </>
               ) : (
-                snapshot.recent_requests.slice(0, 3).map((r) => (
-                  <div className="lrow" key={r.request_id}>
-                    <span className="t">{r.at}</span>
-                    <span className="src">
-                      <i style={{ background: sourceColor(r.source) }} />
-                      {t(r.source === 'local' ? 'src.local' : r.source === 'tailnet' ? 'src.tailnet' : 'src.public')}
-                    </span>
-                    <span className="ep">{r.endpoint}</span>
-                    <span className={`code${r.status >= 400 ? ' e' : ''}`}>{r.status}</span>
-                    <span className="rt">
-                      {fmtMs(r.duration_ms)} · {t('svc.ttft')} {fmtMs(r.ttft_ms)}
-                    </span>
-                    <span className="tk">
-                      {fmtTokens(r.prompt_tokens)} / {fmtTokens(r.completion_tokens)}
-                      {r.estimated ? ` ${t('live.estimated')}` : ''}
-                    </span>
-                  </div>
-                ))
+                <>
+                  <FlowNode icon="chip" title={t('pipe.engine')} sub={`${viewInfo.engineLabel} · ${viewInfo.engineReady ? t('pipe.ready') : '—'}`} warn={!viewInfo.engineReady} />
+                  <FlowLink />
+                  <FlowNode icon="film" title={t('pipe.ffmpeg')} sub={viewInfo.ffmpegReady ? t('pipe.ready') : '—'} warn={!viewInfo.ffmpegReady} />
+                  <FlowLink />
+                  <FlowNode
+                    icon="cube"
+                    title={t('pipe.model')}
+                    sub={`${viewInfo.installed}/${viewInfo.total} ${t('pipe.installed')} · ${viewInfo.running > 0 ? t('pipe.loaded') : t('pipe.unloaded')}`}
+                    warn={!viewInfo.modelsReady}
+                  />
+                  <FlowLink />
+                  <FlowNode icon="api" title={t('pipe.api')} sub={viewInfo.readyNow ? t('pipe.callable') : '—'} warn={!viewInfo.readyNow} />
+                </>
               )}
             </div>
           </div>
+
+          <div className="panel" style={{ gridColumn: 'span 4' }}>
+            <div className="ph">
+              <h2>{t('card.throughput')}</h2>
+              <span className="en">TOK/S · 60S</span>
+              <div className="r">{t('other.lang')}</div>
+            </div>
+            <div className="ov-chart">
+              <Spark values={live?.spark ?? []} />
+            </div>
+            <div className="xlab" style={{ margin: '0 12px 8px' }}>
+              <span>{lang === 'zh' ? '60 秒前' : '60s ago'}</span>
+              <span>{lang === 'zh' ? '30 秒前' : '30s ago'}</span>
+              <span>{lang === 'zh' ? '现在' : 'now'}</span>
+            </div>
+          </div>
+
+          <div className="panel" style={{ gridColumn: 'span 4' }}>
+            <div className="ph">
+              <h2>{t('card.vram')}</h2>
+              <span className="en">GPU 0</span>
+              <div className="r">
+                {gpuUsed.toFixed(1)} / {gpuTotal.toFixed(0)} GB
+              </div>
+            </div>
+            <div className="ov-gpu-num">
+              <b>{gpuUsed.toFixed(1)}</b>
+              <span>/ {gpuTotal.toFixed(0)} GB</span>
+            </div>
+            <div className="ov-gpu-bar">
+              <i style={{ width: `${gpuPct}%`, background: owner === 'lang' ? '#F5A83E' : '#49C6B6' }} />
+              <i style={{ width: `${100 - gpuPct}%`, background: '#222528' }} />
+            </div>
+            <div className="ov-mini">
+              <span>
+                <b>{(gpuTotal - gpuUsed).toFixed(1)}</b> GB {lang === 'zh' ? '空闲' : 'free'}
+              </span>
+              <span>{owner === 'lang' ? t('other.lang') : owner === 'view' ? t('other.view') : langDomain ? t('other.lang') : t('other.view')}</span>
+            </div>
+          </div>
+
+          <div className="panel" style={{ gridColumn: 'span 4' }}>
+            <div className="ph">
+              <h2>{t('card.other')}</h2>
+              <span className="en">OTHER SERVICE</span>
+              <div className="r">{lang === 'zh' ? '共用 GPU 0' : 'shared GPU 0'}</div>
+            </div>
+            <div className="ov-other">
+              <span className={`ov-ico ${viewOther ? 'amber' : 'teal'}`}>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4">
+                  {viewOther ? <><path d="M3 4.8h14v8.8H9.2L5 16.4v-2.8H3z" /><path d="M6.6 8.3h6.8M6.6 11h4.2" /></> : <><rect x="2.4" y="4.4" width="15.2" height="11.2" /><path d="M8.1 7.3l4.6 2.7-4.6 2.7z" fill="currentColor" stroke="none" /></>}
+                </svg>
+              </span>
+              <span className="ov-other-nm">
+                <b>{viewOther ? t('other.lang') : t('other.view')}</b>
+                <span>{viewOther ? 'LLM SERVICE' : 'MEDIA API'}</span>
+              </span>
+              <span className={`pill${otherRunning ? (viewOther ? ' warn' : ' on') : ''}`}>{otherPill}</span>
+            </div>
+            <div className="ov-other-foot">
+              <span>{otherDesc}</span>
+              <button
+                className="btn ghost"
+                style={{ fontSize: 10.5, padding: '4px 9px' }}
+                onClick={() => (viewOther ? onDomain('lang') : viewInfo.modelsReady ? onDomain('view') : goModels())}
+              >
+                {viewOther ? t('other.switchLang') : viewInfo.modelsReady ? t('other.switchView') : t('nav.models')}
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
       </div>
     </section>
   );

@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
 import { fetchConnect, fixLanFirewall, postAction, rotateApiKey, showApiKey, type ConnectInfo } from '../api';
 import CopyButton from '../CopyButton';
-import type { Lang, ServiceSnapshot } from '../types';
+import type { Domain, Lang, ServiceSnapshot } from '../types';
 
 interface Props {
   snapshot: ServiceSnapshot;
   lang: Lang;
+  domain: Domain;
   demo: boolean;
   onCopy: (value: string) => void;
   onToast: (msg: string) => void;

@@ -30,11 +30,12 @@ import {
 import InstallProgressBar, { isInstallActive, refreshInstallProgress, useInstallProgressMap } from '../InstallProgress';
 import CopyButton from '../CopyButton';
 import Select from '../Select';
-import type { Lang, Page, ServiceSnapshot } from '../types';
+import type { Domain, Lang, Page, ServiceSnapshot } from '../types';
 
 interface Props {
   snapshot: ServiceSnapshot;
   lang: Lang;
+  domain: Domain;
   demo: boolean;
   onLang: (lang: Lang) => void;
   onToast: (msg: string) => void;

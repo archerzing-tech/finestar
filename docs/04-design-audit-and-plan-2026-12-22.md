@@ -1,12 +1,12 @@
 # 04 设计审计与落地计划
 
-> 审计日期：2026-12-16。审计对象：`docs/01-product-and-capabilities.md`、`docs/02-architecture.md`、`docs/03-ui-design.md`、`docs/README.md`、`design/*.md`、`design-demos/dir-1.html` 与 `dir-1*.png`。
+> 审计日期：2026-12-16。审计对象：`docs/01-product-and-capabilities-2026-12-22.md`、`docs/02-architecture-2026-12-22.md`、`docs/03-ui-design-2026-12-22.md`、`docs/README-2026-12-22.md`、`design/*.md`、`design-demos/dir-1.html` 与 `dir-1*.png`。
 >
 > 现状：仓库只有设计与原型，还没有应用代码。视觉方向已锁定 D1「仪器台」，但文档没有完全跟上。
 >
 > **UI 权威基线：`design-demos/dir-1.html`。** 本文与 `docs/03`、`design/spec.md` 不一致时，以 `dir-1.html` 为准；`docs/03` 按原型回写修订。
 >
-> **进度（2026-12-16）**：P0 阻断项 A1–A6 与文档缺口 B1–B4、B9、C6 已修；C4 已确认改为中英文同时支持；原型总览已重做并支持中英文切换。剩余 B5–B8 与工程落地见 `docs/05-implementation-plan.md`。
+> **进度（2026-12-16）**：P0 阻断项 A1–A6 与文档缺口 B1–B4、B9、C6 已修；C4 已确认改为中英文同时支持；原型总览已重做并支持中英文切换。剩余 B5–B8 与工程落地见 `docs/05-implementation-plan-2026-12-22.md`。
 
 ## 1. 结论摘要
 

@@ -1,5 +1,7 @@
 export type Lang = 'zh' | 'en';
 
+export type Domain = 'lang' | 'view';
+
 export type ServiceState =
   | 'unprepared'
   | 'preparing'

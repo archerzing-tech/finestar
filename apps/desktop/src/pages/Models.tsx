@@ -16,7 +16,7 @@ import {
   type ModelScan,
   type StrataCatalogItem,
 } from '../api';
-import type { Lang, Page, ServiceSnapshot } from '../types';
+import type { Domain, Lang, Page, ServiceSnapshot } from '../types';
 import {
   downloadMediaBundle,
   downloadMediaModels,
@@ -31,6 +31,7 @@ import {
 interface Props {
   snapshot: ServiceSnapshot;
   lang: Lang;
+  domain: Domain;
   demo: boolean;
   onToast: (msg: string) => void;
   onSnapshot: (s: ServiceSnapshot) => void;
@@ -121,7 +122,7 @@ function downloadStatus(state: DownloadState): { key: I18nKey; cls: string } {
   }
 }
 
-export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo }: Props) {
+export default function Models({ snapshot, lang, domain, demo, onToast, onSnapshot, onGo }: Props) {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const [name, setName] = useState(snapshot.model_name);
   const [path, setPath] = useState(snapshot.model_path ?? '');
@@ -136,11 +137,11 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
       const v = localStorage.getItem('finestar.modelsTab');
       if (v === 'media' || v === 'llm') return v;
     } catch {}
-    return 'llm';
+    return domain === 'view' ? 'media' : 'llm';
   });
   useEffect(() => {
-    try { localStorage.removeItem('finestar.modelsTab'); } catch {}
-  }, []);
+    setModelTab(domain === 'view' ? 'media' : 'llm');
+  }, [domain]);
   const activeRef = useRef(false);
   const [mediaCatalog, setMediaCatalog] = useState<MediaCatalog | null>(null);
   const [mediaSnap, setMediaSnap] = useState<MediaSnapshot | null>(null);
@@ -651,7 +652,7 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
         {modelTab === 'media' && (
         <div className="panel" style={{ gridColumn: 'span 12' }}>
           <div className="ph">
-            <h2>视频图片类模型（创作用）</h2>
+            <h2>视频/图片类模型</h2>
             <span className="en">MEDIA MODELS</span>
             <div className="r">
               <span className="small muted">
@@ -661,7 +662,7 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
           </div>
           <div className="pb">
             <div className="small muted" style={{ marginBottom: 8 }}>
-              这些模型供“创作”使用，下载进度与管理统一在此。类型标记为“视频图片类”。
+              这些模型供“视图”服务使用，下载进度与管理统一在此。
             </div>
             {mediaSnap?.model_download?.active && (
               <div style={{ marginBottom: 10 }}>
@@ -715,14 +716,15 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
                   <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
                     {!b.ready && (
                       <button
-                        className="btn"
+                        className="btn amber"
+                        style={{ padding: '7px 14px', fontSize: 12, fontWeight: 600 }}
                         disabled={!!mediaBusyId || !!mediaSnap?.model_download?.active}
                         onClick={() => startMediaBundle(b.id)}
                       >
                         {b.installed_count > 0 ? '下载缺失文件' : '一键下载套餐'}
                       </button>
                     )}
-                    {b.ready && <span style={{ fontSize: 12, color: '#9be7bd' }}>可用于创作</span>}
+                    {b.ready && <span style={{ fontSize: 12, color: '#9be7bd' }}>可用于服务</span>}
                   </div>
                 </div>
               ))}
@@ -740,8 +742,8 @@ export default function Models({ snapshot, lang, demo, onToast, onSnapshot, onGo
                       <span style={{ color: '#9aa0a6', whiteSpace: 'nowrap' }}>{fmtBytes(m.size_bytes)}</span>
                       {!m.installed && (
                         <button
-                          className="btn"
-                          style={{ padding: '2px 8px', fontSize: 11 }}
+                          className="btn amber"
+                          style={{ padding: '4px 10px', fontSize: 11, fontWeight: 600 }}
                           disabled={!!mediaBusyId || !!mediaSnap?.model_download?.active}
                           onClick={() => startMediaModel(m.id)}
                         >

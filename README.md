@@ -24,7 +24,7 @@ FineStar 是一个基于 Strata 和 Tailscale 的 LLM 推理引擎。它负责�
 | `apps/desktop` | React + TypeScript + Vite 前端（D1 仪器台视觉）；构建产物在 `apps/desktop/dist` |
 | `apps/desktop/src-tauri` | Tauri 2 桌面外壳（内嵌控制服务并打开本机界面） |
 | `design/`、`design-demos/` | 设计基线、令牌与原型（`dir-1.html` 为 UI 基线） |
-| `docs/` | 产品、架构、UI 设计与落地计划（`docs/05-implementation-plan.md`） |
+| `docs/` | 产品、架构、UI 设计与落地计划（`docs/05-implementation-plan-2026-12-22.md`） |
 
 ## 快速开始
 

@@ -1,0 +1,688 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FineStar 融合方案 A · 双服务并列</title>
+<link rel="stylesheet" href="../../apps/desktop/src/styles.css" />
+<link rel="stylesheet" href="mock.css" />
+<style>
+  .ic{ width:18px; height:18px; flex:none; }
+  .ic.sm{ width:13px; height:13px; }
+  .ic.lg{ width:22px; height:22px; }
+  .mock-rail-note{ display:none; }
+  .subpage{ display:none; }
+  .subpage.on{ display:block; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-overview" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.4"/><path d="M10 3.6v3M10 13.4v3M3.6 10h3M13.4 10h3"/></symbol>
+  <symbol id="i-board" viewBox="0 0 20 20"><path d="M3 16V10M7.6 16V4.5M12.2 16v-4.5M16.8 16V7.5"/><path d="M2 17.5h16"/></symbol>
+  <symbol id="i-models" viewBox="0 0 20 20"><path d="M10 2.6 17 6.3v7.4L10 17.4 3 13.7V6.3z"/><path d="M3 6.3l7 3.8 7-3.8M10 10.1v7.3"/></symbol>
+  <symbol id="i-remote" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.4"/><path d="M3.6 10h12.8M10 3.6c2.6 2.1 2.6 10.7 0 12.8M10 3.6c-2.6 2.1-2.6 10.7 0 12.8"/></symbol>
+  <symbol id="i-connect" viewBox="0 0 20 20"><path d="M7.5 3.5v3.8M12.5 3.5v3.8M5.2 7.3h9.6v2.2a4.8 4.8 0 0 1-9.6 0z"/><path d="M10 14.3v2.2"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 20 20"><path d="M2.5 11h3.4L8.4 4.8l3 10.4 2.2-4.2h3.9"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.9"/><path d="M10 2.6v1.9M10 15.5v1.9M2.6 10h1.9M15.5 10h1.9M4.8 4.8l1.3 1.3M13.9 13.9l1.3 1.3M15.2 4.8l-1.3 1.3M6.1 13.9l-1.3 1.3"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 20 20"><path d="M3 4.8h14v8.8H9.2L5 16.4v-2.8H3z"/><path d="M6.6 8.3h6.8M6.6 11h4.2"/></symbol>
+  <symbol id="i-video" viewBox="0 0 20 20"><rect x="2.4" y="4.4" width="15.2" height="11.2" rx="1.4"/><path d="M8.1 7.3l4.6 2.7-4.6 2.7z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-download" viewBox="0 0 20 20"><path d="M10 2.8v9.6M6.1 8.8l3.9 3.9 3.9-3.9M4 16.6h12"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.2" y="5.2" width="8.2" height="8.2"/><path d="M10.8 5.2V2.6H2.6v8.2h2.6"/></symbol>
+  <symbol id="i-key" viewBox="0 0 20 20"><circle cx="6.4" cy="12.8" r="2.6"/><path d="M8.5 10.7L16 3.2M13 6.2l2 2M10.8 8.4l1.8 1.8"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 20 20"><rect x="5.4" y="5.4" width="9.2" height="9.2" rx="1.2"/><path d="M8 2.8v2.6M12 2.8v2.6M8 14.6v2.6M12 14.6v2.6M2.8 8h2.6M2.8 12h2.6M14.6 8h2.6M14.6 12h2.6"/></symbol>
+  <symbol id="i-film" viewBox="0 0 20 20"><rect x="2.6" y="4.4" width="14.8" height="11.2"/><path d="M7.2 4.4v11.2M12.8 4.4v11.2M2.6 8h4.6M2.6 12h4.6M12.8 8h4.6M12.8 12h4.6"/></symbol>
+  <symbol id="i-api" viewBox="0 0 20 20"><circle cx="10" cy="10" r="1.8"/><path d="M6.4 6.4a5.1 5.1 0 0 0 0 7.2M13.6 6.4a5.1 5.1 0 0 1 0 7.2M3.7 3.7a8.9 8.9 0 0 0 0 12.6M16.3 3.7a8.9 8.9 0 0 1 0 12.6"/></symbol>
+  <symbol id="i-gpu" viewBox="0 0 20 20"><rect x="2.4" y="5.4" width="15.2" height="9.2" rx="1.4"/><circle cx="8" cy="10" r="2.3"/><path d="M12.8 8h2.6M12.8 12h2.6M5 14.6v2.4M15 14.6v2.4"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 20 20"><path d="M16.2 8.2A6.4 6.4 0 1 0 16 12"/><path d="M16.4 3.8v4.4H12"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 20 20"><path d="M2.4 10h3.3L8.2 4.8l3.1 10.4 2.2-5.2h4.1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 20 20"><path d="M4.4 10.5l3.5 3.5 7.7-8.2"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M3.5 10h13M11.8 5.3L16.5 10l-4.7 4.7"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 20 20"><path d="M3.8 5.5h12.4M3.8 10h12.4M3.8 14.5h7.6"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 20 20"><rect x="3.4" y="4.4" width="13.2" height="9.2" rx="1.2"/><path d="M1.8 16.2h16.4"/></symbol>
+  <symbol id="i-lan" viewBox="0 0 20 20"><rect x="7.6" y="2.6" width="4.8" height="4.4" rx="1"/><rect x="2.4" y="13" width="4.8" height="4.4" rx="1"/><rect x="12.8" y="13" width="4.8" height="4.4" rx="1"/><path d="M10 7v3M4.8 13v-3h10.4v3"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.4"/><path d="M3.6 10h12.8M10 3.6c2.6 2.1 2.6 10.7 0 12.8M10 3.6c-2.6 2.1-2.6 10.7 0 12.8"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 20 20"><path d="M10 2.6 17 6.3v7.4L10 17.4 3 13.7V6.3z"/><path d="M3 6.3l7 3.8 7-3.8M10 10.1v7.3"/></symbol>
+</svg>
+
+<div class="app">
+  <div class="topbar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="brand">
+      <svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 0.8 L9.4 6.6 L15.2 8 L9.4 9.4 L8 15.2 L6.6 9.4 L0.8 8 L6.6 6.6 Z" fill="#F0A94A"/></svg>
+      <b>FineStar</b><span>v0.2.9</span>
+    </div>
+    <div class="host"><i></i>studio-mac</div>
+    <div class="gpu-top" id="gpu-top"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-gpu"/></svg><span>GPU 0</span><b id="gpu-top-owner">语言占用</b></div>
+    <div class="modelchip"><span class="sq"></span><b>qwen3.8-flash-next</b></div>
+    <div class="spacer"></div>
+    <span class="mk-tag">方案 A · 单卡互斥</span>
+    <div class="statusline live"><span class="led"></span><b>服务运行中</b><span>·</span><span>无需密钥</span></div>
+    <button class="btn ghost">停止服务</button>
+    <button class="btn ghost">EN</button>
+    <button class="btn ghost">诊断</button>
+  </div>
+  <div class="body">
+    <nav class="rail">
+      <button class="on" data-nav="overview"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-overview"/></svg><span>总览</span></button>
+      <button data-nav="board"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-board"/></svg><span>看板</span></button>
+      <button data-nav="models"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-models"/></svg><span>模型</span></button>
+      <button data-nav="remote"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-remote"/></svg><span>远程</span></button>
+      <button data-nav="connect"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-connect"/></svg><span>连接</span></button>
+      <button data-nav="activity"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-activity"/></svg><span>活动</span></button>
+      <button data-nav="settings"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-settings"/></svg><span>设置</span></button>
+    </nav>
+
+    <main class="main">
+      <!-- ================= OVERVIEW ================= -->
+      <section class="screen" data-page="overview">
+        <div class="pagehead">
+          <h1>总览</h1><span class="tag">STATION · 01</span>
+          <span class="sub">studio-mac · macOS · 单卡互斥：同一时刻只跑一个模型</span>
+          <div class="right">
+            <span class="pill on" id="ov-pill">GPU 0 · 语言占用中</span>
+            <button class="btn ghost">日志</button>
+            <button class="btn ghost">设置</button>
+          </div>
+        </div>
+        <div class="pagescroll">
+          <div class="grid">
+            <div class="panel" style="grid-column:span 12">
+              <div class="ph">
+                <h2>显卡与模型</h2><span class="en">GPU 0 · 16 GB</span>
+                <div class="r">
+                  <span class="chain-note" style="font-family:var(--mono);font-size:10px;color:var(--ink-3)">单卡互斥 · 自动互让已开启</span>
+                  <button class="btn ghost" style="font-size:10.5px;padding:3px 8px">互让设置</button>
+                </div>
+              </div>
+              <div class="gpu-duo">
+                <div class="gpu-slot active" data-slot="lang">
+                  <div class="slot-top">
+                    <span class="mk-ico amber"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-chat"/></svg></span>
+                    <div class="slot-name"><b>语言服务</b><span>LLM SERVICE</span></div>
+                    <span class="slot-badge on"><i></i><em>占用中</em></span>
+                  </div>
+                  <div class="slot-model">qwen3.8-flash-next · Strata · 聊天接口</div>
+                  <div class="slot-stats">
+                    <span class="for-active">31.2 tok/s · 2 会话 · 显存 4.2 / 16 GB</span>
+                    <span class="for-wait">已卸载模型 · 释放 4.2 GB · 请求自动排队</span>
+                  </div>
+                  <div class="slot-acts">
+                    <button class="btn amber" data-takeover="view"><span class="for-active">停止服务</span><span class="for-wait">切到语言</span></button>
+                    <button class="btn ghost">接口</button>
+                  </div>
+                </div>
+                <div class="gpu-handoff">
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-arrow"/></svg>
+                  <span>让出显卡</span>
+                </div>
+                <div class="gpu-slot wait teal" data-slot="view">
+                  <div class="slot-top">
+                    <span class="mk-ico teal"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-video"/></svg></span>
+                    <div class="slot-name"><b>视图服务</b><span>MEDIA API</span></div>
+                    <span class="slot-badge wait"><i></i><em>等待显卡</em></span>
+                  </div>
+                  <div class="slot-model">tela 0.5.25 · FFmpeg · 3/3 模型</div>
+                  <div class="slot-stats">
+                    <span class="for-active">job_8f2a 视频生成 42% · 显存 6.1 / 16 GB · 1 排队</span>
+                    <span class="for-wait">1 个任务排队 · job_8f2a 等语言让出显卡</span>
+                  </div>
+                  <div class="slot-acts">
+                    <button class="btn ghost" data-takeover="lang"><span class="for-active">停止生成</span><span class="for-wait">切到视图</span></button>
+                    <button class="btn ghost">查看队列</button>
+                  </div>
+                </div>
+              </div>
+              <div class="gpu-alloc">
+                <span class="lg"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-gpu"/></svg> GPU 0</span>
+                <div class="bar">
+                  <i class="used" id="gpu-used" style="width:26%"></i>
+                  <i class="free" style="width:74%"></i>
+                </div>
+                <span class="lg"><i style="background:var(--local)" id="gpu-dot"></i><span id="gpu-note">语言 4.2 GB · 空闲 11.8 GB</span></span>
+                <span class="lg"><span id="gpu-wait">视图等待显卡</span></span>
+              </div>
+            </div>
+
+            <div class="panel acc-panel" style="grid-column:span 12">
+              <div class="acc-item live">
+                <span class="k">本机</span><code>http://127.0.0.1:18400</code>
+                <button class="copyic"><svg class="ic sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><use href="#i-copy"/></svg></button>
+              </div>
+              <div class="acc-item live">
+                <span class="k">局域网</span><code>http://100.70.237.133:18400</code>
+                <button class="copyic"><svg class="ic sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><use href="#i-copy"/></svg></button>
+              </div>
+              <div class="acc-item"><span class="k">语言</span><code>/v1</code></div>
+              <div class="acc-item"><span class="k">视图</span><code>/v1/media</code></div>
+            </div>
+
+            <div class="panel" style="grid-column:span 8">
+              <div class="ph">
+                <h2>显卡占用时间带</h2><span class="en">GPU TIMELINE</span>
+                <div class="r"><span class="chain-note" style="font-family:var(--mono);font-size:10px;color:var(--ink-3)">最近 60 秒 · 同一时刻只有一条泳道被占用</span></div>
+              </div>
+              <div class="chart-legend">
+                <span><i style="background:var(--local)"></i>语言占用</span>
+                <span><i style="background:var(--remote)"></i>视图占用</span>
+                <span><i style="background:#33383C"></i>切换中（卸载 / 加载）</span>
+                <span class="sp">语言 46s · 视图 9s · 切换 5s</span>
+              </div>
+              <div class="mk-chart" style="padding-bottom:2px">
+                <svg viewBox="0 0 600 112" preserveAspectRatio="none" aria-hidden="true">
+                  <g stroke="#24272A" stroke-width="1"><path d="M0 14H600M0 50H600M0 66H600M0 102H600"/></g>
+                  <g font-family="JetBrains Mono,monospace" font-size="9" fill="#8A8C86">
+                    <text x="0" y="26">语言</text>
+                    <text x="0" y="78">视图</text>
+                  </g>
+                  <rect x="0" y="30" width="190" height="30" fill="#F5A83E" opacity=".82"/>
+                  <rect x="190" y="28" width="30" height="44" fill="#33383C"/>
+                  <rect x="310" y="28" width="30" height="44" fill="#33383C"/>
+                  <rect x="340" y="30" width="260" height="30" fill="#F5A83E" opacity=".82"/>
+                  <rect x="220" y="70" width="90" height="30" fill="#49C6B6" opacity=".8"/>
+                  <rect x="190" y="70" width="30" height="30" fill="#262A2D"/>
+                  <rect x="310" y="70" width="30" height="30" fill="#262A2D"/>
+                  <g font-family="JetBrains Mono,monospace" font-size="8" fill="#B9B7AD">
+                    <text x="194" y="23">切换</text>
+                    <text x="314" y="23">切换</text>
+                  </g>
+                </svg>
+              </div>
+              <div class="xlab" style="margin:0 12px 8px 12px"><span>60 秒前</span><span>30 秒前</span><span>现在</span></div>
+            </div>
+
+            <div class="panel" style="grid-column:span 4; display:flex; flex-direction:column">
+              <div class="ph">
+                <h2>视图队列</h2><span class="en">QUEUE</span>
+                <div class="r"><span class="pill warn" id="q-pill">2 排队</span></div>
+              </div>
+              <div class="mk-list" style="flex:1">
+                <div class="mk-task">
+                  <div class="top">
+                    <span class="mk-ico sm teal"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-video"/></svg></span>
+                    <b>视频生成</b><span class="id">job_8f2a</span><span class="r" id="q1-status">排队中</span>
+                  </div>
+                  <div class="meta" id="q1-meta">等待语言让出显卡 · 预计排在队首</div>
+                  <div class="mk-prog" id="q1-prog" style="display:none"><i style="width:42%"></i></div>
+                </div>
+                <div class="mk-task">
+                  <div class="top">
+                    <span class="mk-ico sm"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-film"/></svg></span>
+                    <b>图片生成</b><span class="id">job_8f19</span><span class="r">排队中</span>
+                  </div>
+                  <div class="meta">等 job_8f2a 完成 · 本机</div>
+                </div>
+              </div>
+              <div class="svc-chain" style="border-top:1px solid var(--line-soft)">
+                <button class="btn ghost" style="font-size:10.5px;padding:4px 9px">暂停队列</button>
+                <span class="chain-note">单卡：同时只跑 1 个任务</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= BOARD ================= -->
+      <section class="screen" data-page="board" style="display:none">
+        <div class="pagehead">
+          <h1>看板</h1><span class="tag">BENCH · 01</span>
+          <span class="sub">studio-mac · 2026-12-22 16:04:30</span>
+          <div class="right">
+            <div class="seg">
+              <button class="on">全部</button><button>语言</button><button>视图</button>
+            </div>
+            <div class="seg">
+              <button class="on">今天</button><button>24 小时</button><button>7 天</button><button>30 天</button>
+            </div>
+            <button class="btn ghost">导出</button>
+          </div>
+        </div>
+        <div class="pagescroll">
+          <div class="grid">
+            <div class="panel mk-kpi">
+              <div class="l"><span>01</span> 请求 <em>REQ</em></div>
+              <div class="v">1,284<span>次</span></div>
+              <div class="scale"><i class="fill" style="width:78%"></i></div>
+              <div class="sub">成功 1,271 · 失败 13</div>
+              <div class="split"><span><i style="background:var(--local)"></i>语言 1,242</span><span><i style="background:var(--remote)"></i>视图 42</span></div>
+            </div>
+            <div class="panel mk-kpi">
+              <div class="l"><span>02</span> Token <em>TOK</em></div>
+              <div class="v">2.1M</div>
+              <div class="scale"><i class="fill" style="width:64%"></i></div>
+              <div class="sub">入 1.4M · 出 720k</div>
+              <div class="split"><span><i style="background:var(--local)"></i>语言服务</span></div>
+            </div>
+            <div class="panel mk-kpi">
+              <div class="l"><span>03</span> 视图任务 <em>JOB</em></div>
+              <div class="v">42<span>个</span></div>
+              <div class="scale"><i class="fill teal" style="width:56%"></i></div>
+              <div class="sub">视频 18 · 图片 20 · 放大 4</div>
+              <div class="split"><span><i style="background:var(--remote)"></i>成功 40 · 失败 2</span></div>
+            </div>
+            <div class="panel mk-kpi">
+              <div class="l"><span>04</span> 平均时长 <em>DUR</em></div>
+              <div class="v">38.4<span>s</span></div>
+              <div class="scale"><i class="fill teal" style="width:48%"></i></div>
+              <div class="sub">视频 54s · 图片 6s</div>
+              <div class="split"><span><i style="background:var(--remote)"></i>P95 72.1s</span></div>
+            </div>
+            <div class="panel mk-kpi">
+              <div class="l"><span>05</span> 解码 <em>DEC</em></div>
+              <div class="v">31.2<span>tok/s</span></div>
+              <div class="scale"><i class="fill" style="width:52%"></i></div>
+              <div class="sub">语言服务窗口平均</div>
+              <div class="split"><span><i style="background:var(--local)"></i>语言</span></div>
+            </div>
+            <div class="panel mk-kpi">
+              <div class="l"><span>06</span> 可用率 <em>UP</em></div>
+              <div class="v">99.2<span>%</span></div>
+              <div class="scale"><i class="fill" style="width:99%"></i></div>
+              <div class="sub">语言 99.4% · 视图 98.7%</div>
+              <div class="split"><span><i style="background:var(--local)"></i>语言</span><span><i style="background:var(--remote)"></i>视图</span></div>
+            </div>
+
+            <div class="panel" style="grid-column:span 8">
+              <div class="ph"><h2>请求与任务分布</h2><span class="en">DISTRIBUTION</span><div class="r"><span class="chain-note" style="font-family:var(--mono);font-size:10px;color:var(--ink-3)">按小时</span></div></div>
+              <div class="chart-legend">
+                <span><i style="background:var(--local)"></i>语言请求</span>
+                <span><i style="background:var(--remote)"></i>视图任务</span>
+                <span class="sp">峰值 16:00 · 语言 128 次 / 视图 7 个</span>
+              </div>
+              <div class="mk-chart">
+                <svg viewBox="0 0 600 180" preserveAspectRatio="none" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="areaB" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0" stop-color="#F5A83E" stop-opacity=".24"/>
+                      <stop offset="1" stop-color="#F5A83E" stop-opacity="0"/>
+                    </linearGradient>
+                  </defs>
+                  <g stroke="#24272A" stroke-width="1">
+                    <path d="M0 30H600M0 70H600M0 110H600M0 150H600"/>
+                  </g>
+                  <g fill="#49C6B6" opacity=".6">
+                    <rect x="44" y="136" width="9" height="14"/>
+                    <rect x="104" y="126" width="9" height="24"/>
+                    <rect x="164" y="138" width="9" height="12"/>
+                    <rect x="224" y="118" width="9" height="32"/>
+                    <rect x="284" y="130" width="9" height="20"/>
+                    <rect x="344" y="110" width="9" height="40"/>
+                    <rect x="404" y="122" width="9" height="28"/>
+                    <rect x="464" y="114" width="9" height="36"/>
+                    <rect x="524" y="134" width="9" height="16"/>
+                  </g>
+                  <path d="M0 132 L40 118 L80 124 L120 98 L160 106 L200 84 L240 94 L280 68 L320 78 L360 56 L400 68 L440 46 L480 62 L520 38 L560 50 L600 42 L600 170 L0 170 Z" fill="url(#areaB)"/>
+                  <path d="M0 132 L40 118 L80 124 L120 98 L160 106 L200 84 L240 94 L280 68 L320 78 L360 56 L400 68 L440 46 L480 62 L520 38 L560 50 L600 42" fill="none" stroke="#F5A83E" stroke-width="2"/>
+                </svg>
+              </div>
+              <div class="xlab" style="margin:0 12px 6px 12px"><span>00:00</span><span>08:00</span><span>16:00</span><span>现在</span></div>
+            </div>
+
+            <div class="panel" style="grid-column:span 4">
+              <div class="ph"><h2>服务健康</h2><span class="en">HEALTH</span><div class="r"><span class="chain-note" style="font-family:var(--mono);font-size:10px;color:var(--ink-3)">采样 5s</span></div></div>
+              <div class="mk-ready"><span>网关</span><span class="r"><span class="row-status ok"><i></i>正常</span></span></div>
+              <div class="mk-ready"><span>Strata</span><span class="r"><span class="row-status ok"><i></i>正常</span></span></div>
+              <div class="mk-ready"><span>tela 引擎</span><span class="r"><span class="row-status ok"><i></i>正常</span></span></div>
+              <div class="mk-ready"><span>FFmpeg</span><span class="r"><span class="row-status ok"><i></i>正常</span></span></div>
+              <div class="mk-ready"><span>视图队列</span><span class="r"><span class="row-status warn"><i></i>1 排队 · 等待显卡</span></span></div>
+              <div class="mk-ready"><span>推理探测</span><span class="r"><span class="row-status ok"><i></i>正常</span></span></div>
+            </div>
+
+            <div class="panel" style="grid-column:span 4">
+              <div class="ph"><h2>来源</h2><span class="en">SOURCE</span></div>
+              <div class="pb" style="padding-bottom:6px">
+                <div class="srow"><i style="background:var(--local)"></i>本机 <b>1,102</b><span class="pct">86%</span></div>
+                <div class="srow"><i style="background:var(--remote)"></i>Tailscale <b>182</b><span class="pct">14%</span></div>
+              </div>
+              <div class="note" style="margin:0 12px 8px;padding-top:6px">公网入口未开启。视图任务按提交来源计入本机或 Tailscale。</div>
+            </div>
+
+            <div class="panel" style="grid-column:span 4">
+              <div class="ph"><h2>GPU 占用</h2><span class="en">GPU 0</span><div class="r"><span class="chain-note" style="font-family:var(--mono);font-size:10px;color:var(--ink-3)">4.2 / 16 GB</span></div></div>
+              <div class="pb" style="padding-bottom:8px">
+                <div class="gpu-alloc" style="padding:4px 0;border:0">
+                  <div class="bar">
+                    <i class="used" style="width:26%"></i>
+                    <i class="free" style="width:74%"></i>
+                  </div>
+                </div>
+                <div class="svc-stats" style="margin-top:8px">
+                  <span><i style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--local);margin-right:4px"></i>语言 4.2 GB</span>
+                  <span><i style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--remote);margin-right:4px"></i>视图 0 GB · 等待</span>
+                </div>
+                <div class="note" style="margin-top:8px;padding-top:6px">视图队列等待语言服务空闲后自动接管显卡。</div>
+              </div>
+            </div>
+
+            <div class="panel" style="grid-column:span 4">
+              <div class="ph"><h2>错误</h2><span class="en">ERRORS</span><div class="r"><span class="chain-note" style="font-family:var(--mono);font-size:10px;color:var(--ink-3)">13</span></div></div>
+              <div class="pb" style="padding-bottom:8px">
+                <div class="mk-ev" style="padding:6px 0">
+                  <span class="time">15:57</span>
+                  <div class="body">
+                    <div class="line1"><span class="pill view">视图</span><b>CUDA OOM</b></div>
+                    <div class="line2">job_8ef0 · 视频生成 · 显存不足</div>
+                  </div>
+                </div>
+                <div class="mk-ev" style="padding:6px 0;border:0">
+                  <span class="time">14:22</span>
+                  <div class="body">
+                    <div class="line1"><span class="pill lang">语言</span><b>上游超时</b></div>
+                    <div class="line2">/v1/chat/completions · 504</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= ACTIVITY ================= -->
+      <section class="screen" data-page="activity" style="display:none">
+        <div class="pagehead">
+          <h1>活动</h1><span class="tag">LOG · 01</span>
+          <span class="sub">请求、视图任务与结构化日志 · 不含提示词与回答</span>
+        </div>
+        <div class="pagescroll">
+          <div class="tabs">
+            <button data-acttab="req">请求</button>
+            <button class="on" data-acttab="task">视图任务</button>
+            <button data-acttab="log">日志</button>
+          </div>
+
+          <div class="subpage" data-actpanel="req">
+            <div class="panel" style="grid-column:span 12">
+              <div class="ph"><h2>请求记录</h2><span class="en">REQUESTS</span><div class="r"><span class="chain-note" style="font-family:var(--mono);font-size:10px;color:var(--ink-3)">显示 0 条 / 共 0 条</span></div></div>
+              <div class="pb small muted">还没有语言服务请求记录。媒体请求可通过“视图任务”查看。</div>
+            </div>
+          </div>
+
+          <div class="subpage on" data-actpanel="task">
+            <div class="panel" style="grid-column:span 12">
+              <div class="ph">
+                <h2>视图任务</h2><span class="en">MEDIA JOBS</span>
+                <div class="r">
+                  <span class="chain-note" style="font-family:var(--mono);font-size:10px;color:var(--ink-3)">运行 0 · 排队 2</span>
+                  <button class="btn ghost" style="font-size:10.5px;padding:3px 8px">暂停队列</button>
+                  <button class="btn ghost" style="font-size:10.5px;padding:3px 8px">刷新</button>
+                </div>
+              </div>
+              <div class="rowflex" style="padding:8px 12px;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line-soft)">
+                <button class="chip on">全部类型</button><button class="chip">视频</button><button class="chip">图片</button><button class="chip">放大</button><button class="chip">角色替换</button>
+                <div class="search" style="margin-left:auto"><span>⌕</span><input placeholder="搜索任务 ID 或模型…" /></div>
+              </div>
+              <div class="tablewrap">
+                <table class="table mk-table">
+                  <thead><tr><th>任务</th><th style="width:78px">类型</th><th style="width:202px">状态</th><th style="width:100px">进度</th><th style="width:70px">来源</th><th style="width:150px">创建时间</th><th style="width:138px">操作</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="n">job_8f2a</td><td>视频</td>
+                      <td><span class="row-status warn"><i></i>排队中 · 等语言让出显卡</span></td>
+                      <td>—</td>
+                      <td class="n">本机</td><td class="n">16:02:11</td>
+                      <td><div class="inline-actions"><button class="btn ghost">取消</button><button class="btn ghost">详情</button></div></td>
+                    </tr>
+                    <tr>
+                      <td class="n">job_8f19</td><td>图片</td>
+                      <td><span class="row-status warn"><i></i>排队中 · 等待 LLM 让出显卡</span></td>
+                      <td>—</td>
+                      <td class="n">本机</td><td class="n">16:01:58</td>
+                      <td><div class="inline-actions"><button class="btn ghost">取消</button><button class="btn ghost">详情</button></div></td>
+                    </tr>
+                    <tr>
+                      <td class="n">job_8ef0</td><td>视频</td>
+                      <td><span class="row-status err"><i></i>失败 · CUDA OOM</span></td>
+                      <td>—</td>
+                      <td class="n">本机</td><td class="n">15:57:03</td>
+                      <td><div class="inline-actions"><button class="btn ghost">重试</button><button class="btn ghost">详情</button></div></td>
+                    </tr>
+                    <tr>
+                      <td class="n">job_8e77</td><td>图片</td>
+                      <td><span class="row-status ok"><i></i>已完成</span></td>
+                      <td class="n">100%</td>
+                      <td class="n">Tailscale</td><td class="n">15:48:22</td>
+                      <td><div class="inline-actions"><button class="btn ghost">下载结果</button><button class="btn ghost">详情</button></div></td>
+                    </tr>
+                    <tr>
+                      <td class="n">job_8e51</td><td>放大</td>
+                      <td><span class="row-status warn"><i></i>已取消</span></td>
+                      <td>—</td>
+                      <td class="n">本机</td><td class="n">15:32:10</td>
+                      <td><div class="inline-actions"><button class="btn ghost">重试</button><button class="btn ghost">详情</button></div></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="listfoot">
+                <span>视图任务统一在此查看，支持取消、重试与暂停队列。</span>
+                <span style="margin-left:auto;font-family:var(--mono)">GET /v1/media/jobs</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="subpage" data-actpanel="log">
+            <div class="panel">
+              <div class="ph"><h2>结构化日志</h2><span class="en">LOGS</span></div>
+              <div class="pb small muted">语言服务与视图服务的日志合并显示，可按来源筛选。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= CONNECT ================= -->
+      <section class="screen" data-page="connect" style="display:none">
+        <div class="pagehead">
+          <h1>连接</h1><span class="tag">CONNECT · 01</span>
+          <span class="sub">把本机或已分享的入口填进你的客户端</span>
+          <div class="right"><span class="pill off">无需密钥</span></div>
+        </div>
+        <div class="pagescroll">
+          <div class="grid">
+            <div class="panel" style="grid-column:span 6">
+              <div class="ph"><h2>语言 API</h2><span class="en">LLM ENDPOINT</span><div class="r"><span class="pill lang">OpenAI 兼容</span></div></div>
+              <div class="kv"><span class="k" style="width:132px">OpenAI 兼容 Base URL</span><span class="v" style="color:var(--ink)">http://127.0.0.1:18400/v1</span><button class="copyic"><svg class="ic sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><use href="#i-copy"/></svg></button></div>
+              <div class="kv"><span class="k" style="width:132px">Anthropic 兼容 Base URL</span><span class="v" style="color:var(--ink)">http://127.0.0.1:18400</span><button class="copyic"><svg class="ic sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><use href="#i-copy"/></svg></button></div>
+              <div class="kv"><span class="k" style="width:132px">局域网 Base URL</span><span class="v" style="color:var(--ink)">http://100.70.237.133:18400/v1</span><button class="copyic"><svg class="ic sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><use href="#i-copy"/></svg></button></div>
+              <div class="kv"><span class="k" style="width:132px">远程 Base URL</span><span class="v" style="color:var(--ink-3)">远程入口未开启，可到「远程」页设置</span></div>
+            </div>
+
+            <div class="panel" style="grid-column:span 6">
+              <div class="ph"><h2>视图 API</h2><span class="en">MEDIA ENDPOINT</span><div class="r"><span class="pill view">视频 / 图片</span></div></div>
+              <div class="kv"><span class="k" style="width:132px">Media Base URL</span><span class="v" style="color:var(--ink)">http://127.0.0.1:18400</span><button class="copyic"><svg class="ic sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><use href="#i-copy"/></svg></button></div>
+              <div class="kv"><span class="k" style="width:132px">模型列表</span><span class="v">GET /v1/media/models</span></div>
+              <div class="kv"><span class="k" style="width:132px">任务</span><span class="v">POST /v1/media/jobs · GET /v1/media/jobs/{id}</span></div>
+              <div class="kv"><span class="k" style="width:132px">素材</span><span class="v">POST /v1/media/assets?name=…</span></div>
+            </div>
+
+            <div class="panel" style="grid-column:span 12">
+              <div class="ph">
+                <h2>调用示例</h2><span class="en">CURL</span>
+                <div class="r"><span class="chain-note" style="font-family:var(--mono);font-size:10px;color:var(--ink-3)">鉴权：无需密钥（Bearer not-needed）</span></div>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:0">
+                <div style="border-right:1px solid var(--line-soft);min-width:0">
+                  <div class="small muted" style="padding:9px 12px 0;font-family:var(--mono);letter-spacing:.04em">语言 · 聊天补全</div>
+                  <div class="codeblock" style="margin:6px 10px 10px">curl http://127.0.0.1:18400/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer not-needed' \
+  -d '{"model":"qwen3.8-flash-next","stream":true,
+       "messages":[{"role":"user","content":"hi"}]}'<button class="copyic" style="position:absolute;top:6px;right:6px"><svg class="ic sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><use href="#i-copy"/></svg></button></div>
+                </div>
+                <div style="min-width:0">
+                  <div class="small muted" style="padding:9px 12px 0;font-family:var(--mono);letter-spacing:.04em">视图 · 提交生成任务</div>
+                  <div class="codeblock" style="margin:6px 10px 10px">curl -X POST http://127.0.0.1:18400/v1/media/jobs \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer not-needed' \
+  -d '{"recipe":{"schema":1,"kind":"video",
+       "prompt":"a cat walking","model_id":"<model-file>",
+       "refs":[],"loras":[],"knots":[],"output":{},"quant":{}}}'<button class="copyic" style="position:absolute;top:6px;right:6px"><svg class="ic sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><use href="#i-copy"/></svg></button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= SETTINGS ================= -->
+      <section class="screen" data-page="settings" style="display:none">
+        <div class="pagehead">
+          <h1>设置</h1><span class="tag">SETTINGS · 01</span>
+          <span class="sub">语言服务与视图服务的运行环境 · 修改后保存</span>
+        </div>
+        <div class="pagescroll">
+          <div class="grid">
+            <div class="panel" style="grid-column:span 6">
+              <div class="ph"><h2>语言服务运行环境</h2><span class="en">LLM RUNTIME</span><div class="r"><span class="pill on">已就绪</span></div></div>
+              <div class="mk-ready"><span><svg class="ic sm" style="vertical-align:-2px"><use href="#i-check"/></svg> Strata</span><span class="r"><span class="small muted">v0.1.81</span><span class="row-status ok"><i></i>就绪</span></span></div>
+              <div class="mk-ready"><span><svg class="ic sm" style="vertical-align:-2px"><use href="#i-check"/></svg> llama.cpp</span><span class="r"><span class="small muted">按需</span><span class="row-status ok"><i></i>就绪</span></span></div>
+              <div class="mk-ready"><span><svg class="ic sm" style="vertical-align:-2px"><use href="#i-check"/></svg> Tailscale</span><span class="r"><span class="small muted">100.70.237.133</span><span class="row-status ok"><i></i>已连接</span></span></div>
+              <div class="formgrid mk-formgrid">
+                <div class="field full">
+                  <label>当前模型</label>
+                  <input type="text" value="qwen3.8-flash-next" />
+                </div>
+                <div class="field full">
+                  <label>模型文件路径</label>
+                  <input type="text" value="/models/qwen3.8-flash-next.gguf" />
+                </div>
+              </div>
+              <div class="mk-toggle-row">登录后自动启动语言服务<button class="sw on"><i></i></button></div>
+              <div class="svc-chain"><button class="btn ghost" style="font-size:11px;padding:5px 10px">去模型页</button><button class="btn amber" style="margin-left:auto;font-size:11px;padding:6px 12px">保存</button></div>
+            </div>
+
+            <div class="panel" style="grid-column:span 6">
+              <div class="ph"><h2>视图运行环境</h2><span class="en">MEDIA RUNTIME</span><div class="r"><span class="pill view">已就绪</span></div></div>
+              <div class="mk-ready"><span><svg class="ic sm" style="vertical-align:-2px"><use href="#i-check"/></svg> tela 引擎</span><span class="r"><span class="small muted">v0.5.25 · C:\tools\tela.exe</span><span class="row-status ok"><i></i>就绪</span></span></div>
+              <div class="mk-ready"><span><svg class="ic sm" style="vertical-align:-2px"><use href="#i-check"/></svg> FFmpeg</span><span class="r"><span class="small muted">内置</span><span class="row-status ok"><i></i>就绪</span></span></div>
+              <div class="formgrid mk-formgrid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+                <div class="field">
+                  <label>tela 可执行文件</label>
+                  <input type="text" value="tela" />
+                </div>
+                <div class="field">
+                  <label>FFmpeg 目录（可选）</label>
+                  <input type="text" value="" placeholder="自动" />
+                </div>
+                <div class="field">
+                  <label>模型目录</label>
+                  <input type="text" value="C:\Users\ericever\AppData\Roaming\FineStar\models" />
+                </div>
+                <div class="field">
+                  <label>输出目录</label>
+                  <input type="text" value="C:\Users\ericever\AppData\Roaming\FineStar\media\outputs" />
+                </div>
+                <div class="field">
+                  <label>显卡模式</label>
+                  <div style="border:1px solid #3B4044;background:#0D0E0F;padding:6px 9px;font-size:12px;display:flex;justify-content:space-between;color:var(--ink)">单卡互斥（默认）<span style="color:var(--ink-3)">▾</span></div>
+                </div>
+                <div class="field">
+                  <label>视图 GPU</label>
+                  <input type="text" value="0" />
+                </div>
+              </div>
+              <div class="mk-toggle-row">自动互让（对方空闲时）<button class="sw on"><i></i></button></div>
+              <div class="svc-chain">
+                <button class="btn ghost" style="font-size:11px;padding:5px 10px">重新检测</button>
+                <button class="btn ghost" style="font-size:11px;padding:5px 10px">doctor</button>
+                <button class="btn amber" style="margin-left:auto;font-size:11px;padding:6px 12px">保存</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= PLACEHOLDERS ================= -->
+      <section class="screen" data-page="models" style="display:none">
+        <div class="pagehead"><h1>模型</h1><span class="tag">MODELS · 01</span><span class="sub">模型库：语言类 / 视频图片类</span></div>
+        <div class="pagescroll">
+          <div class="panel"><div class="mk-hold"><span class="mk-ico amber"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-cube"/></svg></span><div><b>模型页保持不变</b><p>模型统一在这里下载与删除，已有“语言类 / 视频图片类”切换，这次融合不改它。</p></div></div></div>
+        </div>
+      </section>
+      <section class="screen" data-page="remote" style="display:none">
+        <div class="pagehead"><h1>远程</h1><span class="tag">REMOTE · 01</span><span class="sub">远程访问入口</span></div>
+        <div class="pagescroll">
+          <div class="panel"><div class="mk-hold"><span class="mk-ico teal"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-globe"/></svg></span><div><b>远程页保持不变</b><p>语言与视图共用同一个远程入口；融合后这里仍只负责 Tailscale 与远程开关。</p></div></div></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+  const navButtons = [...document.querySelectorAll('.rail button')];
+  const pages = [...document.querySelectorAll('[data-page]')];
+  navButtons.forEach((btn) => btn.addEventListener('click', () => {
+    navButtons.forEach((b) => b.classList.toggle('on', b === btn));
+    pages.forEach((p) => { p.style.display = p.dataset.page === btn.dataset.nav ? '' : 'none'; });
+  }));
+  const actTabs = [...document.querySelectorAll('[data-acttab]')];
+  const actPanels = [...document.querySelectorAll('[data-actpanel]')];
+  actTabs.forEach((btn) => btn.addEventListener('click', () => {
+    actTabs.forEach((b) => b.classList.toggle('on', b === btn));
+    actPanels.forEach((p) => p.classList.toggle('on', p.dataset.actpanel === btn.dataset.acttab));
+  }));
+
+  const ov = document.querySelector('[data-page="overview"]');
+  const slots = [...ov.querySelectorAll('.gpu-slot')];
+  const ovPill = document.getElementById('ov-pill');
+  const gpuTop = document.getElementById('gpu-top');
+  const gpuTopOwner = document.getElementById('gpu-top-owner');
+  const hand = ov.querySelector('.gpu-handoff');
+  const gpuUsed = document.getElementById('gpu-used');
+  const gpuNote = document.getElementById('gpu-note');
+  const gpuWait = document.getElementById('gpu-wait');
+  const gpuDot = document.getElementById('gpu-dot');
+  const qPill = document.getElementById('q-pill');
+  const q1Status = document.getElementById('q1-status');
+  const q1Meta = document.getElementById('q1-meta');
+  const q1Prog = document.getElementById('q1-prog');
+  let owner = 'lang';
+  let busy = false;
+  function applyOwner() {
+    slots.forEach((s) => {
+      const on = s.dataset.slot === owner;
+      s.classList.toggle('active', on);
+      s.classList.toggle('wait', !on);
+      const badge = s.querySelector('.slot-badge');
+      badge.className = 'slot-badge ' + (on ? 'on' : 'wait') + (s.dataset.slot === 'view' ? ' teal' : '');
+      badge.querySelector('em').textContent = on ? '占用中' : '等待显卡';
+    });
+    const view = owner === 'view';
+    ovPill.textContent = view ? 'GPU 0 · 视图占用中' : 'GPU 0 · 语言占用中';
+    gpuTop.classList.toggle('teal', view);
+    gpuTopOwner.textContent = view ? '视图占用' : '语言占用';
+    hand.classList.remove('busy');
+    hand.classList.toggle('rev', view);
+    hand.querySelector('span').textContent = view ? '← 让出显卡' : '让出显卡 →';
+    gpuUsed.style.width = view ? '38%' : '26%';
+    gpuUsed.parentElement.querySelector('.free').style.width = view ? '62%' : '74%';
+    gpuNote.textContent = view ? '视图 6.1 GB · 空闲 9.9 GB' : '语言 4.2 GB · 空闲 11.8 GB';
+    gpuDot.style.background = view ? 'var(--remote)' : 'var(--local)';
+    gpuWait.textContent = view ? '语言等待显卡' : '视图等待显卡';
+    qPill.textContent = view ? '1 排队' : '2 排队';
+    q1Status.textContent = view ? '运行中 · 42%' : '排队中';
+    q1Meta.textContent = view ? 'a cat walking · 本机 · 00:38' : '等待语言让出显卡 · 预计排在队首';
+    q1Prog.style.display = view ? '' : 'none';
+  }
+  ov.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-takeover]');
+    if (!btn || busy) return;
+    busy = true;
+    const slotEl = btn.closest('.gpu-slot');
+    const next = slotEl.dataset.slot === owner ? (owner === 'lang' ? 'view' : 'lang') : slotEl.dataset.slot;
+    const from = slots.find((s) => s.dataset.slot === owner);
+    const to = slots.find((s) => s.dataset.slot === next);
+    const fb = from.querySelector('.slot-badge');
+    const tb = to.querySelector('.slot-badge');
+    fb.className = 'slot-badge busy';
+    tb.className = 'slot-badge busy';
+    fb.querySelector('em').textContent = '释放显存…';
+    tb.querySelector('em').textContent = '加载模型…';
+    hand.classList.add('busy');
+    hand.querySelector('span').textContent = '切换中…';
+    ovPill.textContent = 'GPU 0 · 切换中';
+    setTimeout(() => { owner = next; busy = false; applyOwner(); }, 1500);
+  });
+  applyOwner();
+</script>
+</body>
+</html>

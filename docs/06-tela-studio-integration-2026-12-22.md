@@ -1,6 +1,6 @@
 # 06 融合设计：原生创作台（借鉴 tela / Tela-H3-Studio 思路）
 
-> 状态：设计稿，未实现。实现级细化见 `docs/07-media-implementation.md`。
+> 状态：设计稿，未实现。实现级细化见 `docs/07-media-implementation-2026-12-22.md`。
 > 原则：Finestar 自己用 Rust + React 原生实现。只借鉴 tela 引擎的 CLI 能力和 Tela-H3-Studio 的产品思路，不复制它的代码、界面、文案或资源。
 > 引擎 `tela`、模型权重、CUDA/FFmpeg 由用户自行安装；Finestar 只调用 `tela` 的命令行，和它对 Strata 的方式一致。
 
@@ -21,7 +21,7 @@
 | 语言与主题 | 自己一套 | 跟随 FineStar 现有中英文与主题 |
 | 与 LLM 抢显存 | 无协调 | `GpuArbiter` 与 Strata 互斥占用 GPU |
 
-不做的事：不复制上游代码。创作任务接口复用现有远程入口（FineGateway + Tailscale + API Key），管理接口只在本机。实现细节见 `docs/07-media-implementation.md` §8.1。
+不做的事：不复制上游代码。创作任务接口复用现有远程入口（FineGateway + Tailscale + API Key），管理接口只在本机。实现细节见 `docs/07-media-implementation-2026-12-22.md` §8.1。
 
 ## 2. 总体架构
 
@@ -264,4 +264,4 @@
 1. 目标平台是否只做 Windows 验证？Linux 是否同步？
 2. 首版是否只做 Windows + NVIDIA，macOS 显示不可用？
 3. AI 提示词助手默认用本机 Strata 还是外部接口？
-4. ~~是否需要远程（手机/Tailscale）查看作品或提交任务？~~ 已确定：支持。复用现有远程入口和 API Key，见 `docs/07-media-implementation.md` §8.1。
+4. ~~是否需要远程（手机/Tailscale）查看作品或提交任务？~~ 已确定：支持。复用现有远程入口和 API Key，见 `docs/07-media-implementation-2026-12-22.md` §8.1。

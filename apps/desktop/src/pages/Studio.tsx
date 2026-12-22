@@ -1,43 +1,180 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchConfig, pickFile, pickFolder, saveConfig } from '../api';
+import { fetchConfig, pickFolder, saveConfig } from '../api';
 import Select from '../Select';
-import type { Lang } from '../types';
+import CopyButton from '../CopyButton';
+import type { Lang, Page, ServiceSnapshot } from '../types';
 import {
   cancelMediaJob,
-  deleteOutput,
-  exportOutput,
-  fetchJobLog,
   fetchMediaCatalog,
   fetchMediaJobs,
   fetchMediaSnapshot,
-  fetchOutputs,
   installMediaEngine,
   installMediaFfmpeg,
-  outputFileUrl,
   pauseQueue,
   probeEngine,
   resumeQueue,
   retryMediaJob,
   runDoctor,
-  starOutput,
-  submitMediaJob,
   type MediaCatalog,
-  type MediaIssue,
   type MediaJob,
-  type MediaOutput,
+  type MediaModelView,
   type MediaSnapshot,
 } from '../mediaApi';
 
-type Tab = 'generate' | 'queue' | 'gallery' | 'engine';
-type Kind = 'video' | 'image' | 'swap' | 'upscale';
+type StudioTab = 'overview' | 'api' | 'jobs' | 'settings';
 
-const ROLE_LABEL: Record<string, string> = {
-  image: '参考图',
-  video: '参考视频',
-  audio: '音频',
-  first_frame: '首帧',
-  last_frame: '尾帧',
-};
+type IconName =
+  | 'video'
+  | 'image'
+  | 'chip'
+  | 'film'
+  | 'cube'
+  | 'api'
+  | 'gpu'
+  | 'download'
+  | 'refresh'
+  | 'pulse'
+  | 'check'
+  | 'arrow'
+  | 'queue'
+  | 'laptop'
+  | 'lan'
+  | 'globe'
+  | 'key';
+
+function Ic({ name, size = 16 }: { name: IconName; size?: number }) {
+  const props = {
+    width: size,
+    height: size,
+    viewBox: '0 0 20 20',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.4,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  };
+  switch (name) {
+    case 'video':
+      return (
+        <svg {...props}>
+          <rect x="2.4" y="4.4" width="15.2" height="11.2" rx="1.4" />
+          <path d="M8.1 7.3l4.6 2.7-4.6 2.7z" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case 'image':
+      return (
+        <svg {...props}>
+          <rect x="2.4" y="3.8" width="15.2" height="12.4" rx="1.4" />
+          <circle cx="6.7" cy="8" r="1.2" />
+          <path d="M2.8 14.2l4.4-4.2 3 2.8 2.6-2.4 4.5 4" />
+        </svg>
+      );
+    case 'chip':
+      return (
+        <svg {...props}>
+          <rect x="5.4" y="5.4" width="9.2" height="9.2" rx="1.2" />
+          <path d="M8 2.8v2.6M12 2.8v2.6M8 14.6v2.6M12 14.6v2.6M2.8 8h2.6M2.8 12h2.6M14.6 8h2.6M14.6 12h2.6" />
+        </svg>
+      );
+    case 'film':
+      return (
+        <svg {...props}>
+          <rect x="2.6" y="4.4" width="14.8" height="11.2" />
+          <path d="M7.2 4.4v11.2M12.8 4.4v11.2M2.6 8h4.6M2.6 12h4.6M12.8 8h4.6M12.8 12h4.6" />
+        </svg>
+      );
+    case 'cube':
+      return (
+        <svg {...props}>
+          <path d="M10 2.6 17 6.3v7.4L10 17.4 3 13.7V6.3z" />
+          <path d="M3 6.3l7 3.8 7-3.8M10 10.1v7.3" />
+        </svg>
+      );
+    case 'api':
+      return (
+        <svg {...props}>
+          <circle cx="10" cy="10" r="1.8" />
+          <path d="M6.4 6.4a5.1 5.1 0 0 0 0 7.2M13.6 6.4a5.1 5.1 0 0 1 0 7.2M3.7 3.7a8.9 8.9 0 0 0 0 12.6M16.3 3.7a8.9 8.9 0 0 1 0 12.6" />
+        </svg>
+      );
+    case 'gpu':
+      return (
+        <svg {...props}>
+          <rect x="2.4" y="5.4" width="15.2" height="9.2" rx="1.4" />
+          <circle cx="8" cy="10" r="2.3" />
+          <path d="M12.8 8h2.6M12.8 12h2.6M5 14.6v2.4M15 14.6v2.4" />
+        </svg>
+      );
+    case 'download':
+      return (
+        <svg {...props}>
+          <path d="M10 2.8v9.6M6.1 8.8l3.9 3.9 3.9-3.9M4 16.6h12" />
+        </svg>
+      );
+    case 'refresh':
+      return (
+        <svg {...props}>
+          <path d="M16.2 8.2A6.4 6.4 0 1 0 16 12" />
+          <path d="M16.4 3.8v4.4H12" />
+        </svg>
+      );
+    case 'pulse':
+      return (
+        <svg {...props}>
+          <path d="M2.4 10h3.3L8.2 4.8l3.1 10.4 2.2-5.2h4.1" />
+        </svg>
+      );
+    case 'check':
+      return (
+        <svg {...props}>
+          <path d="M4.4 10.5l3.5 3.5 7.7-8.2" />
+        </svg>
+      );
+    case 'arrow':
+      return (
+        <svg {...props}>
+          <path d="M3.5 10h13M11.8 5.3L16.5 10l-4.7 4.7" />
+        </svg>
+      );
+    case 'queue':
+      return (
+        <svg {...props}>
+          <path d="M3.8 5.5h12.4M3.8 10h12.4M3.8 14.5h7.6" />
+        </svg>
+      );
+    case 'laptop':
+      return (
+        <svg {...props}>
+          <rect x="3.4" y="4.4" width="13.2" height="9.2" rx="1.2" />
+          <path d="M1.8 16.2h16.4" />
+        </svg>
+      );
+    case 'lan':
+      return (
+        <svg {...props}>
+          <rect x="7.6" y="2.6" width="4.8" height="4.4" rx="1" />
+          <rect x="2.4" y="13" width="4.8" height="4.4" rx="1" />
+          <rect x="12.8" y="13" width="4.8" height="4.4" rx="1" />
+          <path d="M10 7v3M4.8 13v-3h10.4v3" />
+        </svg>
+      );
+    case 'globe':
+      return (
+        <svg {...props}>
+          <circle cx="10" cy="10" r="6.4" />
+          <path d="M3.6 10h12.8M10 3.6c2.6 2.1 2.6 10.7 0 12.8M10 3.6c-2.6 2.1-2.6 10.7 0 12.8" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...props}>
+          <circle cx="6.4" cy="12.8" r="2.6" />
+          <path d="M8.5 10.7L16 3.2M13 6.2l2 2M10.8 8.4l1.8 1.8" />
+        </svg>
+      );
+  }
+}
 
 const STATUS_LABEL: Record<string, string> = {
   queued: '排队中',
@@ -69,75 +206,53 @@ function fmtBytes(n?: number | null): string {
   return `${n} B`;
 }
 
-function pickModel(catalog: MediaCatalog | null, kind: Kind): string {
-  if (!catalog) return '';
-  const installed = catalog.models.filter((m) => m.role === 'dit' && m.installed);
-  if (installed.length === 0) return '';
-  const prefer: Record<string, string[]> = {
-    video: ['h3_ref2va_int8', 'h3_fl2va_int8', 'h3_ref2va_int4', 'h3_fl2va_int4'],
-    image: ['h3_image_int8'],
-    swap: ['viggle_swap_int4'],
-    upscale: [],
-  };
-  for (const id of prefer[kind] ?? []) {
-    const hit = installed.find((m) => m.id === id);
-    if (hit) return hit.filename;
-  }
-  return installed[0]?.filename ?? '';
-}
-
 function fmtPct(done: number, total: number): number {
   if (!total || total <= 0) return 0;
   return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
 }
 
-const sectionStyle: React.CSSProperties = {
-  border: '1px solid #2a2c2f',
-  borderRadius: 8,
-  padding: 14,
-  marginBottom: 14,
-  background: '#17181a',
-};
-const labelStyle: React.CSSProperties = { fontSize: 12, color: '#9aa0a6', display: 'block', marginBottom: 4 };
-const inputStyle: React.CSSProperties = {
-  width: '100%',
-  boxSizing: 'border-box',
-  background: '#101113',
-  color: '#e8eaed',
-  border: '1px solid #33363a',
-  borderRadius: 6,
-  padding: '6px 8px',
-  fontSize: 13,
-};
-const rowStyle: React.CSSProperties = { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' };
-const fieldStyle: React.CSSProperties = { flex: '1 1 160px', minWidth: 140 };
+function trimV1(url: string): string {
+  return url.endsWith('/v1') ? url.slice(0, -3) : url;
+}
 
-export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (msg: string) => void; onGo?: (page: 'overview' | 'board' | 'models' | 'studio' | 'remote' | 'connect' | 'activity' | 'settings') => void }) {
-  const [tab, setTab] = useState<Tab>('generate');
+function modelKind(m: MediaModelView): { label: string; icon: IconName } {
+  const id = `${m.id} ${m.filename}`.toLowerCase();
+  if (id.includes('relayvsr') || id.includes('upscal')) return { label: '放大', icon: 'chip' };
+  if (id.includes('viggle') || id.includes('swap')) return { label: '角色替换', icon: 'pulse' };
+  if (id.includes('image')) return { label: '图片', icon: 'image' };
+  return { label: '视频', icon: 'video' };
+}
+
+const ENDPOINTS: { method: string; path: string; desc: string }[] = [
+  { method: 'GET', path: '/v1/media/models', desc: '查看本机可用的模型文件' },
+  { method: 'POST', path: '/v1/media/assets?name=<文件名>', desc: '上传参考素材（图片 / 视频 / 音频）' },
+  { method: 'POST', path: '/v1/media/jobs', desc: '提交生成任务（配方 recipe）' },
+  { method: 'GET', path: '/v1/media/jobs', desc: '查看任务列表' },
+  { method: 'GET', path: '/v1/media/jobs/{id}', desc: '查看任务状态与进度' },
+  { method: 'POST', path: '/v1/media/jobs/{id}/cancel', desc: '取消任务' },
+  { method: 'GET', path: '/v1/media/jobs/{id}/content', desc: '下载生成结果' },
+];
+
+export default function Studio({
+  snapshot,
+  lang,
+  demo,
+  onToast,
+  onCopy,
+  onGo,
+}: {
+  snapshot: ServiceSnapshot;
+  lang: Lang;
+  demo: boolean;
+  onToast: (msg: string) => void;
+  onCopy: (value: string) => void;
+  onGo?: (page: Page) => void;
+}) {
+  const [tab, setTab] = useState<StudioTab>('overview');
   const [snap, setSnap] = useState<MediaSnapshot | null>(null);
   const [jobs, setJobs] = useState<MediaJob[]>([]);
-  const [outputs, setOutputs] = useState<MediaOutput[]>([]);
-  const [issues, setIssues] = useState<MediaIssue[]>([]);
-  const [submitting, setSubmitting] = useState(false);
-  const [detailJob, setDetailJob] = useState<MediaJob | null>(null);
-  const [jobLog, setJobLog] = useState('');
-  const [galleryKind, setGalleryKind] = useState<'all' | 'video' | 'image'>('all');
-  const [galleryStarred, setGalleryStarred] = useState(false);
   const [catalog, setCatalog] = useState<MediaCatalog | null>(null);
-  const [engineSetupMsg, setEngineSetupMsg] = useState<string | null>(null);
-
-  const [form, setForm] = useState({
-    kind: 'video' as Kind,
-    prompt: '',
-    model: '',
-    size: '736x1312',
-    frames: '73',
-    seed: '42',
-    steps: '',
-    vram: '',
-    upscaler: 'relayvsr',
-  });
-  const [refs, setRefs] = useState<{ path: string; role: string }[]>([]);
+  const [detailJob, setDetailJob] = useState<MediaJob | null>(null);
 
   const [engineForm, setEngineForm] = useState<{
     tela_bin: string;
@@ -150,30 +265,22 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
   const engineLoaded = useRef(false);
 
   const refresh = useCallback(async () => {
+    if (demo) return;
     const [s, j] = await Promise.all([fetchMediaSnapshot(), fetchMediaJobs()]);
     if (s) setSnap(s);
     setJobs(j);
-  }, []);
-
-  const refreshOutputs = useCallback(async () => {
-    setOutputs(await fetchOutputs(galleryKind === 'all' ? undefined : galleryKind, galleryStarred));
-  }, [galleryKind, galleryStarred]);
+  }, [demo]);
 
   const refreshCatalog = useCallback(async () => {
+    if (demo) return;
     setCatalog(await fetchMediaCatalog());
-  }, []);
+  }, [demo]);
 
   useEffect(() => {
     refresh();
-    const timer = window.setInterval(refresh, 1500);
+    const timer = window.setInterval(refresh, 2000);
     return () => window.clearInterval(timer);
   }, [refresh]);
-
-  useEffect(() => {
-    refreshOutputs();
-    const timer = window.setInterval(refreshOutputs, 3000);
-    return () => window.clearInterval(timer);
-  }, [refreshOutputs]);
 
   useEffect(() => {
     refreshCatalog();
@@ -182,16 +289,7 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
   }, [refreshCatalog]);
 
   useEffect(() => {
-    if (form.kind === 'upscale') return;
-    const installed = (catalog?.models ?? []).filter((m) => m.role === 'dit' && m.installed);
-    if (installed.length === 0) return;
-    if (form.model && installed.some((m) => m.filename === form.model || m.id === form.model)) return;
-    const next = pickModel(catalog, form.kind);
-    if (next) setForm((prev) => ({ ...prev, model: next }));
-  }, [catalog, form.kind, form.model]);
-
-  useEffect(() => {
-    if (engineLoaded.current) return;
+    if (engineLoaded.current || demo) return;
     fetchConfig().then((cfg) => {
       if (!cfg) return;
       engineLoaded.current = true;
@@ -204,59 +302,7 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
         auto_yield: !!cfg.media_auto_yield,
       });
     });
-  }, []);
-
-  const addRef = async (role: string) => {
-    const picked = await pickFile();
-    if (!picked.ok || !picked.path) return;
-    setRefs((prev) => [...prev, { path: picked.path as string, role }]);
-  };
-
-  const submit = async () => {
-    if (submitting || !snap?.readiness.ready) return;
-    setSubmitting(true);
-    setIssues([]);
-    const recipe: Record<string, unknown> = {
-      schema: 1,
-      kind: form.kind,
-      prompt: form.kind === 'upscale' ? '' : form.prompt,
-      model_id: form.kind === 'upscale' ? '' : form.model.trim(),
-      refs: refs.map((r) => ({ path: r.path, role: r.role })),
-      loras: [],
-      knots: [],
-      output: {},
-      quant: {},
-    };
-    if (form.size.trim()) recipe.size = form.size.trim();
-    if (form.frames.trim() && form.kind !== 'image') recipe.frames = Number(form.frames);
-    if (form.seed.trim()) recipe.seed = Number(form.seed);
-    if (form.steps.trim()) recipe.steps = Number(form.steps);
-    if (form.vram.trim()) recipe.vram_budget_gb = Number(form.vram);
-    if (form.kind === 'upscale') recipe.upscale = { model: form.upscaler.trim(), scale: 2 };
-    const res = await submitMediaJob(recipe);
-    setSubmitting(false);
-    if (res.ok) {
-      onToast(lang === 'zh' ? '任务已加入队列' : 'Job queued');
-      setTab('queue');
-      refresh();
-      return;
-    }
-    if (res.code === 'preflight_failed') {
-      const raw = (res as unknown as { data?: { issues?: MediaIssue[] } }).data?.issues ?? [];
-      setIssues(raw.length ? raw : [{ level: 'error', code: 'preflight_failed', message: res.error ?? '预检未通过' }]);
-      return;
-    }
-    setIssues([{ level: 'error', code: res.code ?? 'error', message: res.error ?? '提交失败' }]);
-    onToast(res.error ?? '提交失败');
-  };
-
-  const showDetail = async (job: MediaJob) => {
-    setDetailJob(job);
-    setJobLog('');
-    if (job.status !== 'queued' && job.status !== 'running') {
-      setJobLog(await fetchJobLog(job.id));
-    }
-  };
+  }, [demo]);
 
   const onDoctor = async () => {
     const doc = await runDoctor();
@@ -292,21 +338,26 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
     await refresh();
   };
 
-  const engine = snap?.engine;
-  const leases = snap?.gpu.leases ?? [];
-  const gpus = snap?.gpu.gpus ?? [];
   const readiness = snap?.readiness;
+  const engine = snap?.engine;
   const engineSetup = snap?.engine_setup;
   const ffmpegSetup = snap?.ffmpeg_setup;
   const engineBusy = engineSetup?.state === 'downloading' || engineSetup?.state === 'extracting';
   const ffmpegBusy = ffmpegSetup?.state === 'downloading' || ffmpegSetup?.state === 'extracting';
-  const installedModels = (catalog?.models ?? []).filter((m) => m.role === 'dit' && m.installed);
+  const gpus = snap?.gpu.gpus ?? [];
+  const installedModels = (catalog?.models ?? []).filter((m) => m.installed);
+
+  const root = trimV1(snapshot.local_base_url ?? '');
+  const lanRoot = snapshot.lan_base_url ? trimV1(snapshot.lan_base_url) : '';
+  const remoteRoot = snapshot.remote_base_url ? trimV1(snapshot.remote_base_url) : '';
+  const keyDisplay = snapshot.api_key_required ? '<your-api-key>' : 'not-needed';
+  const exampleModel = installedModels.find((m) => !m.filename.toLowerCase().includes('relayvsr'))?.filename ?? '<model-file>';
+  const exampleJob = `curl -X POST ${root}/v1/media/jobs \\\n  -H 'Content-Type: application/json' \\\n  -H 'Authorization: Bearer ${keyDisplay}' \\\n  -d '{"recipe":{"schema":1,"kind":"video","prompt":"a cat walking","model_id":"${exampleModel}","refs":[],"loras":[],"knots":[],"output":{},"quant":{}}}'`;
+  const examplePoll = `curl ${root}/v1/media/jobs/<job-id> \\\n  -H 'Authorization: Bearer ${keyDisplay}'`;
 
   const startEngineInstall = async () => {
-    setEngineSetupMsg(null);
     const res = await installMediaEngine();
     if (!res.ok) {
-      setEngineSetupMsg(res.error ?? '启动引擎下载失败');
       onToast(res.error ?? '启动引擎下载失败');
       return;
     }
@@ -324,523 +375,701 @@ export default function Studio({ lang, onToast, onGo }: { lang: Lang; onToast: (
     refresh();
   };
 
+  const goModels = () => {
+    try {
+      localStorage.setItem('finestar.modelsTab', 'media');
+    } catch {}
+    onGo && onGo('models');
+  };
+
+  const enginePct = fmtPct(engineSetup?.downloaded_bytes ?? 0, engineSetup?.total_bytes ?? 0);
+  const ffmpegPct = fmtPct(ffmpegSetup?.downloaded_bytes ?? 0, ffmpegSetup?.total_bytes ?? 0);
+  const modelInstalled = readiness?.installed_models ?? installedModels.length;
+  const modelTotal = readiness?.total_models ?? installedModels.length;
+  const tickTotal = Math.min(Math.max(modelTotal, 1), 14);
+
+  const jobProgress = (job: MediaJob): number | null =>
+    typeof job.progress === 'number' && (job.status === 'running' || job.status === 'preparing')
+      ? Math.round(job.progress * 100)
+      : null;
+
   return (
-    <div style={{ padding: 16, overflow: 'auto', height: '100%', boxSizing: 'border-box', color: '#e8eaed' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>{lang === 'zh' ? '创作' : 'Studio'}</h2>
-        <div className="seg">
-          {(['generate', 'queue', 'gallery', 'engine'] as Tab[]).map((t) => (
-            <button
-              key={t}
-              className={tab === t ? 'on' : ''}
-              onClick={() => setTab(t)}
-            >
-              {t === 'generate' && '生成'}
-              {t === 'queue' && `队列${snap ? ` (${snap.counts.running + snap.counts.queued})` : ''}`}
-              {t === 'gallery' && '作品库'}
-              {t === 'engine' && '引擎与模型'}
-            </button>
-          ))}
+    <section className="screen" id="screen-studio">
+      <div className="pagehead">
+        <h1>{lang === 'zh' ? '视图' : 'View'}</h1>
+        <span className="tag">MEDIA API · 01</span>
+        <span className="sub">{lang === 'zh' ? '视频与图片模型服务 · 通过 API 调用' : 'Video and image model service · call it through the API'}</span>
+        <div className="right">
+          <div className="seg">
+            <button className={tab === 'overview' ? 'on' : ''} onClick={() => setTab('overview')}>总览</button>
+            <button className={tab === 'api' ? 'on' : ''} onClick={() => setTab('api')}>接口</button>
+            <button className={tab === 'jobs' ? 'on' : ''} onClick={() => setTab('jobs')}>任务</button>
+            <button className={tab === 'settings' ? 'on' : ''} onClick={() => setTab('settings')}>设置</button>
+          </div>
         </div>
-        <div style={{ flex: 1 }} />
-        <span className={`pill ${readiness?.ready ? 'on' : 'warn'}`}>
-          {readiness?.ready ? '已就绪 · 可以开始创作' : '未就绪 · 请先完成准备'}
-        </span>
       </div>
+      <div className="pagescroll">
+        {demo && <div className="banner warn">示例模式不包含视频/图片服务数据。</div>}
+        {snap && !snap.platform_supported && <div className="banner err">{snap.platform_detail}</div>}
+        {snap && snap.queue_paused && <div className="banner warn">队列已暂停，新任务不会开始。</div>}
 
-      {snap && !snap.platform_supported && (
-        <div className="banner err" style={{ marginBottom: 12 }}>{snap.platform_detail}</div>
-      )}
-      {snap && snap.queue_paused && (
-        <div className="banner warn" style={{ marginBottom: 12 }}>队列已暂停，新任务不会开始</div>
-      )}
-
-      {readiness && !readiness.ready && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
-          <span style={{ fontSize: 12, padding: '4px 10px', borderRadius: 999, background: readiness.env_ok ? '#1f5137' : '#5a3f1a', color: readiness.env_ok ? '#9be7bd' : '#f2c46b' }}>
-            运行环境 {readiness.env_ok ? '✓' : '未就绪'}
-          </span>
-          {!readiness.ffmpeg_ready && (
-            <button className="btn ghost" style={{ padding: '4px 10px', fontSize: 12 }} disabled={!readiness.platform_ok || ffmpegBusy} onClick={startFfmpegInstall}>
-              {ffmpegBusy ? 'FFmpeg 下载中…' : '下载 FFmpeg'}
-            </button>
-          )}
-          <span style={{ fontSize: 12, padding: '4px 10px', borderRadius: 999, background: readiness.engine_ready ? '#1f5137' : '#5a3f1a', color: readiness.engine_ready ? '#9be7bd' : '#f2c46b' }}>
-            引擎 {readiness.engine_ready ? '✓' : '未就绪'}
-          </span>
-          {!readiness.engine_ready && (
-            <button className="btn ghost" style={{ padding: '4px 10px', fontSize: 12 }} disabled={engineBusy} onClick={startEngineInstall}>
-              {engineBusy ? '引擎下载中…' : `下载引擎 v${readiness.engine_latest_version}`}
-            </button>
-          )}
-          <span style={{ fontSize: 12, padding: '4px 10px', borderRadius: 999, background: readiness.models_ready ? '#1f5137' : '#5a3f1a', color: readiness.models_ready ? '#9be7bd' : '#f2c46b' }}>
-            模型 {readiness.models_ready ? '✓' : `${readiness.installed_models}/${readiness.total_models}`}
-          </span>
-          {!readiness.models_ready && (
-            <button className="btn ghost" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => { try { localStorage.setItem('finestar.modelsTab', 'media'); } catch {} onGo && onGo('models'); }}>
-              前往下载模型
-            </button>
-          )}
-          <button className="btn ghost" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => setTab('engine')}>引擎设置</button>
-          {engineSetupMsg && <span style={{ fontSize: 11, color: '#f28b82' }}>{engineSetupMsg}</span>}
-        </div>
-      )}
-
-
-
-      {tab === 'generate' && (
-        <>
-          <div style={sectionStyle}>
-            <div style={rowStyle}>
-              <div style={fieldStyle}>
-                <label style={labelStyle}>模式</label>
-                <Select
-                  ariaLabel="模式"
-                  value={form.kind}
-                  options={[
-                    { value: 'video', label: '视频生成' },
-                    { value: 'image', label: '图片生成' },
-                    { value: 'swap', label: '角色替换' },
-                    { value: 'upscale', label: 'AI 放大' },
-                  ]}
-                  onChange={(v) => setForm({ ...form, kind: v as Kind })}
-                />
+        {tab === 'overview' && (
+          <div className="st-tab">
+            <div className="grid st-grid">
+              <div className="panel st-hero">
+                <div className="body">
+                  <div className={`st-glyph${readiness?.ready ? '' : ' off'}`}>
+                    <Ic name="video" size={30} />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="kicker">MEDIA API SERVICE</div>
+                    <div className="state">
+                      <span className={`dot${readiness?.ready ? ' on' : ''}`} />
+                      <b>{readiness?.ready ? '服务可用' : '服务未就绪'}</b>
+                    </div>
+                    <div className="desc">
+                      {readiness?.ready
+                        ? '视频与图片模型服务已就绪，可通过接入地址调用。'
+                        : readiness?.env_detail ?? '尚未就绪，请先补齐链路上的运行环境与模型。'}
+                    </div>
+                  </div>
+                </div>
+                <div className="foot">
+                  <span className={`pill ${snapshot.api_key_required ? 'warn' : 'off'}`}>
+                    <Ic name="key" size={11} />
+                    {snapshot.api_key_required ? '需要 API Key' : '无需密钥'}
+                  </span>
+                  <span className={`pill ${readiness?.ready ? 'on' : 'warn'}`}>
+                    {readiness?.ready ? 'READY' : 'NOT READY'}
+                  </span>
+                  <span className="small muted" style={{ marginLeft: 'auto' }}>
+                    {installedModels.length} 个模型可用
+                  </span>
+                </div>
               </div>
-              {form.kind !== 'upscale' && (
-                <div style={{ ...fieldStyle, flex: '2 1 280px' }}>
-                  <label style={labelStyle}>模型（已安装）</label>
-                  {installedModels.length > 0 ? (
-                    <Select
-                      ariaLabel="模型"
-                      value={form.model}
-                      options={[
-                        ...installedModels.map((m) => ({
-                          value: m.filename,
-                          label: `${m.display_name} · ${m.filename}`,
-                        })),
-                        ...(form.model && !installedModels.some((m) => m.filename === form.model)
-                          ? [{ value: form.model, label: form.model }]
-                          : []),
-                      ]}
-                      onChange={(v) => setForm({ ...form, model: v })}
-                    />
-                  ) : (
-                    <input
-                      style={inputStyle}
-                      value={form.model}
-                      onChange={(e) => setForm({ ...form, model: e.target.value })}
-                      placeholder="请先下载模型"
-                      disabled
-                    />
-                  )}
+
+              <div className="panel st-access">
+                <div className="ph">
+                  <h2>接入地址</h2>
+                  <span className="en">ENDPOINT</span>
+                  <div className="r">
+                    <button className="st-iconbtn" onClick={() => onGo && onGo('connect')}>
+                      <Ic name="api" size={12} />
+                      连接设置
+                    </button>
+                  </div>
                 </div>
-              )}
-              {form.kind === 'upscale' && (
-                <div style={fieldStyle}>
-                  <label style={labelStyle}>放大器</label>
-                  <input
-                    style={inputStyle}
-                    value={form.upscaler}
-                    onChange={(e) => setForm({ ...form, upscaler: e.target.value })}
-                    placeholder="relayvsr"
-                  />
+                <div className={`st-addr${root ? ' live' : ''}`}>
+                  <span className="ico"><Ic name="laptop" size={15} /></span>
+                  <span className="k">本机</span>
+                  <code>{root || '服务未启动'}</code>
+                  {root && <CopyButton lang={lang} onClick={() => onCopy(root)} />}
                 </div>
-              )}
+                <div className={`st-addr${lanRoot ? ' live' : ''}`}>
+                  <span className="ico"><Ic name="lan" size={15} /></span>
+                  <span className="k">局域网</span>
+                  <code>{lanRoot || '不可用'}</code>
+                  {lanRoot && <CopyButton lang={lang} onClick={() => onCopy(lanRoot)} />}
+                </div>
+                <div className={`st-addr${remoteRoot ? ' live' : ''}`}>
+                  <span className="ico"><Ic name="globe" size={15} /></span>
+                  <span className="k">远程</span>
+                  <code>{remoteRoot || '未开启'}</code>
+                  {remoteRoot && <CopyButton lang={lang} onClick={() => onCopy(remoteRoot)} />}
+                </div>
+              </div>
+
+              <div className="panel" style={{ gridColumn: 'span 12' }}>
+                <div className="ph">
+                  <h2>运行链路</h2>
+                  <span className="en">PIPELINE</span>
+                  <div className="r">
+                    <span className="small muted">引擎 → FFmpeg → 模型 → API 服务</span>
+                  </div>
+                </div>
+                <div className="st-flow">
+                  <div className={`st-node${readiness?.engine_ready ? ' ok' : ' warn'}`}>
+                    <div className="top">
+                      <span className="ico"><Ic name="chip" size={16} /></span>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="ttl">tela 引擎</div>
+                        <div className="sub" title={engine?.path ?? engine?.detail ?? undefined}>
+                          {readiness?.engine_ready
+                            ? `已就绪${engine?.version ? ` · v${engine.version}` : ''}`
+                            : engine?.detail ?? '未检测到 tela'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="act">
+                      {engineBusy ? (
+                        <>
+                          <div className="st-prog">
+                            <i style={{ width: `${engineSetup?.state === 'extracting' ? 100 : enginePct}%` }} />
+                          </div>
+                          <span className="st-prog-label">
+                            {engineSetup?.state === 'extracting' ? '解压中' : `${enginePct}%`}
+                          </span>
+                        </>
+                      ) : !readiness?.engine_ready ? (
+                        <button className="btn amber st-dl" disabled={!snap?.platform_supported} onClick={startEngineInstall}>
+                          <Ic name="download" size={14} />
+                          下载引擎
+                        </button>
+                      ) : readiness.engine_update_available ? (
+                        <button className="btn amber st-dl" onClick={startEngineInstall}>
+                          <Ic name="download" size={14} />
+                          更新到 v{readiness.engine_latest_version}
+                        </button>
+                      ) : (
+                        <span className="pill on"><Ic name="check" size={11} />就绪</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className={`st-link${readiness?.engine_ready ? ' on' : ''}`}>
+                    <Ic name="arrow" size={14} />
+                  </div>
+
+                  <div className={`st-node${readiness?.ffmpeg_ready ? ' ok' : ' warn'}`}>
+                    <div className="top">
+                      <span className="ico"><Ic name="film" size={16} /></span>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="ttl">FFmpeg</div>
+                        <div className="sub" title={readiness?.ffmpeg_detail ?? undefined}>
+                          {readiness?.ffmpeg_ready ? '已就绪' : readiness?.ffmpeg_detail ?? '未检测到 FFmpeg'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="act">
+                      {ffmpegBusy ? (
+                        <>
+                          <div className="st-prog">
+                            <i style={{ width: `${ffmpegSetup?.state === 'extracting' ? 100 : ffmpegPct}%` }} />
+                          </div>
+                          <span className="st-prog-label">
+                            {ffmpegSetup?.state === 'extracting' ? '解压中' : `${ffmpegPct}%`}
+                          </span>
+                        </>
+                      ) : !readiness?.ffmpeg_ready ? (
+                        <button className="btn amber st-dl" disabled={!snap?.platform_supported} onClick={startFfmpegInstall}>
+                          <Ic name="download" size={14} />
+                          下载 FFmpeg
+                        </button>
+                      ) : (
+                        <span className="pill on"><Ic name="check" size={11} />就绪</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className={`st-link${readiness?.ffmpeg_ready ? ' on' : ''}`}>
+                    <Ic name="arrow" size={14} />
+                  </div>
+
+                  <div className={`st-node${readiness?.models_ready ? ' ok' : ' warn'}`}>
+                    <div className="top">
+                      <span className="ico"><Ic name="cube" size={16} /></span>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="ttl">模型</div>
+                        <div className="sub">{modelTotal > 0 ? `${modelInstalled}/${modelTotal} 个已安装` : '还没有已安装模型'}</div>
+                      </div>
+                    </div>
+                    <div className="st-ticks" aria-hidden="true">
+                      {Array.from({ length: tickTotal }).map((_, i) => (
+                        <i key={i} className={i < Math.min(modelInstalled, tickTotal) ? 'on' : ''} />
+                      ))}
+                    </div>
+                    <div className="act">
+                      {readiness?.models_ready ? (
+                        <button className="st-iconbtn" onClick={goModels}>
+                          <Ic name="cube" size={12} />
+                          管理模型
+                        </button>
+                      ) : (
+                        <button className="btn amber st-dl" onClick={goModels}>
+                          <Ic name="download" size={14} />
+                          下载模型
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className={`st-link${readiness?.models_ready ? ' on' : ''}`}>
+                    <Ic name="arrow" size={14} />
+                  </div>
+
+                  <div className={`st-node${readiness?.ready ? ' ok' : ' warn'}`}>
+                    <div className="top">
+                      <span className="ico"><Ic name="api" size={16} /></span>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="ttl">API 服务</div>
+                        <div className="sub">{readiness?.ready ? root || '本机地址' : '等待运行链路就绪'}</div>
+                      </div>
+                    </div>
+                    <div className="act">
+                      <span className={`pill ${readiness?.ready ? 'on' : 'warn'}`}>
+                        {readiness?.ready ? '可调用' : '待就绪'}
+                      </span>
+                      <button className="st-iconbtn" onClick={() => onGo && onGo('connect')}>
+                        <Ic name="key" size={12} />
+                        连接设置
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="panel st-models">
+                <div className="ph">
+                  <h2>可用模型</h2>
+                  <span className="en">MODELS</span>
+                  <div className="r">
+                    <span className="small muted">{installedModels.length} 个</span>
+                    <button className="st-iconbtn" onClick={goModels}>
+                      <Ic name="cube" size={12} />
+                      模型页
+                    </button>
+                  </div>
+                </div>
+                {installedModels.length === 0 ? (
+                  <div className="st-empty">
+                    <span className="ico"><Ic name="cube" size={20} /></span>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 12, color: 'var(--ink)' }}>还没有可用的视频/图片模型</div>
+                      <div className="small muted" style={{ marginTop: 3 }}>模型统一下载在“模型”页面的“视频图片类”。</div>
+                    </div>
+                    <button className="btn amber st-dl" style={{ marginLeft: 'auto' }} onClick={goModels}>
+                      <Ic name="download" size={14} />
+                      下载模型
+                    </button>
+                  </div>
+                ) : (
+                  <div className="st-mlist">
+                    {installedModels.map((m) => {
+                      const kind = modelKind(m);
+                      return (
+                        <div key={m.id} className="st-model">
+                          <span className="ico"><Ic name={kind.icon} size={14} /></span>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="nm">{m.display_name}</div>
+                            <div className="fn">{kind.label} · {m.filename}</div>
+                          </div>
+                          <span className="sz">{fmtBytes(m.size_bytes)}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="panel st-gpu">
+                <div className="ph">
+                  <h2>显卡</h2>
+                  <span className="en">GPU</span>
+                  <div className="r">
+                    <button className="st-iconbtn" title="重新检测" onClick={() => probeEngine().then(refresh)}>
+                      <Ic name="refresh" size={12} />
+                    </button>
+                    <button className="st-iconbtn" title="运行 doctor" onClick={onDoctor}>
+                      <Ic name="pulse" size={12} />
+                      doctor
+                    </button>
+                  </div>
+                </div>
+                {gpus.length === 0 ? (
+                  <div className="st-empty">
+                    <span className="ico"><Ic name="gpu" size={20} /></span>
+                    <div>
+                      <div style={{ fontSize: 12, color: 'var(--ink)' }}>未检测到 NVIDIA 显卡</div>
+                      <div className="small muted" style={{ marginTop: 3 }}>可重新检测或运行 doctor 查看原因。</div>
+                    </div>
+                  </div>
+                ) : (
+                  gpus.map((g) => {
+                    const pct = g.vram_total_mb > 0 ? Math.min(100, Math.round((g.vram_used_mb / g.vram_total_mb) * 100)) : 0;
+                    return (
+                      <div key={g.index} className="row">
+                        <div className="nm">
+                          <span className="idx">GPU {g.index}</span>
+                          <b title={g.name}>{g.name}</b>
+                          <span className="vram">
+                            {Math.round(g.vram_used_mb / 1024)}/{Math.round(g.vram_total_mb / 1024)} GB
+                          </span>
+                        </div>
+                        <div className="bar"><i style={{ width: `${pct}%` }} /></div>
+                      </div>
+                    );
+                  })
+                )}
+                {snap && (
+                  <div className="foot">
+                    {snap.gpu.mode === 'partition' ? '按卡分工' : '单卡互斥'} · LLM 用 GPU {snap.gpu.llm_device} · 视频/图片用 GPU {snap.gpu.media_device}
+                  </div>
+                )}
+              </div>
+
+              <div className="panel st-queue">
+                <div className="ph">
+                  <h2>任务队列</h2>
+                  <span className="en">QUEUE</span>
+                  <div className="r">
+                    {snap?.queue_paused ? <span className="pill warn">已暂停</span> : <span className="pill on">运行中</span>}
+                  </div>
+                </div>
+                <div className="st-qnums">
+                  <div>
+                    <div className="v run">{snap?.counts.running ?? 0}</div>
+                    <div className="l">运行中</div>
+                  </div>
+                  <div>
+                    <div className="v">{snap?.counts.queued ?? 0}</div>
+                    <div className="l">排队中</div>
+                  </div>
+                </div>
+                <div className="acts">
+                  <button
+                    className={`btn${snap?.queue_paused ? ' amber' : ' ghost'}`}
+                    style={{ fontSize: 11, padding: '5px 9px' }}
+                    onClick={() => (snap?.queue_paused ? resumeQueue() : pauseQueue()).then(refresh)}
+                  >
+                    {snap?.queue_paused ? '恢复队列' : '暂停队列'}
+                  </button>
+                  <button className="btn ghost" style={{ fontSize: 11, padding: '5px 9px' }} onClick={() => setTab('jobs')}>
+                    查看任务
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
+        )}
 
-          <div style={sectionStyle}>
-            <label style={labelStyle}>提示词</label>
-            <textarea
-              style={{ ...inputStyle, minHeight: 90, resize: 'vertical' }}
-              value={form.prompt}
-              disabled={form.kind === 'upscale'}
-              onChange={(e) => setForm({ ...form, prompt: e.target.value })}
-              placeholder={form.kind === 'upscale' ? '放大模式不需要提示词' : '描述画面；参考素材用 <Picture 1>、<Video 1>、<Audio 1> 引用'}
-            />
-            <div style={{ marginTop: 10 }}>
-              <span style={labelStyle}>参考素材</span>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {(form.kind === 'upscale'
-                  ? ['image', 'video']
-                  : ['image', 'video', 'audio', 'first_frame', 'last_frame']
-                ).map((role) => (
-                  <button key={role} className="btn ghost" onClick={() => addRef(role)}>
-                    + {ROLE_LABEL[role]}
-                  </button>
-                ))}
-              </div>
-              {refs.length > 0 && (
-                <div style={{ marginTop: 8 }}>
-                  {refs.map((r, i) => (
-                    <div key={`${r.path}-${i}`} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                      <span style={{ fontSize: 12, color: '#9aa0a6', width: 60 }}>{ROLE_LABEL[r.role]}</span>
-                      <span style={{ fontSize: 12, flex: 1, wordBreak: 'break-all' }}>{r.path}</span>
-                      <button
-                        className="btn ghost"
-                        onClick={() => setRefs(refs.filter((_, idx) => idx !== i))}
-                      >
-                        移除
-                      </button>
+        {tab === 'api' && (
+          <div className="st-tab">
+            <div className="grid st-grid">
+              <div className="panel" style={{ gridColumn: 'span 5' }}>
+                <div className="ph">
+                  <h2>API 端点</h2>
+                  <span className="en">ROUTES</span>
+                  <div className="r">
+                    <span className={`pill ${snapshot.api_key_required ? 'warn' : 'off'}`}>
+                      <Ic name="key" size={11} />
+                      {snapshot.api_key_required ? '需要 API Key' : '无需密钥'}
+                    </span>
+                  </div>
+                </div>
+                <div className="st-eplist">
+                  {ENDPOINTS.map((ep) => (
+                    <div key={`${ep.method} ${ep.path}`} className="st-ep">
+                      <span className={`st-m ${ep.method === 'GET' ? 'get' : 'post'}`}>{ep.method}</span>
+                      <div style={{ minWidth: 0 }}>
+                        <code>{ep.path}</code>
+                        <span>{ep.desc}</span>
+                      </div>
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
-          </div>
-
-          <div style={sectionStyle}>
-            <div style={rowStyle}>
-              <div style={fieldStyle}>
-                <label style={labelStyle}>分辨率（宽x高）</label>
-                <input style={inputStyle} value={form.size} onChange={(e) => setForm({ ...form, size: e.target.value })} />
-              </div>
-              {form.kind !== 'image' && (
-                <div style={fieldStyle}>
-                  <label style={labelStyle}>帧数</label>
-                  <input style={inputStyle} value={form.frames} onChange={(e) => setForm({ ...form, frames: e.target.value })} />
+                <div className="listfoot" style={{ borderTop: '1px solid var(--line-soft)' }}>
+                  <Ic name="key" size={12} />
+                  {snapshot.api_key_required
+                    ? '鉴权：Authorization: Bearer <API Key> 或 x-api-key'
+                    : '当前无需密钥，可直接调用。'}
                 </div>
-              )}
-              <div style={fieldStyle}>
-                <label style={labelStyle}>Seed</label>
-                <input style={inputStyle} value={form.seed} onChange={(e) => setForm({ ...form, seed: e.target.value })} />
               </div>
-              <div style={fieldStyle}>
-                <label style={labelStyle}>步数（可选）</label>
-                <input style={inputStyle} value={form.steps} onChange={(e) => setForm({ ...form, steps: e.target.value })} />
-              </div>
-              <div style={fieldStyle}>
-                <label style={labelStyle}>显存预算 GB（可选）</label>
-                <input style={inputStyle} value={form.vram} onChange={(e) => setForm({ ...form, vram: e.target.value })} />
-              </div>
-            </div>
-            <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 12 }}>
-              <button className="btn" disabled={submitting || !readiness?.ready} onClick={submit}>
-                {!readiness?.ready ? '请先完成引擎与模型准备' : submitting ? '提交中…' : '预检并加入队列'}
-              </button>
-              {!readiness?.ready && (
-                <button className="btn ghost" onClick={() => setTab('engine')}>去准备</button>
-              )}
-              {gpus.length > 0 && (
-                <span style={{ fontSize: 12, color: '#9aa0a6' }}>
-                  {gpus.map((g) => `GPU ${g.index}: ${g.name} ${Math.round(g.vram_used_mb / 1024)}/${Math.round(g.vram_total_mb / 1024)} GB`).join(' · ')}
-                </span>
-              )}
-            </div>
-          </div>
 
-          {issues.length > 0 && (
-            <div style={sectionStyle}>
-              <b style={{ fontSize: 13 }}>预检问题</b>
-              <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 13 }}>
-                {issues.map((it, i) => (
-                  <li key={i} style={{ color: it.level === 'error' ? '#f28b82' : '#fbbc04' }}>
-                    {it.message} <span style={{ color: '#6b7075' }}>({it.code})</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </>
-      )}
-
-      {tab === 'queue' && (
-        <div style={sectionStyle}>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-            <button className="btn ghost" onClick={() => (snap?.queue_paused ? resumeQueue() : pauseQueue()).then(refresh)}>
-              {snap?.queue_paused ? '恢复队列' : '暂停队列'}
-            </button>
-            <button className="btn ghost" onClick={refresh}>刷新</button>
-            {leases.length > 0 && (
-              <span style={{ fontSize: 12, color: '#9aa0a6', alignSelf: 'center' }}>
-                显卡占用：{leases.map((l) => `GPU ${l.device} · ${l.label}`).join('；')}
-              </span>
-            )}
-          </div>
-          {jobs.length === 0 && <div style={{ fontSize: 13, color: '#9aa0a6' }}>还没有任务</div>}
-          {jobs.map((job) => (
-            <div key={job.id} style={{ borderTop: '1px solid #2a2c2f', padding: '10px 0' }}>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                <b style={{ fontSize: 13 }}>{job.kind}</b>
-                <span style={{ fontSize: 12, color: job.status === 'failed' ? '#f28b82' : job.status === 'succeeded' ? '#6fcf97' : '#fbbc04' }}>
-                  {statusText(job)}
-                </span>
-                {typeof job.progress === 'number' && (job.status === 'running' || job.status === 'preparing') && (
-                  <span style={{ fontSize: 12, color: '#9aa0a6' }}>{Math.round(job.progress * 100)}%</span>
-                )}
-                <span style={{ fontSize: 12, color: '#6b7075' }}>{job.id} · {fmtTime(job.created_at)}</span>
-                <span style={{ fontSize: 12, color: '#6b7075' }}>{job.source === 'local' ? '本机' : job.source}</span>
-                <div style={{ flex: 1 }} />
-                {(job.status === 'queued' || job.status === 'running' || job.status === 'preparing' || job.status === 'finishing') && (
-                  <button className="btn ghost" onClick={() => cancelMediaJob(job.id).then(refresh)}>取消</button>
-                )}
-                {(job.status === 'failed' || job.status === 'canceled' || job.status === 'interrupted') && (
-                  <button className="btn ghost" onClick={() => retryMediaJob(job.id).then(refresh)}>重试</button>
-                )}
-                <button className="btn ghost" onClick={() => showDetail(job)}>详情</button>
-              </div>
-              {job.error_detail && job.status === 'failed' && (
-                <div style={{ fontSize: 12, color: '#f28b82', marginTop: 6, wordBreak: 'break-all' }}>
-                  {job.error_code}: {job.error_detail.slice(0, 300)}
-                </div>
-              )}
-            </div>
-          ))}
-          {detailJob && (
-            <div style={{ marginTop: 14, borderTop: '1px solid #2a2c2f', paddingTop: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <b style={{ fontSize: 13 }}>任务 {detailJob.id}</b>
-                <button className="btn ghost" onClick={() => setDetailJob(null)}>关闭</button>
-              </div>
-              <pre style={{ fontSize: 11, color: '#9aa0a6', whiteSpace: 'pre-wrap', wordBreak: 'break-all', maxHeight: 240, overflow: 'auto' }}>
-                {detailJob.argv_json ?? '（尚未生成参数）\n' + jobLog}
-              </pre>
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab === 'gallery' && (
-        <div style={sectionStyle}>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-            {(['all', 'video', 'image'] as const).map((k) => (
-              <button key={k} className={`btn${galleryKind === k ? '' : ' ghost'}`} onClick={() => setGalleryKind(k)}>
-                {k === 'all' ? '全部' : k === 'video' ? '视频' : '图片'}
-              </button>
-            ))}
-            <button className={`btn${galleryStarred ? '' : ' ghost'}`} onClick={() => setGalleryStarred(!galleryStarred)}>
-              ★ 仅收藏
-            </button>
-            <button className="btn ghost" onClick={refreshOutputs}>刷新</button>
-          </div>
-          {outputs.length === 0 && <div style={{ fontSize: 13, color: '#9aa0a6' }}>还没有作品</div>}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 14 }}>
-            {outputs.map((out) => (
-              <div key={out.id} style={{ border: '1px solid #2a2c2f', borderRadius: 8, overflow: 'hidden', background: '#111214' }}>
-                <div style={{ height: 260, background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  {out.kind === 'video' ? (
-                    <video src={outputFileUrl(out.id)} controls style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />
-                  ) : (
-                    <img src={outputFileUrl(out.id)} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />
-                  )}
-                </div>
-                <div style={{ padding: 8, fontSize: 12 }}>
-                  <div style={{ color: '#9aa0a6' }}>{fmtTime(out.created_at)} · {fmtBytes(out.bytes)}</div>
-                  <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-                    <button className="btn ghost" onClick={() => starOutput(out.id, !out.starred).then(refreshOutputs)}>
-                      {out.starred ? '★ 已收藏' : '☆ 收藏'}
-                    </button>
-                    <button
-                      className="btn ghost"
-                      onClick={async () => {
-                        const dir = await pickFolder();
-                        if (!dir.ok || !dir.path) return;
-                        const res = await exportOutput(out.id, dir.path);
-                        onToast(res.ok ? '已导出' : res.error ?? '导出失败');
-                      }}
-                    >
-                      导出
-                    </button>
-                    <button
-                      className="btn ghost"
-                      onClick={() => {
-                        if (!window.confirm('确定删除这个作品？')) return;
-                        deleteOutput(out.id).then(refreshOutputs);
-                      }}
-                    >
-                      删除
-                    </button>
+              <div className="panel" style={{ gridColumn: 'span 7' }}>
+                <div className="ph">
+                  <h2>调用示例</h2>
+                  <span className="en">CURL</span>
+                  <div className="r">
+                    <span className="small muted">{root || '服务未启动'}</span>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {tab === 'engine' && (
-        <>
-          <div style={sectionStyle}>
-            <b style={{ fontSize: 13 }}>引擎状态</b>
-            <div style={{ fontSize: 13, marginTop: 8, lineHeight: 1.8 }}>
-              <div>状态：{engine?.available ? `已找到 · ${engine.version ?? '版本未知'}` : engine?.detail ?? '未检测'}</div>
-              <div>路径：{engine?.path ?? '—'}</div>
-              <div>doctor：{snap?.doctor_ok == null ? '未运行' : snap.doctor_ok ? '通过' : '未通过'}</div>
-              <div>模型目录：{snap?.models_dir ?? '—'}</div>
-              <div>输出目录：{snap?.output_dir ?? '—'}</div>
-              <div>显卡：{gpus.length ? gpus.map((g) => `GPU ${g.index} ${g.name} (${g.arch ?? '未知架构'}) ${Math.round(g.vram_total_mb / 1024)} GB`).join('；') : '未检测到 NVIDIA 显卡'}</div>
-              <div>显卡模式：{snap?.gpu.mode === 'partition' ? '按卡分工' : '单卡互斥'} · LLM 用 GPU {snap?.gpu.llm_device ?? 0} · 创作用 GPU {snap?.gpu.media_device ?? 0}</div>
-            </div>
-            {engineBusy && (
-              <div style={{ marginTop: 10 }}>
-                <div style={{ fontSize: 12, marginBottom: 4 }}>
-                  {engineSetup?.state === 'extracting'
-                    ? '正在解压引擎…'
-                    : `正在下载 v${engineSetup?.version} · ${fmtPct(engineSetup?.downloaded_bytes ?? 0, engineSetup?.total_bytes ?? 0)}%`}
+                <div className="small muted" style={{ padding: '9px 12px 0', fontFamily: 'var(--mono)', letterSpacing: '.04em' }}>
+                  提交任务
                 </div>
-                <div style={{ height: 6, background: '#2a2c2f', borderRadius: 999, overflow: 'hidden' }}>
-                  <div
-                    style={{
-                      height: '100%',
-                      width: `${engineSetup?.state === 'extracting' ? 100 : fmtPct(engineSetup?.downloaded_bytes ?? 0, engineSetup?.total_bytes ?? 0)}%`,
-                      background: '#6fcf97',
-                    }}
-                  />
+                <div className="codeblock">
+                  {exampleJob}
+                  <CopyButton lang={lang} className="btn ghost cpbtn cp" onClick={() => onCopy(exampleJob)} />
                 </div>
-                {engineSetup?.message && <div style={{ fontSize: 11, color: '#9aa0a6', marginTop: 4 }}>{engineSetup.message}</div>}
-              </div>
-            )}
-            {engineSetup?.state === 'failed' && engineSetup.message && (
-              <div style={{ fontSize: 12, color: '#f28b82', marginTop: 8, wordBreak: 'break-all' }}>安装失败：{engineSetup.message}</div>
-            )}
-            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-              {!engine?.available && (
-                <button className="btn" disabled={engineBusy} onClick={startEngineInstall}>
-                  {engineBusy ? '下载中…' : `一键下载引擎 v${catalog?.engine_latest_version ?? '0.5.25'}`}
-                </button>
-              )}
-              {engine?.available && readiness?.engine_update_available && (
-                <button className="btn" disabled={engineBusy} onClick={startEngineInstall}>
-                  {engineBusy ? '更新中…' : `更新到 v${catalog?.engine_latest_version ?? readiness.engine_latest_version}`}
-                </button>
-              )}
-              <button className="btn ghost" onClick={() => probeEngine().then(refresh)}>重新检测引擎</button>
-              <button className="btn ghost" onClick={onDoctor}>运行 doctor</button>
-            </div>
-          </div>
-
-          <div style={sectionStyle}>
-            <b style={{ fontSize: 13 }}>FFmpeg 运行库</b>
-            <div style={{ fontSize: 13, marginTop: 8, lineHeight: 1.8 }}>
-              <div>状态：{readiness?.ffmpeg_ready ? readiness.ffmpeg_detail : '未找到 FFmpeg'}</div>
-              <div style={{ color: '#9aa0a6', fontSize: 12 }}>仅对 tela 子进程生效，不影响系统 PATH。</div>
-            </div>
-            {ffmpegBusy && (
-              <div style={{ marginTop: 8 }}>
-                <div style={{ fontSize: 12, marginBottom: 4 }}>
-                  {ffmpegSetup?.state === 'extracting'
-                    ? '正在解压 FFmpeg…'
-                    : `正在下载 FFmpeg · ${fmtPct(ffmpegSetup?.downloaded_bytes ?? 0, ffmpegSetup?.total_bytes ?? 0)}%`}
+                <div className="small muted" style={{ padding: '2px 12px 0', fontFamily: 'var(--mono)', letterSpacing: '.04em' }}>
+                  查询任务
                 </div>
-                <div style={{ height: 6, background: '#2a2c2f', borderRadius: 999, overflow: 'hidden' }}>
-                  <div
-                    style={{
-                      height: '100%',
-                      width: `${ffmpegSetup?.state === 'extracting' ? 100 : fmtPct(ffmpegSetup?.downloaded_bytes ?? 0, ffmpegSetup?.total_bytes ?? 0)}%`,
-                      background: '#6fcf97',
-                    }}
-                  />
+                <div className="codeblock">
+                  {examplePoll}
+                  <CopyButton lang={lang} className="btn ghost cpbtn cp" onClick={() => onCopy(examplePoll)} />
                 </div>
               </div>
-            )}
-            {ffmpegSetup?.state === 'failed' && ffmpegSetup.message && (
-              <div style={{ fontSize: 12, color: '#f28b82', marginTop: 8, wordBreak: 'break-all' }}>安装失败：{ffmpegSetup.message}</div>
-            )}
-            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-              {!readiness?.ffmpeg_ready && (
-                <button className="btn" disabled={!snap?.platform_supported || ffmpegBusy} onClick={startFfmpegInstall}>
-                  {ffmpegBusy ? '下载中…' : '下载 FFmpeg'}
-                </button>
-              )}
-              <button className="btn ghost" onClick={() => onDoctor()}>用 doctor 复查</button>
             </div>
           </div>
+        )}
 
-          <div style={sectionStyle}>
-            <b style={{ fontSize: 13 }}>设置</b>
-            {engineForm ? (
-              <div style={{ marginTop: 10 }}>
-                <div style={rowStyle}>
-                  <div style={{ ...fieldStyle, flex: '2 1 280px' }}>
-                    <label style={labelStyle}>tela 可执行文件（名称或绝对路径）</label>
-                    <input
-                      style={inputStyle}
-                      value={engineForm.tela_bin}
-                      onChange={(e) => setEngineForm({ ...engineForm, tela_bin: e.target.value })}
-                    />
+        {tab === 'jobs' && (
+          <div className="st-tab">
+            <div className="grid st-grid" style={{ flex: 1, minHeight: 0 }}>
+              <div className="panel st-jobs">
+                <div className="ph">
+                  <h2>任务队列</h2>
+                  <span className="en">QUEUE</span>
+                  <div className="r">
+                    <span className="small muted">运行 {snap?.counts.running ?? 0} · 排队 {snap?.counts.queued ?? 0}</span>
+                    <button
+                      className={`btn${snap?.queue_paused ? ' amber' : ' ghost'}`}
+                      style={{ fontSize: 11, padding: '3px 8px' }}
+                      onClick={() => (snap?.queue_paused ? resumeQueue() : pauseQueue()).then(refresh)}
+                    >
+                      {snap?.queue_paused ? '恢复队列' : '暂停队列'}
+                    </button>
+                    <button className="btn ghost" style={{ fontSize: 11, padding: '3px 8px' }} onClick={refresh}>刷新</button>
                   </div>
-                  <div style={{ ...fieldStyle, flex: '2 1 280px' }}>
-                    <label style={labelStyle}>模型目录（TELA_MODELS，留空自动）</label>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <input
-                        style={inputStyle}
-                        value={engineForm.models_dir}
-                        onChange={(e) => setEngineForm({ ...engineForm, models_dir: e.target.value })}
-                      />
-                      <button
-                        className="btn ghost"
-                        onClick={async () => {
-                          const dir = await pickFolder();
-                          if (dir.ok && dir.path) setEngineForm({ ...engineForm, models_dir: dir.path });
-                        }}
-                      >
-                        选择
-                      </button>
+                </div>
+                {jobs.length === 0 ? (
+                  <div className="st-empty">
+                    <span className="ico"><Ic name="queue" size={20} /></span>
+                    <div>
+                      <div style={{ fontSize: 12, color: 'var(--ink)' }}>还没有任务</div>
+                      <div className="small muted" style={{ marginTop: 3 }}>通过 API 提交的任务会显示在这里。</div>
                     </div>
                   </div>
-                  <div style={{ ...fieldStyle, flex: '2 1 280px' }}>
-                    <label style={labelStyle}>FFmpeg 目录（可选）</label>
-                    <input
-                      style={inputStyle}
-                      value={engineForm.ffmpeg_dir}
-                      onChange={(e) => setEngineForm({ ...engineForm, ffmpeg_dir: e.target.value })}
-                    />
+                ) : (
+                  <div className="tablewrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>任务</th>
+                          <th style={{ width: 70 }}>类型</th>
+                          <th style={{ width: 190 }}>状态</th>
+                          <th style={{ width: 86 }}>进度</th>
+                          <th style={{ width: 70 }}>来源</th>
+                          <th style={{ width: 160 }}>创建时间</th>
+                          <th style={{ width: 126 }}>操作</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {jobs.map((job) => {
+                          const pct = jobProgress(job);
+                          return (
+                            <tr key={job.id}>
+                              <td className="n">{job.id}</td>
+                              <td>{job.kind}</td>
+                              <td style={{ color: job.status === 'failed' ? 'var(--err)' : job.status === 'succeeded' ? 'var(--ok)' : 'var(--warn)' }}>
+                                {statusText(job)}
+                              </td>
+                              <td className="n">
+                                {pct !== null ? (
+                                  <>
+                                    {pct}%
+                                    <div className="st-miniprog"><i style={{ width: `${pct}%` }} /></div>
+                                  </>
+                                ) : '—'}
+                              </td>
+                              <td className="n">{job.source === 'local' ? '本机' : job.source}</td>
+                              <td className="n">{fmtTime(job.created_at)}</td>
+                              <td>
+                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                                  {(job.status === 'queued' || job.status === 'running' || job.status === 'preparing' || job.status === 'finishing') && (
+                                    <button className="st-iconbtn" onClick={() => cancelMediaJob(job.id).then(refresh)}>取消</button>
+                                  )}
+                                  {(job.status === 'failed' || job.status === 'canceled' || job.status === 'interrupted') && (
+                                    <button className="st-iconbtn" onClick={() => retryMediaJob(job.id).then(refresh)}>重试</button>
+                                  )}
+                                  <button
+                                    className="st-iconbtn"
+                                    onClick={() => setDetailJob(detailJob?.id === job.id ? null : job)}
+                                  >
+                                    详情
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {detailJob && (
+                  <div className="st-jobdetail">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <b style={{ fontSize: 12 }}>任务 {detailJob.id}</b>
+                      <button className="st-iconbtn" onClick={() => setDetailJob(null)}>关闭</button>
+                    </div>
+                    {detailJob.error_code && (
+                      <div className="small" style={{ color: 'var(--err)', marginBottom: 6, wordBreak: 'break-all' }}>
+                        {detailJob.error_code}: {detailJob.error_detail}
+                      </div>
+                    )}
+                    <pre style={{ fontSize: 11, color: 'var(--ink-2)', whiteSpace: 'pre-wrap', wordBreak: 'break-all', background: '#0D0E0F', border: '1px solid #26282B', padding: 10 }}>
+                      {detailJob.argv_json ?? detailJob.recipe_json}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'settings' && (
+          <div className="st-tab">
+            <div className="grid st-grid">
+              <div className="panel" style={{ gridColumn: 'span 7' }}>
+                <div className="ph">
+                  <h2>运行环境设置</h2>
+                  <span className="en">RUNTIME</span>
+                  <div className="r">
+                    <span className="small muted">
+                      {engine?.available ? `tela ${engine.version ?? ''}` : engine?.detail ?? '未检测到 tela'}
+                    </span>
                   </div>
                 </div>
-                <div style={{ ...rowStyle, marginTop: 10 }}>
-                  <div style={fieldStyle}>
-                    <label style={labelStyle}>显卡模式</label>
-                    <Select
-                      ariaLabel="显卡模式"
-                      value={engineForm.gpu_mode}
-                      options={[
-                        { value: 'exclusive', label: '单卡互斥（默认）' },
-                        { value: 'partition', label: '按卡分工（多卡）' },
-                      ]}
-                      onChange={(v) => setEngineForm({ ...engineForm, gpu_mode: v })}
-                    />
+                {engineBusy && (
+                  <div className="pb" style={{ borderBottom: '1px solid var(--line-soft)', paddingBottom: 8 }}>
+                    <div className="small" style={{ marginBottom: 5 }}>
+                      {engineSetup?.state === 'extracting' ? '正在解压引擎…' : `正在下载 v${engineSetup?.version} · ${enginePct}%`}
+                    </div>
+                    <div className="st-prog" style={{ height: 6 }}>
+                      <i style={{ width: `${engineSetup?.state === 'extracting' ? 100 : enginePct}%` }} />
+                    </div>
+                    {engineSetup?.message && <div className="small muted" style={{ marginTop: 4 }}>{engineSetup.message}</div>}
                   </div>
-                  <div style={fieldStyle}>
-                    <label style={labelStyle}>创作 GPU（留空自动）</label>
-                    <input
-                      style={inputStyle}
-                      value={engineForm.gpu_device}
-                      onChange={(e) => setEngineForm({ ...engineForm, gpu_device: e.target.value })}
-                      placeholder="0"
-                    />
+                )}
+                {engineSetup?.state === 'failed' && engineSetup.message && (
+                  <div className="banner err" style={{ margin: '8px 12px 0' }}>引擎安装失败：{engineSetup.message}</div>
+                )}
+                {ffmpegBusy && (
+                  <div className="pb" style={{ borderBottom: '1px solid var(--line-soft)', paddingBottom: 8 }}>
+                    <div className="small" style={{ marginBottom: 5 }}>
+                      {ffmpegSetup?.state === 'extracting' ? '正在解压 FFmpeg…' : `正在下载 FFmpeg · ${ffmpegPct}%`}
+                    </div>
+                    <div className="st-prog" style={{ height: 6 }}>
+                      <i style={{ width: `${ffmpegSetup?.state === 'extracting' ? 100 : ffmpegPct}%` }} />
+                    </div>
                   </div>
-                  <div style={{ ...fieldStyle, display: 'flex', alignItems: 'center', gap: 8, paddingBottom: 6 }}>
-                    <input
-                      type="checkbox"
-                      checked={engineForm.auto_yield}
-                      onChange={(e) => setEngineForm({ ...engineForm, auto_yield: e.target.checked })}
-                    />
-                    <span style={{ fontSize: 13 }}>自动互让（对方空闲时）</span>
+                )}
+                {ffmpegSetup?.state === 'failed' && ffmpegSetup.message && (
+                  <div className="banner err" style={{ margin: '8px 12px 0' }}>FFmpeg 安装失败：{ffmpegSetup.message}</div>
+                )}
+                {engineForm ? (
+                  <>
+                    <div className="formgrid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                      <div className="field" style={{ gridColumn: '1 / -1' }}>
+                        <label>tela 可执行文件（名称或绝对路径）</label>
+                        <input
+                          type="text"
+                          value={engineForm.tela_bin}
+                          onChange={(e) => setEngineForm({ ...engineForm, tela_bin: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>模型目录（TELA_MODELS，留空自动）</label>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <input
+                            type="text"
+                            value={engineForm.models_dir}
+                            onChange={(e) => setEngineForm({ ...engineForm, models_dir: e.target.value })}
+                          />
+                          <button
+                            className="btn ghost"
+                            onClick={async () => {
+                              const dir = await pickFolder();
+                              if (dir.ok && dir.path) setEngineForm({ ...engineForm, models_dir: dir.path });
+                            }}
+                          >
+                            选择
+                          </button>
+                        </div>
+                      </div>
+                      <div className="field">
+                        <label>FFmpeg 目录（可选）</label>
+                        <input
+                          type="text"
+                          value={engineForm.ffmpeg_dir}
+                          onChange={(e) => setEngineForm({ ...engineForm, ffmpeg_dir: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>显卡模式</label>
+                        <Select
+                          ariaLabel="显卡模式"
+                          value={engineForm.gpu_mode}
+                          options={[
+                            { value: 'exclusive', label: '单卡互斥（默认）' },
+                            { value: 'partition', label: '按卡分工（多卡）' },
+                          ]}
+                          onChange={(v) => setEngineForm({ ...engineForm, gpu_mode: v })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>视频/图片 GPU（留空自动）</label>
+                        <input
+                          type="text"
+                          value={engineForm.gpu_device}
+                          onChange={(e) => setEngineForm({ ...engineForm, gpu_device: e.target.value })}
+                          placeholder="0"
+                        />
+                      </div>
+                    </div>
+                    <div className="pb" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingTop: 0 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                        <input
+                          type="checkbox"
+                          checked={engineForm.auto_yield}
+                          onChange={(e) => setEngineForm({ ...engineForm, auto_yield: e.target.checked })}
+                        />
+                        自动互让（对方空闲时）
+                      </label>
+                      <button className="btn amber" style={{ marginLeft: 'auto' }} onClick={saveEngineForm}>保存</button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="pb small muted">{demo ? '示例模式不可读取配置。' : '读取配置中…'}</div>
+                )}
+              </div>
+
+              <div className="panel" style={{ gridColumn: 'span 5' }}>
+                <div className="ph">
+                  <h2>运行信息</h2>
+                  <span className="en">INFO</span>
+                  <div className="r">
+                    <button className="st-iconbtn" onClick={() => probeEngine().then(refresh)}>
+                      <Ic name="refresh" size={12} />
+                      重新检测
+                    </button>
+                    <button className="st-iconbtn" onClick={onDoctor}>
+                      <Ic name="pulse" size={12} />
+                      doctor
+                    </button>
                   </div>
-                  <div style={{ paddingBottom: 2 }}>
-                    <button className="btn" onClick={saveEngineForm}>保存</button>
+                </div>
+                <div>
+                  <div className="kv">
+                    <span className="k">引擎路径</span>
+                    <span className="v">{engine?.path ?? engine?.detail ?? '未检测'}</span>
+                  </div>
+                  <div className="kv">
+                    <span className="k">doctor</span>
+                    <span className={`v${snap?.doctor_ok ? ' live' : ''}`}>
+                      {snap?.doctor_ok == null ? '未运行' : snap.doctor_ok ? '通过' : '未通过'}
+                    </span>
+                  </div>
+                  <div className="kv">
+                    <span className="k">显卡模式</span>
+                    <span className="v">
+                      {snap?.gpu.mode === 'partition' ? '按卡分工' : '单卡互斥'} · LLM GPU {snap?.gpu.llm_device ?? 0} · 视频/图片 GPU {snap?.gpu.media_device ?? 0}
+                    </span>
+                  </div>
+                  <div className="kv">
+                    <span className="k">模型目录</span>
+                    <span className="v">{snap?.models_dir ?? '—'}</span>
+                  </div>
+                  <div className="kv">
+                    <span className="k">输出目录</span>
+                    <span className="v">{snap?.output_dir ?? '—'}</span>
                   </div>
                 </div>
               </div>
-            ) : (
-              <div style={{ fontSize: 13, color: '#9aa0a6', marginTop: 8 }}>读取配置中…</div>
-            )}
-          </div>
-
-          <div style={sectionStyle}>
-            <b style={{ fontSize: 13 }}>模型下载</b>
-            <div style={{ fontSize: 12, color: '#9aa0a6', marginTop: 6, lineHeight: 1.6 }}>
-              模型下载已统一到“模型”页面。那里可按“语言类 / 视频图片类”查看与下载，进度也会在那里显示。
-            </div>
-            <div style={{ marginTop: 10 }}>
-              <button className="btn" onClick={() => { try { localStorage.setItem('finestar.modelsTab', 'media'); } catch {} onGo && onGo('models'); }}>
-                前往“模型”页面下载
-              </button>
             </div>
           </div>
-        </>
-      )}
-
-    </div>
+        )}
+      </div>
+    </section>
   );
 }

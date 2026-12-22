@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FineStar 总览 · 扁平可视化</title>
+<link rel="stylesheet" href="../../apps/desktop/src/styles.css" />
+<link rel="stylesheet" href="mock.css" />
+<style>
+  .ic{ width:18px; height:18px; flex:none; }
+  .ic.sm{ width:13px; height:13px; }
+  [data-domain="lang"] .only-view{ display:none !important; }
+  [data-domain="view"] .only-lang{ display:none !important; }
+
+  /* 全部扁平化：去掉阴影、模糊、渐变 */
+  *, *::before, *::after{ box-shadow:none !important; text-shadow:none !important; backdrop-filter:none !important; }
+  *{ background-image:none !important; }
+  .topbar, .rail, .panel, .btn, .pill, .step, .view-node, .acc-panel, .svc-chain, .gpu-alloc .bar, .mk-prog{ background-image:none !important; }
+
+  .app *{ border-radius:2px !important; }
+  .app .led, .app .led, .row-status i, .gpu-alloc .lg i, .mk-kpi .split i{ border-radius:50% !important; }
+
+  /* 总览：启动台 */
+  .launch{ grid-column:span 12; display:grid; grid-template-columns:216px minmax(0,1fr) auto; gap:18px; align-items:center; padding:14px 16px; }
+  .gauge-wrap{ display:flex; flex-direction:column; align-items:center; gap:2px; }
+  .gauge-wrap svg{ width:190px; height:auto; display:block; }
+  .gauge-stats{ display:flex; align-items:baseline; gap:14px; font-size:11px; color:var(--ink-3); }
+  .gauge-stats b{ font-family:var(--num); font-size:15px; font-weight:400; color:#F2EDE3; margin-right:3px; }
+  .launch-mid{ min-width:0; }
+  .launch-mid .st{ display:flex; align-items:center; gap:9px; }
+  .launch-mid .st .led{ width:9px; height:9px; border-radius:50%; background:var(--ok); flex:none; animation:svcBreath 1.8s ease-in-out infinite; }
+  .launch-mid .st .led.off{ background:var(--local); animation:none; }
+  .launch-mid .st b{ font-size:18px; font-weight:600; letter-spacing:.02em; }
+  .launch-mid .st .meta{ margin-left:auto; font-family:var(--mono); font-size:10px; color:var(--ink-3); letter-spacing:.05em; white-space:nowrap; }
+  .launch-mid .desc{ font-size:12px; color:var(--ink-2); margin-top:4px; }
+  .launch-mid .desc code{ font-family:var(--mono); font-size:11px; color:var(--ink); background:#1B1E21; padding:1px 5px; }
+  .launch-chips{ display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .launch-chips .step svg{ width:11px; height:11px; vertical-align:-1px; }
+  .launch-acts{ display:flex; flex-direction:column; align-items:stretch; gap:6px; min-width:158px; }
+  .launch-acts .btn.big{ font-size:13px; padding:9px 16px; font-weight:600; }
+  .launch-acts .hint{ font-size:10.5px; color:var(--ink-3); text-align:center; }
+
+  .spark svg{ display:block; width:100%; height:96px; }
+  .gpu-num{ display:flex; align-items:baseline; gap:5px; font-family:var(--num); padding:2px 12px 0; }
+  .gpu-num b{ font-size:28px; font-weight:400; color:#F4EFE5; }
+  .gpu-num span{ font-family:var(--mono); font-size:10px; color:var(--ink-3); }
+  .other-svc{ display:flex; align-items:center; gap:10px; padding:8px 12px; }
+  .other-svc .nm b{ display:block; font-size:13px; font-weight:500; }
+  .other-svc .nm span{ display:block; font-family:var(--mono); font-size:10px; color:var(--ink-3); margin-top:2px; }
+  .other-svc .r{ margin-left:auto; }
+  .other-foot{ display:flex; align-items:center; gap:8px; padding:7px 12px; border-top:1px solid var(--line-soft); font-size:11px; color:var(--ink-3); }
+  .other-foot .r{ margin-left:auto; }
+  .panel,.btn,.pill,.step,.view-node,.mk-ico,.topbar,.rail,.domain-seg,.gpu-top,.tag,.pagehead .tag,.pagehead .pill,.field input,.seg,.gpu-chip,.cta{border-radius:2px !important;}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-overview" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.4"/><path d="M10 3.6v3M10 13.4v3M3.6 10h3M13.4 10h3"/></symbol>
+  <symbol id="i-board" viewBox="0 0 20 20"><path d="M3 16V10M7.6 16V4.5M12.2 16v-4.5M16.8 16V7.5"/><path d="M2 17.5h16"/></symbol>
+  <symbol id="i-models" viewBox="0 0 20 20"><path d="M10 2.6 17 6.3v7.4L10 17.4 3 13.7V6.3z"/><path d="M3 6.3l7 3.8 7-3.8M10 10.1v7.3"/></symbol>
+  <symbol id="i-remote" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.4"/><path d="M3.6 10h12.8M10 3.6c2.6 2.1 2.6 10.7 0 12.8M10 3.6c-2.6 2.1-2.6 10.7 0 12.8"/></symbol>
+  <symbol id="i-connect" viewBox="0 0 20 20"><path d="M7.5 3.5v3.8M12.5 3.5v3.8M5.2 7.3h9.6v2.2a4.8 4.8 0 0 1-9.6 0z"/><path d="M10 14.3v2.2"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 20 20"><path d="M2.5 11h3.4L8.4 4.8l3 10.4 2.2-4.2h3.9"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.9"/><path d="M10 2.6v1.9M10 15.5v1.9M2.6 10h1.9M15.5 10h1.9M4.8 4.8l1.3 1.3M13.9 13.9l1.3 1.3M15.2 4.8l-1.3 1.3M6.1 13.9l-1.3 1.3"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 20 20"><path d="M3 4.8h14v8.8H9.2L5 16.4v-2.8H3z"/><path d="M6.6 8.3h6.8M6.6 11h4.2"/></symbol>
+  <symbol id="i-video" viewBox="0 0 20 20"><rect x="2.4" y="4.4" width="15.2" height="11.2"/><path d="M8.1 7.3l4.6 2.7-4.6 2.7z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.2" y="5.2" width="8.2" height="8.2"/><path d="M10.8 5.2V2.6H2.6v8.2h2.6"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M3.5 10h13M11.8 5.3L16.5 10l-4.7 4.7"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 20 20"><rect x="5.4" y="5.4" width="9.2" height="9.2"/><path d="M8 2.8v2.6M12 2.8v2.6M8 14.6v2.6M12 14.6v2.6M2.8 8h2.6M2.8 12h2.6M14.6 8h2.6M14.6 12h2.6"/></symbol>
+  <symbol id="i-film" viewBox="0 0 20 20"><rect x="2.6" y="4.4" width="14.8" height="11.2"/><path d="M7.2 4.4v11.2M12.8 4.4v11.2M2.6 8h4.6M2.6 12h4.6M12.8 8h4.6M12.8 12h4.6"/></symbol>
+  <symbol id="i-api" viewBox="0 0 20 20"><circle cx="10" cy="10" r="1.8"/><path d="M6.4 6.4a5.1 5.1 0 0 0 0 7.2M13.6 6.4a5.1 5.1 0 0 1 0 7.2M3.7 3.7a8.9 8.9 0 0 0 0 12.6M16.3 3.7a8.9 8.9 0 0 1 0 12.6"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 20 20"><path d="M10 2.6 17 6.3v7.4L10 17.4 3 13.7V6.3z"/><path d="M3 6.3l7 3.8 7-3.8M10 10.1v7.3"/></symbol>
+  <symbol id="i-gpu" viewBox="0 0 20 20"><rect x="2.4" y="5.4" width="15.2" height="9.2"/><circle cx="8" cy="10" r="2.3"/><path d="M12.8 8h2.6M12.8 12h2.6M5 14.6v2.4M15 14.6v2.4"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.4"/><path d="M3.6 10h12.8M10 3.6c2.6 2.1 2.6 10.7 0 12.8M10 3.6c-2.6 2.1-2.6 10.7 0 12.8"/></symbol>
+  <symbol id="i-check" viewBox="0 0 20 20"><path d="M4.4 10.5l3.5 3.5 7.7-8.2"/></symbol>
+</svg>
+
+<div class="app" id="app" data-domain="lang" data-owner="lang">
+  <div class="topbar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="brand">
+      <svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 0.8 L9.4 6.6 L15.2 8 L9.4 9.4 L8 15.2 L6.6 9.4 L0.8 8 L6.6 6.6 Z" fill="#F0A94A"/></svg>
+      <b>FineStar</b><span>v0.2.9</span>
+    </div>
+    <div class="host"><i></i>studio-mac</div>
+    <div class="domain-seg">
+      <button class="on" data-domain-btn="lang"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-chat"/></svg>语言</button>
+      <button data-domain-btn="view"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-video"/></svg>视图</button>
+    </div>
+    <div class="gpu-top" id="gpu-top"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-gpu"/></svg><span>GPU 0</span><b id="top-owner">语言占用</b></div>
+    <div class="spacer"></div>
+    <div class="statusline live"><span class="led"></span><b id="top-status">服务运行中</b><span>·</span><span>无需密钥</span></div>
+    <button class="btn ghost" id="top-action">切到视图</button>
+    <button class="btn ghost">EN</button>
+    <button class="btn ghost">诊断</button>
+  </div>
+  <div class="body">
+    <nav class="rail">
+      <button class="on" data-nav="overview"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-overview"/></svg><span>总览</span></button>
+      <button data-nav="board"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-board"/></svg><span>看板</span></button>
+      <button data-nav="models"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-models"/></svg><span>模型</span></button>
+      <button data-nav="remote"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-remote"/></svg><span>远程</span></button>
+      <button data-nav="connect"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-connect"/></svg><span>连接</span></button>
+      <button data-nav="activity"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-activity"/></svg><span>活动</span></button>
+      <button data-nav="settings"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-settings"/></svg><span>设置</span></button>
+    </nav>
+
+    <main class="main">
+      <section class="screen" data-page="overview">
+        <div class="pagehead">
+          <h1>总览</h1><span class="tag">STATION · 01</span>
+          <span class="sub">studio-mac · macOS · <span class="only-view">视图域</span><span class="only-lang">语言域</span> · 单卡互斥：同一时刻只跑一个模型</span>
+          <div class="right">
+            <button class="btn ghost">日志</button>
+            <button class="btn ghost">设置</button>
+          </div>
+        </div>
+        <div class="pagescroll">
+          <div class="grid">
+            <!-- 启动台 -->
+            <div class="panel launch">
+              <div class="gauge-wrap">
+                <svg viewBox="0 0 160 100" id="gauge" aria-hidden="true">
+                  <path d="M20 86 A60 60 0 0 1 140 86" fill="none" stroke="#26292C" stroke-width="10" stroke-linecap="round"/>
+                  <path id="g-fill" d="M20 86 A60 60 0 0 1 84 26" fill="none" stroke="#F5A83E" stroke-width="10" stroke-linecap="round"/>
+                  <g id="g-ticks" fill="none" stroke="#B9B7AD" stroke-linecap="round"></g>
+                  <text x="13" y="98" font-size="8.5" fill="#7E827D" font-family="JetBrains Mono,monospace" letter-spacing=".5">0</text>
+                  <text x="147" y="98" font-size="8.5" fill="#7E827D" font-family="JetBrains Mono,monospace" text-anchor="end" letter-spacing=".5">60</text>
+                  <g id="g-run">
+                    <text x="80" y="75" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="25" font-weight="600" letter-spacing="-.5" fill="#F7F2E7">31.2</text>
+                    <text x="80" y="89" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="8.5" fill="#9A9C95">tok/s · 峰值 48.6</text>
+                  </g>
+                  <g id="g-idle" style="display:none">
+                    <rect x="70" y="78" width="20" height="3" fill="#8A8C86"/>
+                    <text x="80" y="93" text-anchor="middle" font-family="PingFang SC,sans-serif" font-size="11" letter-spacing="1" fill="#9A9C95">待机</text>
+                  </g>
+                </svg>
+                <div class="gauge-stats" id="g-stats"><span><b>28.1</b>均值</span><span><b>2</b>会话</span><span><b>0</b>排队</span></div>
+              </div>
+
+              <div class="launch-mid">
+                <div class="st"><span class="led" id="hero-led"></span><b id="hero-title">语言服务运行中</b><span class="meta" id="hero-meta">RUNNING · 02:14:36</span></div>
+                <div class="desc" id="hero-desc"></div>
+                <div class="launch-chips" id="chips"></div>
+              </div>
+
+              <div class="launch-acts">
+                <button class="btn amber big" id="cta">停止服务</button>
+                <button class="btn ghost" id="cta2">接口</button>
+                <div class="hint" id="cta-hint">运行中 · 点击即停</div>
+              </div>
+            </div>
+
+            <!-- 运行链路（按服务模型切换） -->
+            <div class="panel" style="grid-column:span 12">
+              <div class="ph"><h2>运行链路</h2><span class="en">PIPELINE</span><div class="r" id="pipe-r">模型 → Strata → 网关 → 远程</div></div>
+              <div class="view-flow only-lang">
+                <div class="view-node ok"><div class="top"><span class="mk-ico green sm"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-cube"/></svg></span><div><div class="ttl">模型</div><div class="sub" id="lang-model-sub">qwen3.8-flash-next · 已加载</div></div></div></div>
+                <div class="view-link on"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-arrow"/></svg></div>
+                <div class="view-node ok"><div class="top"><span class="mk-ico green sm"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-chip"/></svg></span><div><div class="ttl">Strata</div><div class="sub">v0.1.81</div></div></div></div>
+                <div class="view-link on"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-arrow"/></svg></div>
+                <div class="view-node ok"><div class="top"><span class="mk-ico green sm"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-api"/></svg></span><div><div class="ttl">网关</div><div class="sub">127.0.0.1:18400</div></div></div></div>
+                <div class="view-link"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-arrow"/></svg></div>
+                <div class="view-node warn"><div class="top"><span class="mk-ico sm"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-globe"/></svg></span><div><div class="ttl">Tailscale</div><div class="sub">未开启</div></div></div></div>
+              </div>
+              <div class="view-flow only-view">
+                <div class="view-node ok"><div class="top"><span class="mk-ico green sm"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-chip"/></svg></span><div><div class="ttl">tela 引擎</div><div class="sub">已就绪 · v0.5.25</div></div></div></div>
+                <div class="view-link on"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-arrow"/></svg></div>
+                <div class="view-node ok"><div class="top"><span class="mk-ico green sm"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-film"/></svg></span><div><div class="ttl">FFmpeg</div><div class="sub">已就绪</div></div></div></div>
+                <div class="view-link on"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-arrow"/></svg></div>
+                <div class="view-node ok"><div class="top"><span class="mk-ico green sm"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-cube"/></svg></span><div><div class="ttl">模型</div><div class="sub" id="view-model-sub">3/3 已安装 · 未加载</div></div></div></div>
+                <div class="view-link on"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-arrow"/></svg></div>
+                <div class="view-node ok"><div class="top"><span class="mk-ico green sm"><svg class="ic sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-api"/></svg></span><div><div class="ttl">API 服务</div><div class="sub">可调用</div></div></div></div>
+              </div>
+            </div>
+
+            <!-- 实时吞吐 -->
+            <div class="panel" style="grid-column:span 4">
+              <div class="ph"><h2>实时吞吐</h2><span class="en">TOK/S · 60S</span><div class="r">语言服务</div></div>
+              <div class="mk-chart spark" style="padding:0 12px 10px">
+                <svg viewBox="0 0 300 90" preserveAspectRatio="none" aria-hidden="true">
+                  <g stroke="#22262A" stroke-width="1"><path d="M0 24H300M0 56H300"/></g>
+                  <path d="M0 66 L20 58 L40 62 L60 48 L80 54 L100 40 L120 46 L140 34 L160 40 L180 28 L200 34 L220 22 L240 30 L260 18 L280 26 L300 24 L300 90 L0 90 Z" fill="#F5A83E" fill-opacity=".14"/>
+                  <path d="M0 66 L20 58 L40 62 L60 48 L80 54 L100 40 L120 46 L140 34 L160 40 L180 28 L200 34 L220 22 L240 30 L260 18 L280 26 L300 24" fill="none" stroke="#F5A83E" stroke-width="2"/>
+                </svg>
+              </div>
+              <div class="xlab" style="margin:0 12px 8px"><span>60 秒前</span><span>30 秒前</span><span>现在</span></div>
+            </div>
+
+            <!-- 显存 -->
+            <div class="panel" style="grid-column:span 4">
+              <div class="ph"><h2>显存占用</h2><span class="en">GPU 0</span><div class="r" id="gpu-cap">4.2 / 16 GB</div></div>
+              <div class="gpu-num"><b id="gpu-n">4.2</b><span>/ 16 GB</span></div>
+              <div class="gpu-alloc" style="border-top:0;padding:8px 12px 10px">
+                <div class="bar"><i class="used" id="gpu-used" style="width:26%"></i><i class="free" id="gpu-free" style="width:74%"></i></div>
+              </div>
+              <div class="svc-stats" style="padding:0 12px 10px;margin-top:0"><span><b id="gpu-freegb">11.8</b>GB 空闲</span><span id="gpu-who">语言服务占用</span></div>
+            </div>
+
+            <!-- 另一域 -->
+            <div class="panel" style="grid-column:span 4">
+              <div class="ph"><h2>另一域</h2><span class="en">OTHER SERVICE</span><div class="r">共用 GPU 0</div></div>
+              <div class="other-svc">
+                <span class="mk-ico" id="other-ico"><svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="#i-video"/></svg></span>
+                <span class="nm"><b id="other-name">视图服务</b><span id="other-en">MEDIA API</span></span>
+                <span class="r" id="other-pill"><span class="pill">待命 · 等显卡</span></span>
+              </div>
+              <div class="other-foot"><span id="other-desc">已安装 3/3 模型 · 2 个任务排队</span><button class="btn ghost r" id="other-btn" style="font-size:10.5px;padding:4px 9px">切到视图</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+(function(){
+  var app = document.getElementById('app');
+  var state = { domain: 'lang', owner: 'lang' };
+  var domainBtns = [].slice.call(document.querySelectorAll('[data-domain-btn]'));
+
+  (function(){
+    var g = document.getElementById('g-ticks');
+    for (var i = 0; i < 11; i++) {
+      var theta = 180 - i * 18, rad = theta * Math.PI / 180;
+      var major = (i % 5 === 0);
+      var rin = major ? 54 : 58, rout = major ? 65 : 62;
+      var x1 = 80 + rout * Math.cos(rad), y1 = 86 - rout * Math.sin(rad);
+      var x2 = 80 + rin * Math.cos(rad), y2 = 86 - rin * Math.sin(rad);
+      var l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      l.setAttribute('x1', x1.toFixed(1)); l.setAttribute('y1', y1.toFixed(1));
+      l.setAttribute('x2', x2.toFixed(1)); l.setAttribute('y2', y2.toFixed(1));
+      l.setAttribute('stroke-width', major ? '2' : '1.2');
+      l.setAttribute('stroke-opacity', major ? '0.9' : '0.38');
+      g.appendChild(l);
+    }
+  })();
+
+  var CHECK = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>';
+
+  function render() {
+    var d = state.domain, o = state.owner;
+    var on = (d === o);
+    var v = o === 'view';
+    var langRun = o === 'lang';
+    var grun = (d === 'lang' && langRun);
+
+    app.dataset.domain = d;
+    app.dataset.owner = o;
+    domainBtns.forEach(function(b){ b.classList.toggle('on', b.dataset.domainBtn === d); });
+
+    document.getElementById('top-owner').textContent = v ? '视图占用' : '语言占用';
+    document.getElementById('top-status').textContent = on ? (d === 'lang' ? '服务运行中' : '视图运行中 · 占用显卡') : '待命 · 等显卡';
+    document.getElementById('top-action').textContent = v ? '切到语言' : '切到视图';
+    document.getElementById('top-action').dataset.target = v ? 'lang' : 'view';
+
+    // hero
+    document.getElementById('hero-led').className = 'led' + (on ? '' : ' off');
+    document.getElementById('g-run').style.display = grun ? '' : 'none';
+    document.getElementById('g-idle').style.display = grun ? 'none' : '';
+    document.getElementById('g-fill').style.display = grun ? '' : 'none';
+    document.getElementById('g-stats').style.display = grun ? '' : 'none';
+    document.getElementById('g-fill').setAttribute('stroke', d === 'lang' ? '#F5A83E' : '#49C6B6');
+
+    if (d === 'lang') {
+      document.getElementById('hero-title').textContent = on ? '语言服务运行中' : '语言服务待命 · 等显卡';
+      document.getElementById('hero-meta').textContent = on ? 'RUNNING · 02:14:36' : 'WAITING FOR GPU 0';
+      document.getElementById('hero-desc').innerHTML = '<code>qwen3.8-flash-next</code> · Strata · ' + (on ? '占用 GPU 0 · 2 个会话' : '模型未加载 · 请求自动排队');
+      document.getElementById('cta').textContent = on ? '停止服务' : '⚡ 一键启动语言服务';
+      document.getElementById('cta-hint').textContent = on ? '运行中 · 点击即停' : '一条龙 · 自动卸载另一域再加载';
+      document.getElementById('lang-model-sub').textContent = on ? 'qwen3.8-flash-next · 已加载' : 'qwen3.8-flash-next · 未加载';
+      document.getElementById('view-model-sub').textContent = v ? '3/3 已加载' : '3/3 已安装 · 未加载';
+    } else {
+      document.getElementById('hero-title').textContent = on ? '视图服务运行中' : '视图服务待命 · 等显卡';
+      document.getElementById('hero-meta').textContent = on ? 'RUNNING · job_8f2a 42%' : 'WAITING FOR GPU 0';
+      document.getElementById('hero-desc').innerHTML = '<code>tela 0.5.25</code> · FFmpeg · ' + (on ? '占用 GPU 0 · job_8f2a 视频 42%' : '模型未加载 · 2 个任务排队');
+      document.getElementById('cta').textContent = on ? '停止生成' : '⚡ 一键启动视图服务';
+      document.getElementById('cta-hint').textContent = on ? '运行中 · 点击即停' : '一条龙 · 自动卸载另一域再加载';
+      document.getElementById('view-model-sub').textContent = on ? '3/3 已加载' : '3/3 已安装 · 未加载';
+      document.getElementById('lang-model-sub').textContent = langRun ? 'qwen3.8-flash-next · 已加载' : 'qwen3.8-flash-next · 未加载';
+    }
+    document.getElementById('pipe-r').textContent = d === 'lang' ? '模型 → Strata → 网关 → 远程' : '引擎 → FFmpeg → 模型 → API 服务';
+
+    // chips
+    var chips = document.getElementById('chips');
+    var okChip = function(t){ return '<span class="step on">' + CHECK + ' ' + t + '</span>'; };
+    if (on) {
+      chips.innerHTML = okChip('环境就绪') + okChip('GPU 0 可用') + okChip('模型已下载') + okChip('端口 18400') + '<span class="step">远程 未开启</span>';
+    } else {
+      chips.innerHTML = okChip('环境就绪') + okChip('模型已下载') + okChip('端口 18400') + '<span class="step warn">' + CHECK + ' 显卡被另一域占用</span>' + '<span class="step">远程 未开启</span>';
+    }
+
+    // cta color
+    var cta = document.getElementById('cta');
+    cta.className = 'btn big ' + (on ? 'ghost' : (d === 'lang' ? 'amber' : 'teal'));
+
+    // gpu
+    var used = v ? 6.1 : 4.2;
+    document.getElementById('gpu-n').textContent = used.toFixed(1);
+    document.getElementById('gpu-cap').textContent = used.toFixed(1) + ' / 16 GB';
+    document.getElementById('gpu-used').style.width = Math.round(used / 16 * 100) + '%';
+    document.getElementById('gpu-free').style.width = (100 - Math.round(used / 16 * 100)) + '%';
+    document.getElementById('gpu-used').style.background = v ? '#49C6B6' : '#F5A83E';
+    document.getElementById('gpu-freegb').textContent = (16 - used).toFixed(1);
+    document.getElementById('gpu-who').textContent = v ? '视图服务占用' : '语言服务占用';
+
+    // other
+    var otherLang = d === 'view';
+    var otherOn = otherLang ? langRun : v;
+    document.getElementById('other-ico').innerHTML = '<svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><use href="' + (otherLang ? '#i-chat' : '#i-video') + '"/></svg>';
+    document.getElementById('other-name').textContent = otherLang ? '语言服务' : '视图服务';
+    document.getElementById('other-en').textContent = otherLang ? 'LLM SERVICE' : 'MEDIA API';
+    document.getElementById('other-pill').innerHTML = otherOn
+      ? '<span class="pill ' + (otherLang ? 'lang' : 'view') + '">占用中</span>'
+      : '<span class="pill">待命 · 等显卡</span>';
+    document.getElementById('other-desc').textContent = otherLang
+      ? (otherOn ? 'qwen3.8-flash-next · 31.2 tok/s · 2 会话' : '已卸载模型 · 释放 4.2 GB · 请求自动排队')
+      : (otherOn ? 'job_8f2a 视频 42% · 6.1 / 16 GB · 1 排队' : '已安装 3/3 模型 · 2 个任务排队');
+    var ob = document.getElementById('other-btn');
+    ob.textContent = '切到' + (otherLang ? '语言' : '视图');
+    ob.dataset.target = otherLang ? 'lang' : 'view';
+  }
+
+  function switchOwner(target) {
+    if (state.owner === target) return;
+    state.owner = target;
+    state.domain = target;
+    render();
+  }
+
+  domainBtns.forEach(function(b){
+    b.addEventListener('click', function(){ state.domain = b.dataset.domainBtn; render(); });
+  });
+  document.getElementById('top-action').addEventListener('click', function(e){ switchOwner(e.currentTarget.dataset.target); });
+  document.getElementById('other-btn').addEventListener('click', function(e){ switchOwner(e.currentTarget.dataset.target); });
+  document.getElementById('cta').addEventListener('click', function(){
+    if (state.owner === state.domain) {
+      state.owner = state.domain === 'lang' ? 'view' : 'lang';
+      render();
+    } else {
+      switchOwner(state.domain);
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

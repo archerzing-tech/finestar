@@ -3,11 +3,12 @@ import { translate, type I18nKey } from '../i18n';
 import { fetchStats } from '../api';
 import { demoStats } from '../demo';
 import { fmtCompact, fmtInt, fmtMs, niceMax, sourceColor } from '../format';
-import type { Lang, ServiceSnapshot, StatsTotals } from '../types';
+import type { Domain, Lang, ServiceSnapshot, StatsTotals } from '../types';
 
 interface Props {
   snapshot: ServiceSnapshot;
   lang: Lang;
+  domain: Domain;
   demo: boolean;
   onCopy: (value: string) => void;
 }
