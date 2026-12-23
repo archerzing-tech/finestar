@@ -477,9 +477,9 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
       </div>
       <div className="pagescroll">
       {demo && <div className="banner warn">{t('rem.demoNote')}</div>}
-      <div className="tabs" style={{ marginBottom: 10 }}>
-        <button className={tab === 'host' ? 'on' : ''} onClick={() => setTab('host')}>{t('rem.tabHost')}</button>
-        <button className={tab === 'client' ? 'on' : ''} onClick={() => setTab('client')}>{t('rem.tabClient')}</button>
+      <div className="tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'host'} className={tab === 'host' ? 'on' : ''} onClick={() => setTab('host')}>{t('rem.tabHost')}</button>
+        <button type="button" role="tab" aria-selected={tab === 'client'} className={tab === 'client' ? 'on' : ''} onClick={() => setTab('client')}>{t('rem.tabClient')}</button>
       </div>
       {tab === 'host' && (
       <div className="grid">
@@ -712,7 +712,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
             <h2>{t('rem.howTitle')}</h2>
             <span className="en">NOTES</span>
           </div>
-          <div className="pb" style={{ fontSize: 12, color: 'var(--ink-2)', lineHeight: 1.75 }}>
+          <div className="pb" style={{ fontSize: 'var(--fs-sm)', color: 'var(--ink-2)', lineHeight: 1.75 }}>
             <div>1. {t('rem.how1')}</div>
             <div>2. {t('rem.how2')}</div>
             <div>3. {t('rem.how3')}</div>

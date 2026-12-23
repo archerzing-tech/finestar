@@ -65,3 +65,13 @@
 - **存储管理**：新增 `GET /api/storage`（模型库位置、模型/日志/数据目录体积、磁盘可用与总量、模型列表、未引用 `.part` 分片统计）、`POST /api/storage/clean`（只删除不被进行中或暂停下载占用的 `.part` 分片）、`POST /api/storage/open`（打开模型/日志/数据目录）。设置通用页新增存储面板：模型库位置与浏览、占用统计、模型表格、清理确认对话框、打开目录按钮。
 - **运行时回滚**：仅针对 Strata。升级安装前把当前解析到的 Strata 二进制备份到 `<data_dir>/runtime/strata-previous.bin`，元数据写入 `strata-previous.json`（version/target_path/saved_at）。新增 `GET /api/runtime`（当前/上一版本、是否可回滚）与 `POST /api/runtime/rollback`（停服、临时文件 + rename 覆盖目标、探测版本、按原状态重启服务，保留备份）。设置依赖页 Strata 行显示上一版本与备份时间，提供“回滚到上一版本”按钮与确认对话框。
 - 验证：`cargo check -p finestar-core`、`cargo check --tests -p finestar-core`、`cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml`、`cargo test -p finestar-core --lib config::tests`（6 passed）、`cd apps/desktop && npx tsc --noEmit`、`npm run build` 通过。未做界面截图、真实代理/并发下载与真实 Strata 回滚的端到端验证（本机无 strata 可执行文件）。
+
+## 全应用风格与交互一致性（同日续）
+
+- **顶栏域切换**：抽出 `apps/desktop/src/DomainSwitch.tsx` 作为单一分段开关组件，滑块使用缓动曲线滑动（`--ease`），开启「减少动态效果」时关闭过渡；标签页下划线、分段按钮、导航轨、芯片、开关与普通按钮统一加上缓动过渡。
+- **总览就绪标签可点击**：环境 / 模型 / GPU / 端口 / 远程标签改为按钮，分别跳转设置对应标签（`finestar.settingsTab` 提示）、模型页对应标签与远程页；远程标签按真实状态显示已开启 / 未开启。
+- **按钮与危险动作**：补齐 `.btn.err` 危险按钮样式（清理、移除主机等破坏性确认），取消下载确认改用危险样式；确认对话框按钮补 `type="button"`。
+- **标签页与交互**：模型页语言 / 媒体切换改用统一 `.tabs`；设置、远程、活动页标签补 `role="tablist"` / `tab` / `aria-selected`；活动页事件流行内按钮改为与表格一致的 `xs` 尺寸；请求行补键盘焦点环。
+- **样式收敛**：媒体模型卡片、进度条、文件列表从内联样式改为统一 CSS 类与字号变量；空状态统一 `.emptycell`；滚动条宽度统一为 6px。
+- **远程文案**：远程页标签「共享这台电脑 / 访问其他主机」改为「其他设备访问本机 / 本机访问其他主机」（英文 Access from other devices / Access other hosts），避免把本机当作共享盘理解。
+- 版本号升至 `0.2.10`。

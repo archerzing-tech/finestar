@@ -285,18 +285,30 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
     </>
   );
 
+  const openSettings = (tab: 'lang' | 'view' | 'general') => {
+    try { localStorage.setItem('finestar.settingsTab', tab); } catch {}
+    onGo('settings');
+  };
+  const remoteOn = snapshot.remote.state === 'on';
+  const remoteChip = {
+    label: remoteOn ? t('launch.remoteOn') : t('launch.remoteOff'),
+    ok: remoteOn,
+    go: () => onGo('remote'),
+  };
   const chips = langDomain
     ? [
-        { label: t('launch.env'), ok: engineReady },
-        gpuChip,
-        { label: t('launch.model'), ok: !!snapshot.model_path },
-        { label: t('launch.port'), ok: !!snapshot.local_base_url },
+        { label: t('launch.env'), ok: engineReady, go: () => openSettings('lang') },
+        { ...gpuChip, go: () => openSettings('general') },
+        { label: t('launch.model'), ok: !!snapshot.model_path, go: () => goModels() },
+        { label: t('launch.port'), ok: !!snapshot.local_base_url, go: () => openSettings('general') },
+        remoteChip,
       ]
     : [
-        { label: t('launch.env'), ok: viewInfo.envOk },
-        { label: t('launch.model'), ok: viewInfo.modelsReady },
-        gpuChip,
-        { label: t('launch.port'), ok: !!snapshot.local_base_url },
+        { label: t('launch.env'), ok: viewInfo.envOk, go: () => openSettings('view') },
+        { label: t('launch.model'), ok: viewInfo.modelsReady, go: () => goModels() },
+        { ...gpuChip, go: () => openSettings('general') },
+        { label: t('launch.port'), ok: !!snapshot.local_base_url, go: () => openSettings('general') },
+        remoteChip,
       ];
 
   const primaryDisabled = switching || (langDomain && (starting || stopping));
@@ -367,7 +379,7 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
         <div className="right">
           {demoMode !== null && (
             <>
-              <span style={{ fontSize: 11, color: '#5E605C' }}>{t('ov.demo')}</span>
+              <span className="small muted">{t('ov.demo')}</span>
               <div className="seg mini">
                 {(['first', 'stopped', 'running'] as const).map((m) => (
                   <button key={m} className={demoMode === m ? 'on' : ''} onClick={() => onDemoMode(m)}>
@@ -420,12 +432,11 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
               <div className="ov-desc">{desc}</div>
               <div className="ov-chips">
                 {chips.map((c) => (
-                  <span key={c.label} className={`ov-chip${c.ok ? ' ok' : ' warn'}`}>
+                  <button key={c.label} type="button" className={`ov-chip${c.ok ? ' ok' : ' warn'}`} onClick={c.go}>
                     {c.ok ? '✓ ' : '! '}
                     {c.label}
-                  </span>
+                  </button>
                 ))}
-                <span className="ov-chip">{t('launch.remoteOff')}</span>
               </div>
             </div>
 

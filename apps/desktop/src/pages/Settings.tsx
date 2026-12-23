@@ -130,6 +130,15 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
   }, [demo]);
 
   useEffect(() => {
+    let hint: string | null = null;
+    try {
+      hint = localStorage.getItem('finestar.settingsTab');
+      if (hint) localStorage.removeItem('finestar.settingsTab');
+    } catch {}
+    if (hint === 'lang' || hint === 'view' || hint === 'general') {
+      setTab(hint);
+      return;
+    }
     setTab(domain === 'view' ? 'view' : 'lang');
   }, [domain]);
 
@@ -675,9 +684,9 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
       {demo && <div className="banner warn">{t('set.demoNote')}</div>}
       <div className="grid setup-grid">
         <div className="panel" style={{ gridColumn: 'span 12' }}>
-          <div className="tabs">
+          <div className="tabs" role="tablist">
             {(['lang', 'view', 'general'] as const).map((id) => (
-              <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
+              <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
                 {t(`set2.tab${id === 'lang' ? 'Lang' : id === 'view' ? 'View' : 'General'}`)}
               </button>
             ))}

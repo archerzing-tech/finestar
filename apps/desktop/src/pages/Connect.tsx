@@ -371,7 +371,7 @@ export default function Connect({ snapshot, lang, domain, demo, onCopy, onToast,
               </div>
             </div>
             <div className="pb">
-              <div style={{ fontSize: 12, color: 'var(--ink-2)', lineHeight: 1.6 }}>
+              <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--ink-2)', lineHeight: 1.6 }}>
                 {snapshot.api_key_required ? t('conn.keyOn') : t('conn.keyOff')}
               </div>
               <div className="small muted" style={{ marginTop: 6, fontFamily: 'var(--mono)' }}>

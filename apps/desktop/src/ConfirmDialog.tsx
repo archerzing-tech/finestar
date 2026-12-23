@@ -55,7 +55,7 @@ export default function ConfirmDialog({ lang, title, body, actions, onClose, chi
       <div className="dlg" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <div className="dlg-head">
           <h3>{title}</h3>
-          <button className="copyic" onClick={onClose} aria-label={translate(lang, 'c.cancel')}>
+          <button type="button" className="copyic" onClick={onClose} aria-label={translate(lang, 'c.cancel')}>
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
               <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
             </svg>
@@ -67,6 +67,7 @@ export default function ConfirmDialog({ lang, title, body, actions, onClose, chi
           {actions.map((a, i) => (
             <button
               key={`${a.label}-${i}`}
+              type="button"
               className={`btn ${a.kind ?? 'ghost'}`}
               disabled={a.disabled}
               onClick={a.onClick}

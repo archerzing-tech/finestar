@@ -7,6 +7,7 @@ import { useInstallProgressMap } from './InstallProgress';
 import ConfirmDialog from './ConfirmDialog';
 import DownloadCenter from './DownloadCenter';
 import Onboarding from './Onboarding';
+import DomainSwitch from './DomainSwitch';
 import Overview from './pages/Overview';
 import Board from './pages/Board';
 import Models from './pages/Models';
@@ -508,22 +509,7 @@ export default function App() {
           <i />
           {snapshot.host_name}
         </div>
-        <div className="domain-seg" role="tablist">
-          <button className={domain === 'lang' ? 'on' : ''} onClick={() => changeDomain('lang')}>
-            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-              <path d="M3 4.8h14v8.8H9.2L5 16.4v-2.8H3z" />
-              <path d="M6.6 8.3h6.8M6.6 11h4.2" />
-            </svg>
-            {t('domain.lang')}
-          </button>
-          <button className={domain === 'view' ? 'on' : ''} onClick={() => changeDomain('view')}>
-            <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-              <rect x="2.4" y="4.4" width="15.2" height="11.2" />
-              <path d="M8.1 7.3l4.6 2.7-4.6 2.7z" fill="currentColor" stroke="none" />
-            </svg>
-            {t('domain.view')}
-          </button>
-        </div>
+        <DomainSwitch value={domain} onChange={changeDomain} lang={lang} />
         <div className={`gpu-top${gpuOwner === 'view' ? ' teal' : ''}`}>
           <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
             <rect x="2.4" y="5.4" width="15.2" height="9.2" />

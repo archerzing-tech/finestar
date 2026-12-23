@@ -400,9 +400,9 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
         <span className="sub">{t('mod.sub')}</span>
       </div>
       <div className="pagescroll">
-      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-        <button className={`btn${modelTab === 'llm' ? '' : ' ghost'}`} onClick={() => setModelTab('llm')}>{t('mod.tabLang')}</button>
-        <button className={`btn${modelTab === 'media' ? '' : ' ghost'}`} onClick={() => setModelTab('media')}>{t('mod.tabMedia')}</button>
+      <div className="tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={modelTab === 'llm'} className={modelTab === 'llm' ? 'on' : ''} onClick={() => setModelTab('llm')}>{t('mod.tabLang')}</button>
+        <button type="button" role="tab" aria-selected={modelTab === 'media'} className={modelTab === 'media' ? 'on' : ''} onClick={() => setModelTab('media')}>{t('mod.tabMedia')}</button>
       </div>
       <div className="grid">
         {modelTab === 'llm' && (
@@ -432,7 +432,7 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
             <button className="btn amber" disabled={saving} onClick={save}>
               {saving ? t('c.saving') : t('mod.save')}
             </button>
-            <span className="rowflex" style={{ alignItems: 'center', gap: 6, fontSize: 12, color: snapshot.model_path ? 'var(--ok)' : 'var(--warn)' }}>
+            <span className="rowflex" style={{ alignItems: 'center', gap: 6, fontSize: 'var(--fs-sm)', color: snapshot.model_path ? 'var(--ok)' : 'var(--warn)' }}>
               <i style={{ width: 7, height: 7, borderRadius: '50%', background: 'currentColor', flex: 'none' }} />
               {snapshot.model_path
                 ? `${t('mod.currentReady')}${snapshot.model_name ? ` · ${snapshot.model_name}` : ''}`
@@ -512,7 +512,7 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                 <tbody>
                   {shownRows.length === 0 && (
                     <tr>
-                      <td colSpan={8} style={{ textAlign: 'center', padding: 18, color: 'var(--ink-3)' }}>
+                      <td colSpan={8} className="emptycell">
                         {t('mod.noMatch')}
                       </td>
                     </tr>
@@ -709,7 +709,7 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
             <div className="small muted" style={{ marginBottom: 8 }}>
               {t('mod.mediaDesc')}
             </div>
-            <div className="search" style={{ marginBottom: 8 }}>
+            <div className="search" style={{ marginBottom: 10 }}>
               <span>⌕</span>
               <input
                 type="search"
@@ -720,19 +720,17 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
               />
             </div>
             {mediaSnap?.model_download?.active && (
-              <div style={{ marginBottom: 10 }}>
-                <div style={{ fontSize: 12, marginBottom: 4 }}>
-                  {mediaSnap.model_download.display_name ?? t('mod.preparing')}
-                  {' · '}
-                  {Math.round(((mediaSnap.model_download.downloaded_bytes ?? 0) / Math.max(1, mediaSnap.model_download.total_bytes ?? 1)) * 100)}%
-                  {mediaSnap.model_download.queued ? t('mod.queueMore', { n: mediaSnap.model_download.queued }) : ''}
+              <div className="mdl-progress">
+                <div className="mdl-progress-top">
+                  <span>{mediaSnap.model_download.display_name ?? t('mod.preparing')}</span>
+                  <span className="muted">·</span>
+                  <span>{Math.round(((mediaSnap.model_download.downloaded_bytes ?? 0) / Math.max(1, mediaSnap.model_download.total_bytes ?? 1)) * 100)}%</span>
+                  {mediaSnap.model_download.queued ? <span className="muted">{t('mod.queueMore', { n: mediaSnap.model_download.queued })}</span> : null}
                 </div>
-                <div style={{ height: 6, background: '#222528', overflow: 'hidden' }}>
-                  <div
+                <div className="mdl-bar">
+                  <i
                     style={{
-                      height: '100%',
                       width: `${Math.round(((mediaSnap.model_download.downloaded_bytes ?? 0) / Math.max(1, mediaSnap.model_download.total_bytes ?? 1)) * 100)}%`,
-                      background: 'var(--ok)',
                     }}
                   />
                 </div>
@@ -741,18 +739,11 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
             {mediaSnap?.model_download?.error && (
               <div className="small errc" style={{ marginBottom: 8, wordBreak: 'break-all' }}>{mediaSnap.model_download.error}</div>
             )}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
+            <div className="bundle-grid">
               {bundles.map((b: MediaBundleStatus) => (
-                <div
-                  key={b.id}
-                  style={{
-                    border: `1px solid ${b.ready ? '#315A34' : 'var(--line)'}`,
-                    padding: 12,
-                    background: b.ready ? '#132113' : '#111214',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <b style={{ fontSize: 13 }}>{b.display_name}</b>
+                <div key={b.id} className={`bundle-card${b.ready ? ' ready' : ''}`}>
+                  <div className="bundle-hd">
+                    <b className="bundle-name">{b.display_name}</b>
                     <span className="pill view">{t('mod.tabMedia')}</span>
                     {b.recommended && (
                       <span className="pill on">{t('mod.recommended')}</span>
@@ -761,12 +752,12 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                       {b.ready ? `✓ ${t('mod.installed')}` : t('mod.files', { done: b.installed_count, total: b.total_count })}
                     </span>
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 6, lineHeight: 1.5 }}>{b.description}</div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 6 }}>
+                  <div className="bundle-desc">{b.description}</div>
+                  <div className="bundle-meta">
                     {t('mod.total')} {fmtBytes(b.total_bytes)} · {t('mod.minVram')} {b.min_vram_gb} GB
                     {!b.ready && ` · ${t('mod.missing')} ${fmtBytes(b.missing_bytes)}`}
                   </div>
-                  <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div className="bundle-acts">
                     {!b.ready && (
                       <button
                         className="btn amber"
@@ -776,22 +767,22 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                         {b.installed_count > 0 ? t('mod.downloadMissing') : t('mod.downloadBundle')}
                       </button>
                     )}
-                    {b.ready && <span style={{ fontSize: 12, color: 'var(--ok)' }}>{t('mod.usable')}</span>}
+                    {b.ready && <span className="bundle-ok">{t('mod.usable')}</span>}
                   </div>
                 </div>
               ))}
             </div>
             {mediaModels.length > 0 && (
-              <div style={{ marginTop: 14 }}>
-                <b style={{ fontSize: 12, color: 'var(--ink-2)' }}>{t('mod.fileList')}</b>
-                <div style={{ marginTop: 6, fontSize: 12 }}>
+              <div className="mediafile-list">
+                <b className="mediafile-title">{t('mod.fileList')}</b>
+                <div className="mediafile-rows">
                   {mediaModels.map((m: MediaModelView) => (
-                    <div key={m.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0', borderTop: '1px solid var(--line-soft)' }}>
-                      <span style={{ width: 18, color: m.installed ? 'var(--ok)' : 'var(--ink-3)' }}>{m.installed ? '✓' : '·'}</span>
-                      <span style={{ flex: 1, wordBreak: 'break-all' }}>{m.display_name}</span>
+                    <div key={m.id} className="mediafile-row">
+                      <span className={`mediafile-mark${m.installed ? ' on' : ''}`}>{m.installed ? '✓' : '·'}</span>
+                      <span className="mediafile-name">{m.display_name}</span>
                       <span className="pill view">{t('mod.tabMedia')}</span>
-                      <span style={{ color: 'var(--ink-3)' }}>{m.subdir}/{m.filename}</span>
-                      <span style={{ color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>{fmtBytes(m.size_bytes)}</span>
+                      <span className="mediafile-path">{m.subdir}/{m.filename}</span>
+                      <span className="mediafile-size">{fmtBytes(m.size_bytes)}</span>
                       {!m.installed && (
                         <button
                           className="btn amber sm"
@@ -824,7 +815,7 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
           actions={confirm.kind === 'cancel'
             ? [
                 { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setConfirm(null) },
-                { label: t('dlg.cancelDownload.keep'), kind: 'amber', onClick: () => { const m = confirm.target as DownloadTarget; setConfirm(null); cancelDlNow(m); } },
+                { label: t('dlg.cancelDownload.keep'), kind: 'err', onClick: () => { const m = confirm.target as DownloadTarget; setConfirm(null); cancelDlNow(m); } },
               ]
             : [
                 { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setConfirm(null) },

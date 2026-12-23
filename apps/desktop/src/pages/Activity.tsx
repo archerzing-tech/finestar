@@ -240,14 +240,14 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
         </div>
       </div>
       <div className="pagescroll">
-        <div className="tabs">
-          <button className={tab === 'req' ? 'on' : ''} onClick={() => setTab('req')}>
+        <div className="tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === 'req'} className={tab === 'req' ? 'on' : ''} onClick={() => setTab('req')}>
             {t('act.tabReq')}
           </button>
-          <button className={tab === 'task' ? 'on' : ''} onClick={() => setTab('task')}>
+          <button type="button" role="tab" aria-selected={tab === 'task'} className={tab === 'task' ? 'on' : ''} onClick={() => setTab('task')}>
             {t('act.tabTask')}
           </button>
-          <button className={tab === 'log' ? 'on' : ''} onClick={() => setTab('log')}>
+          <button type="button" role="tab" aria-selected={tab === 'log'} className={tab === 'log' ? 'on' : ''} onClick={() => setTab('log')}>
             {t('act.tabLog')}
           </button>
         </div>
@@ -290,7 +290,7 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
                   <tbody>
                     {filteredRequests.length === 0 ? (
                       <tr>
-                        <td colSpan={8} style={{ textAlign: 'center', padding: 24, color: 'var(--ink-3)' }}>
+                        <td colSpan={8} className="emptycell">
                           {t('act.empty')}
                         </td>
                       </tr>
@@ -342,7 +342,7 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
               {detailReq && (
                 <div className="req-detail">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                    <b style={{ fontSize: 12 }}>{t('act.detailTitle')} · {detailReq.at}</b>
+                    <b style={{ fontSize: 'var(--fs-sm)' }}>{t('act.detailTitle')} · {detailReq.at}</b>
                     <div style={{ display: 'flex', gap: 6 }}>
                       <button
                         className="btn ghost xs"
@@ -430,7 +430,7 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
                   <tbody>
                     {filteredJobs.length === 0 ? (
                       <tr>
-                        <td colSpan={7} style={{ textAlign: 'center', padding: 24, color: 'var(--ink-3)' }}>
+                        <td colSpan={7} className="emptycell">
                           {t('act.empty')}
                         </td>
                       </tr>
@@ -504,7 +504,7 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
               </div>
               <div className="tablewrap" style={{ flex: 1 }}>
                 {events.length === 0 ? (
-                  <div style={{ padding: 24, textAlign: 'center', color: 'var(--ink-3)' }}>{t('act.empty')}</div>
+                  <div className="emptycell">{t('act.empty')}</div>
                 ) : (
                   events.map((e) => (
                     <div className="mk-ev" key={e.id}>
@@ -525,16 +525,16 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
                       {e.job && (
                         <div className="act">
                           {['queued', 'preparing', 'running', 'finishing'].includes(e.job.status) && (
-                            <button className="btn ghost" onClick={() => cancelMediaJob(e.job!.id).then(refreshJobs)}>
+                            <button className="btn ghost xs" onClick={() => cancelMediaJob(e.job!.id).then(refreshJobs)}>
                               {t('act.job.cancel')}
                             </button>
                           )}
                           {['failed', 'canceled', 'interrupted'].includes(e.job.status) && (
-                            <button className="btn ghost" onClick={() => retryMediaJob(e.job!.id).then(refreshJobs)}>
+                            <button className="btn ghost xs" onClick={() => retryMediaJob(e.job!.id).then(refreshJobs)}>
                               {t('act.job.retry')}
                             </button>
                           )}
-                          <button className="btn ghost" onClick={() => setDetailJob(e.job!)}>
+                          <button className="btn ghost xs" onClick={() => setDetailJob(e.job!)}>
                             {t('act.job.detail')}
                           </button>
                         </div>
@@ -554,7 +554,7 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
           <div className="panel" style={{ gridColumn: 'span 12' }}>
             <div className="jobdetail" style={{ borderTop: 0 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <b style={{ fontSize: 12 }}>{detailJob.id}</b>
+                <b style={{ fontSize: 'var(--fs-sm)' }}>{detailJob.id}</b>
                 <button className="btn ghost xs" onClick={() => setDetailJob(null)}>
                   {t('act.job.close')}
                 </button>
@@ -564,7 +564,7 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
                   {detailJob.error_code}: {detailJob.error_detail}
                 </div>
               )}
-              <pre style={{ fontSize: 11, color: 'var(--ink-2)', whiteSpace: 'pre-wrap', wordBreak: 'break-all', margin: 0 }}>
+              <pre style={{ fontSize: 'var(--fs-xs)', color: 'var(--ink-2)', whiteSpace: 'pre-wrap', wordBreak: 'break-all', margin: 0 }}>
                 {detailJob.argv_json ?? detailJob.recipe_json}
               </pre>
             </div>
