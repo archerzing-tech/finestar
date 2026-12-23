@@ -1,20 +1,26 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
 import {
   applyAppUpdate,
   checkAppUpdate,
+  cleanStorage,
+  clearLogs,
   fetchAccel,
   fetchConfig,
   fetchEngines,
+  fetchRuntimeInfo,
+  fetchStorage,
   fetchStrata,
   fetchTailscale,
   fetchUpdates,
   installEngine,
   installStrata as installStrataApi,
   installTailscale,
+  openStoragePath,
   pickFile,
   pickFolder,
   postAction,
+  rollbackRuntime,
   rotateApiKey,
   saveConfig,
   setAutostart,
@@ -23,12 +29,23 @@ import {
   type AppConfig,
   type AppUpdateInfo,
   type EngineProbe,
+  type RuntimeInfo,
+  type StorageInfo,
   type StrataProbe,
   type TailscaleStatus,
   type UpdatesInfo,
 } from '../api';
 import InstallProgressBar, { isInstallActive, refreshInstallProgress, useInstallProgressMap } from '../InstallProgress';
+import {
+  fetchMediaSnapshot,
+  installMediaEngine,
+  installMediaFfmpeg,
+  probeEngine,
+  runDoctor,
+  type MediaSnapshot,
+} from '../mediaApi';
 import CopyButton from '../CopyButton';
+import ConfirmDialog from '../ConfirmDialog';
 import Select from '../Select';
 import type { Domain, Lang, Page, ServiceSnapshot } from '../types';
 
@@ -47,9 +64,23 @@ interface Props {
 }
 
 const ARGS_HINT = 'serve --profile {profile} --host 127.0.0.1 --port {port}';
+type SetTab = 'lang' | 'view' | 'general';
+interface EngineForm {
+  tela_bin: string;
+  models_dir: string;
+  output_dir: string;
+  ffmpeg_dir: string;
+  gpu_mode: string;
+  gpu_device: string;
+  auto_yield: boolean;
+}
 
-export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy, onSnapshot, onStart, onStop, onGo }: Props) {
+export default function Settings({ snapshot, lang, domain, demo, onLang, onToast, onCopy, onSnapshot, onStart, onStop, onGo }: Props) {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const [tab, setTab] = useState<SetTab>(domain === 'view' ? 'view' : 'lang');
+  const [media, setMedia] = useState<MediaSnapshot | null>(null);
+  const [engineForm, setEngineForm] = useState<EngineForm | null>(null);
+  const engineLoaded = useRef(false);
   const [cfg, setCfg] = useState<AppConfig | null>(null);
   const [argsText, setArgsText] = useState('');
   const [saving, setSaving] = useState(false);
@@ -64,6 +95,12 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateStatus, setUpdateStatus] = useState('');
+  const [clearConfirm, setClearConfirm] = useState(false);
+  const [storage, setStorage] = useState<StorageInfo | null>(null);
+  const [cleanConfirm, setCleanConfirm] = useState(false);
+  const [rtInfo, setRtInfo] = useState<RuntimeInfo | null>(null);
+  const [rtConfirm, setRtConfirm] = useState(false);
+  const [rtBusy, setRtBusy] = useState(false);
   const tsProgress = useInstallProgressMap();
   const strataProgress = tsProgress;
   const installingTs = isInstallActive(tsProgress.tailscale);
@@ -91,6 +128,119 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
     fetchUpdates().then(setUpdates);
     checkAppUpdate().then(setAppUpdate);
   }, [demo]);
+
+  useEffect(() => {
+    setTab(domain === 'view' ? 'view' : 'lang');
+  }, [domain]);
+
+  useEffect(() => {
+    if (demo || tab !== 'view') return;
+    let alive = true;
+    const poll = async () => {
+      const m = await fetchMediaSnapshot();
+      if (alive) setMedia(m);
+    };
+    poll();
+    const timer = window.setInterval(poll, 3000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [demo, tab]);
+
+  useEffect(() => {
+    if (!demo || tab !== 'view') return;
+    setEngineForm({
+      tela_bin: 'tela',
+      models_dir: demo ? '/Users/studio/models' : '',
+      output_dir: demo ? '/Users/studio/outputs' : '',
+      ffmpeg_dir: '',
+      gpu_mode: 'exclusive',
+      gpu_device: '0',
+      auto_yield: true,
+    });
+  }, [demo, tab]);
+
+  useEffect(() => {
+    if (demo || tab !== 'view' || engineLoaded.current) return;
+    fetchConfig().then((c) => {
+      if (!c) return;
+      engineLoaded.current = true;
+      setEngineForm({
+        tela_bin: c.media_tela_bin ?? 'tela',
+        models_dir: c.media_models_dir ?? '',
+        output_dir: c.media_output_dir ?? '',
+        ffmpeg_dir: c.media_ffmpeg_dir ?? '',
+        gpu_mode: c.media_gpu_mode ?? 'exclusive',
+        gpu_device: c.media_gpu_device == null ? '' : String(c.media_gpu_device),
+        auto_yield: !!c.media_auto_yield,
+      });
+    });
+  }, [demo, tab]);
+
+  const refreshMedia = async () => {
+    const m = await fetchMediaSnapshot();
+    setMedia(m);
+  };
+
+  const onDoctor = async () => {
+    const doc = await runDoctor();
+    await probeEngine();
+    await refreshMedia();
+    if (doc) onToast(doc.ok ? t('vset.detectPassed') : `${t('vset.detectFailed')}${doc.detail ? `：${doc.detail}` : ''}`);
+  };
+
+  const saveEngineForm = async () => {
+    if (!engineForm) return;
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    const current = await fetchConfig();
+    if (!current) {
+      onToast(t('vset.readConfigFail'));
+      return;
+    }
+    const gpu = engineForm.gpu_device.trim();
+    const res = await saveConfig({
+      ...current,
+      media_tela_bin: engineForm.tela_bin.trim() || 'tela',
+      media_models_dir: engineForm.models_dir.trim(),
+      media_output_dir: engineForm.output_dir.trim(),
+      media_ffmpeg_dir: engineForm.ffmpeg_dir.trim(),
+      media_gpu_mode: engineForm.gpu_mode,
+      media_gpu_device: gpu === '' ? null : Number(gpu),
+      media_auto_yield: engineForm.auto_yield,
+    });
+    if (!res.ok) {
+      onToast(res.error ?? t('toast.saveFailed', { error: 'unknown' }));
+      return;
+    }
+    if (res.data) onSnapshot(res.data);
+    onToast(t('set.saved'));
+    await probeEngine();
+    await refreshMedia();
+  };
+
+  const startEngineInstall = async () => {
+    const res = await installMediaEngine();
+    if (!res.ok) {
+      onToast(res.error ?? t('vset.engineNotReady'));
+      return;
+    }
+    onToast(t('vset.engineDlStarted'));
+    refreshMedia();
+  };
+
+  const startFfmpegInstall = async () => {
+    const res = await installMediaFfmpeg();
+    if (!res.ok) {
+      onToast(res.error ?? t('vset.engineNotReady'));
+      return;
+    }
+    onToast(t('vset.ffmpegDlStarted'));
+    refreshMedia();
+  };
 
   const checkUpdate = async () => {
     if (demo) return;
@@ -142,6 +292,10 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
       remote_ingress_port: Number(cfg.remote_ingress_port) || 18401,
       serve_port: Number(cfg.serve_port) || 8443,
       startup_timeout_secs: Number(cfg.startup_timeout_secs) || 300,
+      log_retention_days: Math.min(90, Math.max(1, Number(cfg.log_retention_days) || 14)),
+      close_behavior: cfg.close_behavior === 'tray' ? 'tray' : 'quit',
+      download_concurrency: Math.min(8, Math.max(1, Number(cfg.download_concurrency) || 1)),
+      download_proxy: cfg.download_proxy.trim() || 'system',
     };
     const res = await saveConfig(next);
     setSaving(false);
@@ -150,8 +304,84 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
       if (res.data) onSnapshot(res.data);
       onToast(t('set.saved'));
       fetchStrata().then(setStrata);
+      fetchStorage().then(setStorage);
+      fetchRuntimeInfo().then(setRtInfo);
     } else {
       onToast(t('toast.saveFailed', { error: res.error ?? 'unknown' }));
+    }
+  };
+
+  const clearLogsNow = async () => {
+    setClearConfirm(false);
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    const res = await clearLogs();
+    if (res.data) onSnapshot(res.data);
+    if (res.ok) onToast(t('gen.cleared'));
+    else if (res.error) onToast(res.error);
+  };
+
+  const fmtBytes = (bytes: number | null | undefined): string => {
+    if (!bytes || bytes <= 0) return '0 MB';
+    const gb = bytes / 1_073_741_824;
+    if (gb >= 1) return `${gb.toFixed(2)} GB`;
+    const mb = bytes / 1_048_576;
+    return `${mb.toFixed(mb >= 100 ? 0 : 1)} MB`;
+  };
+
+  const fmtTime = (ts: number | null | undefined): string => {
+    if (!ts) return '—';
+    return new Date(ts * 1000).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const doCleanStorage = async () => {
+    setCleanConfirm(false);
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    const res = await cleanStorage();
+    if (res.ok && res.result) {
+      onToast(t('st.cleaned', { n: res.result.removed_files, size: fmtBytes(res.result.freed_bytes) }));
+    } else if (res.error) {
+      onToast(res.error);
+    }
+    fetchStorage().then(setStorage);
+  };
+
+  const doOpenStorage = async (target: 'models' | 'logs') => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    const res = await openStoragePath(target);
+    if (!res.ok && res.error) onToast(res.error);
+  };
+
+  const doRollback = async () => {
+    setRtConfirm(false);
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    setRtBusy(true);
+    const res = await rollbackRuntime();
+    setRtBusy(false);
+    if (res.runtime) setRtInfo(res.runtime);
+    if (res.data) onSnapshot(res.data);
+    if (res.ok) {
+      onToast(t('rt.rolledBackToast'));
+      fetchStrata().then(setStrata);
+      fetchUpdates().then(setUpdates);
+    } else if (res.error) {
+      onToast(res.error);
     }
   };
 
@@ -257,10 +487,70 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   }, [demo, tsPhase, tsUpdatedAt]);
 
   useEffect(() => {
+    if (demo) {
+      setRtInfo({
+        available: true,
+        version: '0.2.32',
+        detail: null,
+        previous_version: '0.2.31',
+        previous_saved_at: Math.floor(Date.now() / 1000) - 86400 * 2,
+        can_rollback: true,
+      });
+      return;
+    }
+    fetchRuntimeInfo().then(setRtInfo);
+  }, [demo]);
+
+  useEffect(() => {
+    if (tab !== 'general') return;
+    if (demo) {
+      setStorage({
+        models_dir: '/Users/studio/models',
+        data_dir: '/Users/studio/Library/Application Support/FineStar',
+        logs_dir: '/Users/studio/Library/Application Support/FineStar/logs',
+        models_bytes: 7_700_000_000,
+        logs_bytes: 1_200_000,
+        data_bytes: 62_000_000,
+        disk_free_bytes: 180_000_000_000,
+        disk_total_bytes: 500_000_000_000,
+        models: [
+          {
+            id: 'demo-1',
+            name: 'qwen3.8-flash-next',
+            format: 'strata',
+            quant: 'Q4_K_M',
+            size_bytes: 2_800_000_000,
+            path: '/Users/studio/models/qwen3.8-flash-next',
+            last_used: Math.floor(Date.now() / 1000) - 3600,
+            current: true,
+            ready: true,
+          },
+          {
+            id: 'demo-2',
+            name: 'llama-3.3-8b-instruct',
+            format: 'gguf',
+            quant: 'Q4_K_M',
+            size_bytes: 4_900_000_000,
+            path: '/Users/studio/models/llama-3.3-8b-instruct-Q4_K_M.gguf',
+            last_used: Math.floor(Date.now() / 1000) - 86400 * 3,
+            current: false,
+            ready: true,
+          },
+        ],
+        cleanable_files: 1,
+        cleanable_bytes: 524_288_000,
+      });
+      return;
+    }
+    fetchStorage().then(setStorage);
+  }, [tab, demo]);
+
+  useEffect(() => {
     if (demo) return;
     if (strataPhase === 'done' || strataPhase === 'failed') {
       fetchStrata().then(setStrata);
       fetchUpdates().then(setUpdates);
+      fetchRuntimeInfo().then(setRtInfo);
     }
   }, [demo, strataPhase, strataUpdatedAt]);
 
@@ -359,13 +649,24 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
   const serviceReady = anyEngineReady && modelReady;
   const svcBusy = starting || stopping;
   const startSecs = snapshot.start_elapsed_secs ?? 0;
+  const engineSetup = media?.engine_setup;
+  const ffmpegSetup = media?.ffmpeg_setup;
+  const engineBusy = engineSetup?.state === 'downloading' || engineSetup?.state === 'extracting';
+  const ffmpegBusy = ffmpegSetup?.state === 'downloading' || ffmpegSetup?.state === 'extracting';
+  const fmtPct = (done: number, total: number) => (total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0);
+  const enginePct = fmtPct(engineSetup?.downloaded_bytes ?? 0, engineSetup?.total_bytes ?? 0);
+  const ffmpegPct = fmtPct(ffmpegSetup?.downloaded_bytes ?? 0, ffmpegSetup?.total_bytes ?? 0);
+  const viewEngineReady = demo ? true : !!media?.engine.available;
+  const viewFfmpegReady = demo ? true : !!media?.readiness.ffmpeg_ready;
+  const autoYieldOn = engineForm?.auto_yield ?? media?.settings.auto_yield ?? cfg?.media_auto_yield ?? false;
+  const proxyMode = cfg && cfg.download_proxy !== 'system' && cfg.download_proxy !== 'direct' ? 'custom' : cfg?.download_proxy ?? 'system';
 
   return (
     <section className="screen" id="screen-settings">
       <div className="pagehead">
         <h1>{t('set.title')}</h1>
         <span className="tag">SETTINGS · 01</span>
-        <span className="sub">{t('set.sub')}</span>
+        <span className="sub">{t('set2.sub')}</span>
         <div className="right">
           <CopyButton lang={lang} labelKey="set.copyDiag" onClick={copyDiag} />
         </div>
@@ -373,7 +674,18 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
       <div className="pagescroll">
       {demo && <div className="banner warn">{t('set.demoNote')}</div>}
       <div className="grid setup-grid">
+        <div className="panel" style={{ gridColumn: 'span 12' }}>
+          <div className="tabs">
+            {(['lang', 'view', 'general'] as const).map((id) => (
+              <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
+                {t(`set2.tab${id === 'lang' ? 'Lang' : id === 'view' ? 'View' : 'General'}`)}
+              </button>
+            ))}
+          </div>
+        </div>
 
+        {tab === 'lang' && (
+        <>
         {/* Step 1 · dependencies */}
         <div className="panel setup-step" style={{ gridColumn: 'span 12' }}>
           <div className="ph">
@@ -395,16 +707,35 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                   : '—'}
               </span>
               {strata && !strata.available && (
-                <button className="btn amber" disabled={installingStrata} onClick={installStrata} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                <button className="btn amber sm" disabled={installingStrata} onClick={installStrata} style={{ flex: 'none' }}>
                   {installingStrata ? t('mod.installingStrata') : t('mod.installStrata')}
                 </button>
               )}
               {strata?.available && (updates?.strata.update_available || installingStrata) && (
-                <button className="btn amber" disabled={installingStrata} onClick={installStrata} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                <button className="btn amber sm" disabled={installingStrata} onClick={installStrata} style={{ flex: 'none' }}>
                   {installingStrata ? t('upd.updating') : t('upd.update')}
                 </button>
               )}
               {installingStrata && <InstallProgressBar component="strata" progress={strataProgress} lang={lang} />}
+              {rtInfo?.previous_version && (
+                <span className="small muted" style={{ flexBasis: '100%', paddingLeft: 0 }}>
+                  {t('rt.previous')} · {rtInfo.previous_version}
+                  {rtInfo.previous_saved_at ? ` · ${t('rt.savedAt', { time: fmtTime(rtInfo.previous_saved_at) })}` : ''}
+                </span>
+              )}
+              {rtInfo && !rtInfo.can_rollback && strata?.available && (
+                <span className="small muted" style={{ flexBasis: '100%', paddingLeft: 0 }}>{t('rt.noPrevious')}</span>
+              )}
+              {rtInfo?.can_rollback && (
+                <button
+                  className="btn ghost sm"
+                  disabled={rtBusy || installingStrata}
+                  onClick={() => setRtConfirm(true)}
+                  style={{ flex: 'none' }}
+                >
+                  {rtBusy ? t('rt.rollingBack') : t('rt.rollback')}
+                </button>
+              )}
             </div>
             <div className="kv" style={{ flexWrap: 'wrap' }}>
               <span className="k">llama.cpp</span>
@@ -416,12 +747,12 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                   : '—'}
               </span>
               {!llama?.available && (
-                <button className="btn amber" disabled={installingLlama} onClick={installLlama} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                <button className="btn amber sm" disabled={installingLlama} onClick={installLlama} style={{ flex: 'none' }}>
                   {installingLlama ? t('mod.installingLlama') : t('mod.installLlama')}
                 </button>
               )}
               {llama?.available && (
-                <button className="btn amber" disabled={installingLlama} onClick={installLlama} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                <button className="btn amber sm" disabled={installingLlama} onClick={installLlama} style={{ flex: 'none' }}>
                   {installingLlama ? t('upd.updating') : t('upd.update')}
                 </button>
               )}
@@ -430,7 +761,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
             <div className="kv" style={{ flexWrap: 'wrap' }}>
               <span className="k" style={{ width: 112, display: 'flex', alignItems: 'center', gap: 6 }}>
                 Maya
-                <span className="pill off" style={{ fontSize: 9, padding: '0 4px' }}>{t('set.optional')}</span>
+                <span className="pill off">{t('set.optional')}</span>
               </span>
               <span className="v" style={{ minWidth: 180, color: maya?.available ? '#8FBF6A' : maya ? '#E6BF6E' : 'var(--ink-3)' }}>
                 {maya
@@ -443,7 +774,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
             <div className="kv" style={{ flexWrap: 'wrap' }}>
               <span className="k" style={{ width: 112, display: 'flex', alignItems: 'center', gap: 6 }}>
                 Tailscale
-                <span className="pill off" style={{ fontSize: 9, padding: '0 4px' }}>{t('set.optional')}</span>
+                <span className="pill off">{t('set.optional')}</span>
               </span>
               <span className="v" style={{ minWidth: 180, color: ts?.installed ? (updates?.tailscale.update_available ? '#E6BF6E' : ts.running ? '#8FBF6A' : '#E6BF6E') : ts ? '#E08A78' : 'var(--ink-3)' }}>
                 {ts
@@ -451,12 +782,12 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                   : '—'}
               </span>
               {ts && !ts.installed && (
-                <button className="btn amber" disabled={installingTs} onClick={installTs} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                <button className="btn amber sm" disabled={installingTs} onClick={installTs} style={{ flex: 'none' }}>
                   {installingTs ? t('rem.installing') : t('rem.installBtn')}
                 </button>
               )}
               {ts?.installed && (updates?.tailscale.update_available || installingTs) && (
-                <button className="btn amber" disabled={installingTs} onClick={installTs} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                <button className="btn amber sm" disabled={installingTs} onClick={installTs} style={{ flex: 'none' }}>
                   {installingTs ? t('upd.updating') : t('upd.update')}
                 </button>
               )}
@@ -508,11 +839,11 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                       placeholder={t('set.modelsDirPlaceholder')}
                       style={{ flex: 1, minWidth: 0 }}
                     />
-                    <button className="btn ghost" type="button" onClick={pickModelsDir} style={{ flex: 'none', fontSize: 11, padding: '4px 10px' }}>
+                    <button className="btn ghost sm" type="button" onClick={pickModelsDir} style={{ flex: 'none' }}>
                       {t('set.browse')}
                     </button>
                     {cfg.models_dir && (
-                      <button className="btn ghost" type="button" onClick={() => update('models_dir', '')} style={{ flex: 'none', fontSize: 11, padding: '4px 10px' }}>
+                      <button className="btn ghost sm" type="button" onClick={() => update('models_dir', '')} style={{ flex: 'none' }}>
                         {t('set.reset')}
                       </button>
                     )}
@@ -603,6 +934,362 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
           </div>
         </div>
 
+        </>
+        )}
+
+        {tab === 'view' && (
+        <>
+          <div className="panel" style={{ gridColumn: 'span 7' }}>
+            <div className="ph">
+              <h2>{t('vset.title')}</h2>
+              <span className="en">{t('vset.en')}</span>
+              <div className="r">
+                <span className={`pill ${demo || media?.readiness.ready ? 'view' : 'warn'}`}>
+                  {demo || media?.readiness.ready ? t('vset.engineReady') : t('set.stepPending')}
+                </span>
+              </div>
+            </div>
+            <div className="mk-ready">
+              <span>{t('vboard.tela')}</span>
+              <span className="r">
+                <span className="small muted">{demo ? 'v0.5.25 · tela' : media?.engine.version ? `tela ${media.engine.version}` : media?.engine.path ?? '—'}</span>
+                <span className={`row-status ${viewEngineReady ? 'ok' : 'err'}`}><i />{viewEngineReady ? t('board.health.ok') : t('vset.engineNotReady')}</span>
+                {!viewEngineReady && (
+                  <button className="btn ghost xs" onClick={startEngineInstall}>
+                    {t('vset.installEngine')}
+                  </button>
+                )}
+              </span>
+            </div>
+            <div className="mk-ready">
+              <span>{t('vboard.ffmpeg')}</span>
+              <span className="r">
+                <span className={`row-status ${viewFfmpegReady ? 'ok' : 'warn'}`}><i />{viewFfmpegReady ? t('board.health.ok') : t('set.stepPending')}</span>
+                {!viewFfmpegReady && (
+                  <button className="btn ghost xs" onClick={startFfmpegInstall}>
+                    {t('vset.installFfmpeg')}
+                  </button>
+                )}
+              </span>
+            </div>
+            {engineBusy && (
+              <div className="pb" style={{ borderBottom: '1px solid var(--line-soft)', paddingTop: 6, paddingBottom: 6 }}>
+                <div className="small" style={{ marginBottom: 4 }}>{engineSetup?.state === 'extracting' ? t('vset.engineDownloading') : `v${engineSetup?.version} · ${enginePct}%`}</div>
+                <div className="vset-prog"><i style={{ width: `${engineSetup?.state === 'extracting' ? 100 : enginePct}%` }} /></div>
+              </div>
+            )}
+            {ffmpegBusy && (
+              <div className="pb" style={{ borderBottom: '1px solid var(--line-soft)', paddingTop: 6, paddingBottom: 6 }}>
+                <div className="small" style={{ marginBottom: 4 }}>{t('vset.ffmpegDownloading')} · {ffmpegPct}%</div>
+                <div className="vset-prog"><i style={{ width: `${ffmpegSetup?.state === 'extracting' ? 100 : ffmpegPct}%` }} /></div>
+              </div>
+            )}
+            {engineForm ? (
+              <div className="formgrid mk-formgrid">
+                <div className="field full">
+                  <label>{t('vset.telaBin')}</label>
+                  <input type="text" value={engineForm.tela_bin} onChange={(e) => setEngineForm({ ...engineForm, tela_bin: e.target.value })} />
+                </div>
+                <div className="field">
+                  <label>{t('vset.modelsDir')}</label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input type="text" value={engineForm.models_dir} onChange={(e) => setEngineForm({ ...engineForm, models_dir: e.target.value })} />
+                    <button className="btn ghost sm" style={{ flex: 'none' }} onClick={async () => {
+                      const dir = await pickFolder();
+                      if (dir.ok && dir.path) setEngineForm({ ...engineForm, models_dir: dir.path });
+                    }}>{t('set.browse')}</button>
+                  </div>
+                </div>
+                <div className="field">
+                  <label>{t('vset.outputDir')}</label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input type="text" value={engineForm.output_dir} onChange={(e) => setEngineForm({ ...engineForm, output_dir: e.target.value })} />
+                    <button className="btn ghost sm" style={{ flex: 'none' }} onClick={async () => {
+                      const dir = await pickFolder();
+                      if (dir.ok && dir.path) setEngineForm({ ...engineForm, output_dir: dir.path });
+                    }}>{t('set.browse')}</button>
+                  </div>
+                </div>
+                <div className="field">
+                  <label>{t('vset.ffmpegDir')}</label>
+                  <input type="text" value={engineForm.ffmpeg_dir} onChange={(e) => setEngineForm({ ...engineForm, ffmpeg_dir: e.target.value })} placeholder="auto" />
+                </div>
+                <div className="field">
+                  <label>{t('vset.gpuMode')}</label>
+                  <Select
+                    ariaLabel={t('vset.gpuMode')}
+                    value={engineForm.gpu_mode}
+                    options={[
+                      { value: 'exclusive', label: t('vset.gpuModeExclusive') },
+                      { value: 'partition', label: t('vset.gpuModePartition') },
+                    ]}
+                    onChange={(v) => setEngineForm({ ...engineForm, gpu_mode: v })}
+                  />
+                </div>
+                <div className="field">
+                  <label>{t('vset.gpuDevice')}</label>
+                  <input type="text" value={engineForm.gpu_device} onChange={(e) => setEngineForm({ ...engineForm, gpu_device: e.target.value })} placeholder="0" />
+                </div>
+              </div>
+            ) : (
+              <div className="pb small muted">{demo ? t('set.demoNote') : '—'}</div>
+            )}
+            <div className="mk-toggle-row">
+              <span>{t('vset.autoYield')}</span>
+              <button
+                className={`sw${engineForm?.auto_yield ? ' on' : ''}`}
+                disabled={!engineForm}
+                onClick={() => engineForm && setEngineForm({ ...engineForm, auto_yield: !engineForm.auto_yield })}
+              ><i /></button>
+            </div>
+            <div className="svc-chain">
+              <span className="chain-note" style={{ marginLeft: 0, whiteSpace: 'normal' }}>{t('vset.saveHint')}</span>
+              <button className="btn ghost sm" onClick={() => probeEngine().then(refreshMedia)}>{t('vset.reprobe')}</button>
+              <button className="btn ghost sm" onClick={onDoctor}>{t('vset.doctor')}</button>
+              <button className="btn amber sm" style={{ marginLeft: 'auto' }} disabled={!engineForm} onClick={saveEngineForm}>{t('set.save')}</button>
+            </div>
+          </div>
+
+          <div className="panel" style={{ gridColumn: 'span 5' }}>
+            <div className="ph">
+              <h2>{t('vset.info')}</h2>
+              <span className="en">INFO</span>
+              <div className="r">
+                <button className="btn ghost xs" onClick={() => probeEngine().then(refreshMedia)}>{t('vset.reprobe')}</button>
+                <button className="btn ghost xs" onClick={onDoctor}>{t('vset.doctor')}</button>
+              </div>
+            </div>
+            <div className="kv"><span className="k">{t('vset.enginePath')}</span><span className="v">{demo ? 'tela' : media?.engine.path ?? media?.engine.detail ?? '—'}</span></div>
+            <div className="kv"><span className="k">{t('vset.doctorState')}</span><span className={`v${demo || media?.doctor_ok ? ' live' : ''}`}>{demo ? t('vset.passed') : media?.doctor_ok == null ? t('vset.notRun') : media.doctor_ok ? t('vset.passed') : t('vset.failed')}</span></div>
+            <div className="kv"><span className="k">{t('vset.gpuPolicy')}</span><span className="v">{t('vset.gpuPolicyText', { mode: media?.gpu.mode === 'partition' ? t('vset.gpuModePartition') : t('vset.gpuModeExclusive'), llm: media?.gpu.llm_device ?? 0, view: media?.gpu.media_device ?? 0 })}</span></div>
+            <div className="kv"><span className="k">{t('set.modelsDir')}</span><span className="v">{demo ? '/Users/studio/models' : media?.models_dir ?? '—'}</span></div>
+            <div className="kv"><span className="k">{t('vset.outputDir')}</span><span className="v">{demo ? '/Users/studio/outputs' : media?.output_dir ?? '—'}</span></div>
+            <div className="note">{t('domain.mutex')}</div>
+          </div>
+        </>
+        )}
+
+        {tab === 'general' && (
+        <>
+          <div className="panel" style={{ gridColumn: 'span 12' }}>
+            <div className="ph">
+              <h2>{t('gen.title')}</h2>
+              <span className="en">{t('gen.en')}</span>
+              <div className="r"><span className="pill on">{t('domain.mutex')}</span></div>
+            </div>
+            <div className="mk-ready">
+              <span>{t('vset.gpuPolicy')}</span>
+              <span className="r"><span className="small muted">{t('gen.policyHint')}</span></span>
+            </div>
+            <div className="mk-ready">
+              <span>{t('vset.autoYield')}</span>
+              <span className="r">
+                <span className="small muted">{t('gen.autoHint')}</span>
+                <span className={`row-status ${autoYieldOn ? 'ok' : 'warn'}`}><i />{autoYieldOn ? t('gen.enabled') : t('gen.disabled')}</span>
+              </span>
+            </div>
+            <div className="mk-ready">
+              <span>{t('gen.manual')}</span>
+              <span className="r"><span className="small muted">{t('gen.manualHint')}</span></span>
+            </div>
+          </div>
+
+          <div className="panel" style={{ gridColumn: 'span 12' }}>
+            <div className="ph">
+              <h2>{t('gen.prefsTitle')}</h2>
+              <span className="en">{t('gen.prefsEn')}</span>
+            </div>
+            {cfg ? (
+              <>
+                <div className="formgrid settings-form">
+                  <div className="field">
+                    <label>{t('gen.closeTitle')}</label>
+                    <Select
+                      value={cfg.close_behavior === 'tray' ? 'tray' : 'quit'}
+                      options={[
+                        { value: 'tray', label: t('gen.closeTray') },
+                        { value: 'quit', label: t('gen.closeQuit') },
+                      ]}
+                      onChange={(v) => update('close_behavior', v)}
+                      ariaLabel={t('gen.closeTitle')}
+                    />
+                    <span className="hint">{t('gen.closeHint')}</span>
+                  </div>
+                  <div className="field">
+                    <label>{t('gen.retentionTitle')}</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={90}
+                      value={cfg.log_retention_days}
+                      onChange={(e) => update('log_retention_days', Number(e.target.value))}
+                    />
+                    <span className="hint">{t('gen.retentionHint')}</span>
+                  </div>
+                  <div className="field" style={{ justifyContent: 'end' }}>
+                    <button
+                      className="btn ghost sm"
+                      style={{ alignSelf: 'flex-start' }}
+                      onClick={() => setClearConfirm(true)}
+                    >
+                      {t('gen.clearLogs')}
+                    </button>
+                  </div>
+                  <div className="field">
+                    <label>{t('gen.proxyTitle')}</label>
+                    <Select
+                      value={proxyMode}
+                      options={[
+                        { value: 'system', label: t('gen.proxySystem') },
+                        { value: 'direct', label: t('gen.proxyDirect') },
+                        { value: 'custom', label: t('gen.proxyCustom') },
+                      ]}
+                      onChange={(v) =>
+                        update(
+                          'download_proxy',
+                          v === 'custom' ? (proxyMode === 'custom' ? cfg.download_proxy : 'http://127.0.0.1:7890') : v,
+                        )
+                      }
+                      ariaLabel={t('gen.proxyTitle')}
+                    />
+                    {proxyMode === 'custom' && (
+                      <input
+                        type="text"
+                        value={cfg.download_proxy}
+                        placeholder={t('gen.proxyUrlPh')}
+                        onChange={(e) => update('download_proxy', e.target.value)}
+                        style={{ marginTop: 6 }}
+                      />
+                    )}
+                    <span className="hint">{t('gen.proxyHint')}</span>
+                  </div>
+                  <div className="field">
+                    <label>{t('gen.concurrency')}</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={8}
+                      value={cfg.download_concurrency}
+                      onChange={(e) => update('download_concurrency', Number(e.target.value))}
+                    />
+                    <span className="hint">{t('gen.concurrencyHint')}</span>
+                  </div>
+                </div>
+                <div className="formactions">
+                  <span className="small muted">config.json</span>
+                  <button className="btn amber" disabled={saving} onClick={save}>
+                    {saving ? t('c.saving') : t('set.save')}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="pb small muted">{t('set.demoNote')}</div>
+            )}
+          </div>
+
+          <div className="panel" style={{ gridColumn: 'span 12' }}>
+            <div className="ph">
+              <h2>{t('st.title')}</h2>
+              <span className="en">{t('st.en')}</span>
+              <div className="r">
+                <button className="btn ghost sm" onClick={() => doOpenStorage('models')}>
+                  {t('st.openModels')}
+                </button>
+                <button className="btn ghost sm" onClick={() => doOpenStorage('logs')}>
+                  {t('st.openLogs')}
+                </button>
+              </div>
+            </div>
+            {cfg ? (
+              <>
+                <div className="formgrid settings-form">
+                  <div className="field wide">
+                    <label>{t('st.modelsDir')}</label>
+                    <div className="rowflex" style={{ alignItems: 'stretch', flexWrap: 'nowrap' }}>
+                      <input
+                        type="text"
+                        value={cfg.models_dir}
+                        onChange={(e) => update('models_dir', e.target.value)}
+                        placeholder={storage?.models_dir ?? t('set.modelsDirPlaceholder')}
+                        style={{ flex: 1, minWidth: 0 }}
+                      />
+                      <button className="btn ghost sm" type="button" onClick={pickModelsDir} style={{ flex: 'none' }}>
+                        {t('set.browse')}
+                      </button>
+                      {cfg.models_dir && (
+                        <button className="btn ghost sm" type="button" onClick={() => update('models_dir', '')} style={{ flex: 'none' }}>
+                          {t('set.reset')}
+                        </button>
+                      )}
+                    </div>
+                    <span className="hint">{t('st.modelsDirHint')}</span>
+                  </div>
+                </div>
+                <div className="formactions">
+                  <span className="small muted">{storage?.models_dir ?? '—'}</span>
+                  <button className="btn amber" disabled={saving} onClick={save}>
+                    {saving ? t('c.saving') : t('set.save')}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="pb small muted">{t('set.demoNote')}</div>
+            )}
+            {storage && (
+              <>
+                <div className="kv"><span className="k">{t('st.modelsBytes')}</span><span className="v">{fmtBytes(storage.models_bytes)}</span></div>
+                <div className="kv"><span className="k">{t('st.logsBytes')}</span><span className="v">{fmtBytes(storage.logs_bytes)}</span></div>
+                <div className="kv"><span className="k">{t('st.dataBytes')}</span><span className="v">{fmtBytes(storage.data_bytes)}</span></div>
+                <div className="kv"><span className="k">{t('st.disk')}</span><span className="v">{storage.disk_free_bytes != null && storage.disk_total_bytes != null ? t('st.diskValue', { free: fmtBytes(storage.disk_free_bytes), total: fmtBytes(storage.disk_total_bytes) }) : '—'}</span></div>
+                <div className="kv"><span className="k">{t('st.dataDir')}</span><span className="v">{storage.data_dir}</span></div>
+                <div className="kv"><span className="k">{t('st.logsDir')}</span><span className="v">{storage.logs_dir}</span></div>
+                <div className="mk-ready">
+                  <span>{t('st.cleanTitle')}</span>
+                  <span className="r">
+                    <span className="small muted">{storage.cleanable_files > 0 ? t('st.cleanDesc') : t('st.cleanNone')}</span>
+                    {storage.cleanable_files > 0 && (
+                      <button className="btn ghost sm" onClick={() => setCleanConfirm(true)}>
+                        {t('st.cleanBtn', { n: storage.cleanable_files, size: fmtBytes(storage.cleanable_bytes) })}
+                      </button>
+                    )}
+                  </span>
+                </div>
+                <div className="tablewrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>{t('st.colName')}</th>
+                        <th style={{ width: 96 }}>{t('st.colSize')}</th>
+                        <th style={{ width: 128 }}>{t('st.colLastUsed')}</th>
+                        <th>{t('st.colPath')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {storage.models.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="small muted">{t('st.emptyModels')}</td>
+                        </tr>
+                      ) : (
+                        storage.models.map((m) => (
+                          <tr key={m.id}>
+                            <td>
+                              {m.name}
+                              {m.quant ? ` · ${m.quant}` : ''}
+                              {m.current && <span className="pill on" style={{ marginLeft: 6 }}>{t('st.current')}</span>}
+                            </td>
+                            <td>{fmtBytes(m.size_bytes)}</td>
+                            <td>{fmtTime(m.last_used)}</td>
+                            <td style={{ color: 'var(--ink-2)', wordBreak: 'break-all' }}>{m.path}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+
         {/* Advanced (collapsed by default) */}
         <details className="panel settings-advanced" style={{ gridColumn: 'span 12' }}>
           <summary>
@@ -679,14 +1366,14 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                 </div>
                 {revealed && <div className="codeblock" style={{ margin: '8px 0 0' }}>{revealed}</div>}
                 <div className="rowflex" style={{ marginTop: 8, flexWrap: 'wrap' }}>
-                  <button className={`btn ${snapshot.api_key_required ? 'ghost' : 'amber'}`} style={{ fontSize: 11, padding: '4px 9px' }} disabled={busy} onClick={toggleKey}>
+                  <button className={`btn sm ${snapshot.api_key_required ? 'ghost' : 'amber'}`} disabled={busy} onClick={toggleKey}>
                     {snapshot.api_key_required ? t('set.keyDisable') : t('set.keyEnable')}
                   </button>
-                  <button className="btn ghost" style={{ fontSize: 11, padding: '4px 9px' }} disabled={!snapshot.api_key_required || busy} onClick={rotate}>
+                  <button className="btn ghost sm" disabled={!snapshot.api_key_required || busy} onClick={rotate}>
                     {t('set.keyRotate')}
                   </button>
                   {snapshot.api_key_required && (
-                    <button className="btn ghost" style={{ fontSize: 11, padding: '4px 9px' }} onClick={reveal}>
+                    <button className="btn ghost sm" onClick={reveal}>
                       {revealed ? t('set.keyHide') : t('set.keyReveal')}
                     </button>
                   )}
@@ -714,15 +1401,13 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                       {accel && (
                         <div className="rowflex" style={{ marginTop: 5, flexWrap: 'wrap' }}>
                           <button
-                            className={`btn ${cfg.github_mirror === 'ghspeed' ? 'amber' : 'ghost'}`}
-                            style={{ fontSize: 11, padding: '4px 9px' }}
+                            className={`btn sm ${cfg.github_mirror === 'ghspeed' ? 'amber' : 'ghost'}`}
                             onClick={() => update('github_mirror', 'ghspeed')}
                           >
                             {t('set.githubAuto')}
                           </button>
                           <button
-                            className={`btn ${cfg.github_mirror === 'direct' ? 'amber' : 'ghost'}`}
-                            style={{ fontSize: 11, padding: '4px 9px' }}
+                            className={`btn sm ${cfg.github_mirror === 'direct' ? 'amber' : 'ghost'}`}
                             onClick={() => update('github_mirror', 'direct')}
                           >
                             {t('set.githubDirect')}
@@ -730,8 +1415,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                           {accel.github_mirror_presets.map((url) => (
                             <button
                               key={url}
-                              className={`btn ${cfg.github_mirror === url ? 'amber' : 'ghost'}`}
-                              style={{ fontSize: 11, padding: '4px 9px' }}
+                              className={`btn sm ${cfg.github_mirror === url ? 'amber' : 'ghost'}`}
                               onClick={() => update('github_mirror', url)}
                             >
                               {url}
@@ -769,8 +1453,7 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                           {accel.hf_endpoint_presets.map((url) => (
                             <button
                               key={url}
-                              className={`btn ${cfg.hf_endpoint === url ? 'amber' : 'ghost'}`}
-                              style={{ fontSize: 11, padding: '4px 9px' }}
+                              className={`btn sm ${cfg.hf_endpoint === url ? 'amber' : 'ghost'}`}
                               onClick={() => update('hf_endpoint', url)}
                             >
                               {url}
@@ -799,11 +1482,11 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
                           placeholder={t('set.tsInstallerPlaceholder')}
                           style={{ flex: 1, minWidth: 0 }}
                         />
-                        <button className="btn ghost" type="button" onClick={pickTsInstaller} style={{ flex: 'none', fontSize: 11, padding: '4px 10px' }}>
+                        <button className="btn ghost sm" type="button" onClick={pickTsInstaller} style={{ flex: 'none' }}>
                           {t('set.browse')}
                         </button>
                         {cfg.tailscale_installer && (
-                          <button className="btn ghost" type="button" onClick={() => update('tailscale_installer', '')} style={{ flex: 'none', fontSize: 11, padding: '4px 10px' }}>
+                          <button className="btn ghost sm" type="button" onClick={() => update('tailscale_installer', '')} style={{ flex: 'none' }}>
                             {t('set.reset')}
                           </button>
                         )}
@@ -859,11 +1542,11 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
               </div>
               <div className="pb" style={{ padding: '6px 12px 10px' }}>
                 <div className="rowflex" style={{ flexWrap: 'wrap' }}>
-                  <button className="btn ghost" style={{ fontSize: 11, padding: '4px 9px' }} disabled={demo || checkingUpdate || installingUpdate} onClick={checkUpdate}>
+                  <button className="btn ghost sm" disabled={demo || checkingUpdate || installingUpdate} onClick={checkUpdate}>
                     {checkingUpdate ? t('upd.checking') : t('upd.check')}
                   </button>
                   {appUpdate?.available && (
-                    <button className="btn amber" style={{ fontSize: 11, padding: '4px 9px' }} disabled={installingUpdate || checkingUpdate} onClick={installUpdate}>
+                    <button className="btn amber sm" disabled={installingUpdate || checkingUpdate} onClick={installUpdate}>
                       {installingUpdate ? t('upd.staging') : t('upd.install')}
                     </button>
                   )}
@@ -887,9 +1570,47 @@ export default function Settings({ snapshot, lang, demo, onLang, onToast, onCopy
             </div>
           </div>
         </details>
+        </>
+        )}
 
       </div>
       </div>
+      {clearConfirm && (
+        <ConfirmDialog
+          lang={lang}
+          title={t('gen.clearLogsTitle')}
+          body={t('gen.clearLogsBody')}
+          onClose={() => setClearConfirm(false)}
+          actions={[
+            { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setClearConfirm(false) },
+            { label: t('gen.clearLogsConfirm'), kind: 'err', onClick: clearLogsNow },
+          ]}
+        />
+      )}
+      {cleanConfirm && storage && (
+        <ConfirmDialog
+          lang={lang}
+          title={t('st.cleanConfirmTitle')}
+          body={t('st.cleanConfirmBody', { n: storage.cleanable_files, size: fmtBytes(storage.cleanable_bytes) })}
+          onClose={() => setCleanConfirm(false)}
+          actions={[
+            { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setCleanConfirm(false) },
+            { label: t('st.cleanBtn', { n: storage.cleanable_files, size: fmtBytes(storage.cleanable_bytes) }), kind: 'err', onClick: doCleanStorage },
+          ]}
+        />
+      )}
+      {rtConfirm && (
+        <ConfirmDialog
+          lang={lang}
+          title={t('rt.rollbackTitle')}
+          body={t('rt.rollbackBody')}
+          onClose={() => setRtConfirm(false)}
+          actions={[
+            { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setRtConfirm(false) },
+            { label: t('rt.rollbackConfirm'), kind: 'amber', onClick: () => { void doRollback(); } },
+          ]}
+        />
+      )}
     </section>
   );
 }

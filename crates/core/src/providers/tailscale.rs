@@ -384,6 +384,31 @@ impl TailscaleProvider {
         }
     }
 
+    pub async fn funnel_on(&self, https_port: u16, target_host: &str, ingress_port: u16) -> Result<(), String> {
+        let target = format!("http://{target_host}:{ingress_port}");
+        let https = format!("--https={https_port}");
+        let out = self.run(&["funnel", "--bg", &https, &target]).await?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            let stderr = crate::process::decode_output(&out.stderr).trim().to_string();
+            let stdout = crate::process::decode_output(&out.stdout).trim().to_string();
+            let detail = if !stderr.is_empty() { stderr } else { stdout };
+            Err(if detail.is_empty() { "tailscale funnel 失败".into() } else { detail })
+        }
+    }
+
+    pub async fn funnel_off(&self, https_port: u16) -> Result<(), String> {
+        let https = format!("--https={https_port}");
+        let out = self.run(&["funnel", &https, "off"]).await?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            let stderr = crate::process::decode_output(&out.stderr).trim().to_string();
+            Err(if stderr.is_empty() { "tailscale funnel off 失败".into() } else { stderr })
+        }
+    }
+
     pub async fn serve_off(&self, https_port: u16) -> Result<(), String> {
         let https = format!("--https={https_port}");
         let out = self.run(&["serve", &https, "off"]).await?;

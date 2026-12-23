@@ -213,8 +213,12 @@ pub fn start_writer(path: &Path) -> rusqlite::Result<(TelemetryStore, TelemetryH
     Ok((TelemetryStore { path: path.to_path_buf() }, TelemetryHandle { tx }))
 }
 
-/// Events and health samples are kept for 14 days.
-const RETENTION_DAYS: i64 = 14;
+/// Events and health samples are kept for 14 days by default.
+static RETENTION_DAYS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(14);
+
+pub fn set_retention_days(days: u32) {
+    RETENTION_DAYS.store(days.clamp(1, 90), std::sync::atomic::Ordering::Relaxed);
+}
 
 pub fn prune_before(conn: &Connection, cutoff_ms: i64) -> rusqlite::Result<usize> {
     let events = conn.execute(
@@ -229,7 +233,8 @@ pub fn prune_before(conn: &Connection, cutoff_ms: i64) -> rusqlite::Result<usize
 }
 
 fn retention_cutoff_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis() - RETENTION_DAYS * 86_400_000
+    let days = RETENTION_DAYS.load(std::sync::atomic::Ordering::Relaxed) as i64;
+    chrono::Utc::now().timestamp_millis() - days * 86_400_000
 }
 
 fn writer_loop(path: PathBuf, rx: Receiver<RequestEvent>) {
@@ -266,6 +271,13 @@ impl TelemetryStore {
     pub fn insert(&self, ev: &RequestEvent) -> rusqlite::Result<()> {
         let conn = open_db(&self.path)?;
         insert_event(&conn, ev)
+    }
+
+    pub fn clear(&self) -> rusqlite::Result<()> {
+        let conn = open_db(&self.path)?;
+        conn.execute("DELETE FROM request_events", [])?;
+        conn.execute("DELETE FROM health_samples", [])?;
+        Ok(())
     }
 
     pub fn record_health(&self, sample: &HealthSample) -> rusqlite::Result<()> {

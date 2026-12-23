@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub struct Secrets {
     pub api_key: Option<String>,
     pub internal_key: Option<String>,
+    #[serde(default)]
+    pub remote_keys: std::collections::BTreeMap<String, String>,
 }
 
 pub struct SecretFile {
@@ -77,7 +79,7 @@ mod tests {
         let path = dir.join(format!("secrets-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let file = SecretFile::new(path.clone());
-        let secrets = Secrets { api_key: Some("fsk_x".into()), internal_key: Some("int".into()) };
+        let secrets = Secrets { api_key: Some("fsk_x".into()), internal_key: Some("int".into()), ..Default::default() };
         file.save(&secrets).unwrap();
         assert_eq!(file.load(), secrets);
         #[cfg(unix)]

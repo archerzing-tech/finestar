@@ -12,7 +12,7 @@ export type ServiceState =
   | 'stopped'
   | 'unavailable';
 
-export type Page = 'overview' | 'board' | 'models' | 'studio' | 'remote' | 'connect' | 'activity' | 'settings';
+export type Page = 'overview' | 'board' | 'models' | 'remote' | 'connect' | 'activity' | 'settings';
 
 export interface RequestRow {
   at: string;
@@ -80,7 +80,7 @@ export interface ServiceSnapshot {
   remote: {
     enabled: boolean;
     state: 'off' | 'on' | 'paused' | 'unavailable';
-    mode?: 'serve' | 'direct' | null;
+    mode?: 'serve' | 'direct' | 'public' | null;
     detail: string | null;
     fallback_reason?: string | null;
   };

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
-import { diagnose, fetchRemoteFirewall, fetchSnapshot, fetchTailscale, fetchUpdates, fixRemoteFirewall, installTailscale, openTailscaleLogin, postAction, startTailscale, type TailscaleStatus, type UpdatesInfo } from '../api';
+import { deleteRemoteHost, diagnose, fetchConfig, fetchRemoteFirewall, fetchRemoteHosts, fetchSnapshot, fetchTailscale, fetchUpdates, fixRemoteFirewall, installTailscale, openTailscaleLogin, postAction, saveRemoteHost, setActiveRemote, setPublicAccess, startTailscale, testRemoteHost, type RemoteHost, type TailscaleStatus, type UpdatesInfo } from '../api';
 import InstallProgressBar, { isInstallActive, refreshInstallProgress, useInstallProgressMap } from '../InstallProgress';
+import ConfirmDialog from '../ConfirmDialog';
 import CopyButton from '../CopyButton';
 import type { LanFirewall, Lang, ServiceSnapshot } from '../types';
 
@@ -47,6 +48,23 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
   const [updates, setUpdates] = useState<UpdatesInfo | null>(null);
   const { busy: chainBusy, msg: chainMsg } = useChainState();
   const [remFw, setRemFw] = useState<LanFirewall | null>(null);
+  const [tab, setTab] = useState<'host' | 'client'>('host');
+  const [hosts, setHosts] = useState<RemoteHost[]>([]);
+  const [servePort, setServePort] = useState(8443);
+  const [editing, setEditing] = useState<{
+    id?: string;
+    name: string;
+    root_url: string;
+    api_key: string;
+    clear_key: boolean;
+    active: boolean;
+  } | null>(null);
+  const [hostBusy, setHostBusy] = useState(false);
+  const [hostTests, setHostTests] = useState<Record<string, { testing?: boolean; ok?: boolean; label?: string }>>({});
+  const [removeHost, setRemoveHost] = useState<RemoteHost | null>(null);
+  const [funnelDialog, setFunnelDialog] = useState<{ enableKey: boolean; ack: boolean } | null>(null);
+  const [funnelOff, setFunnelOff] = useState(false);
+  const [funnelBusy, setFunnelBusy] = useState(false);
   const tsProgress = useInstallProgressMap();
   const installing = isInstallActive(tsProgress.tailscale);
   const tsPhase = tsProgress.tailscale?.phase ?? null;
@@ -63,6 +81,17 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
 
   useEffect(() => {
     loadTs();
+    if (demo) {
+      setHosts([
+        { id: 'demo-1', name: lang === 'zh' ? '家里的工作站' : 'Home workstation', root_url: 'https://home-pc.tailxxxx.ts.net:8443', has_key: false, active: true },
+        { id: 'demo-2', name: lang === 'zh' ? '办公室 Windows' : 'Office Windows', root_url: 'http://100.88.12.4:18400', has_key: true, active: false },
+      ]);
+      return;
+    }
+    fetchRemoteHosts().then(setHosts);
+    fetchConfig().then((c) => {
+      if (c?.serve_port) setServePort(c.serve_port);
+    });
   }, [demo]);
 
   useEffect(() => {
@@ -135,7 +164,103 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
     await loadTs();
   };
 
-  const toggle = async (enabled: boolean) => {
+  const testHost = async (id: string) => {
+    if (demo) {
+      setHostTests((p) => ({
+        ...p,
+        [id]: { ok: id === 'demo-1', label: id === 'demo-1' ? t('rem.testOk') : t('rem.testUnreachable') },
+      }));
+      return;
+    }
+    setHostTests((p) => ({ ...p, [id]: { testing: true } }));
+    const res = await testRemoteHost(id);
+    const r = res.result;
+    if (!res.ok || !r) {
+      setHostTests((p) => ({ ...p, [id]: { ok: false, label: t('rem.testFail', { detail: res.error ?? '—' }) } }));
+      return;
+    }
+    const label = r.ok
+      ? t('rem.testOk')
+      : r.category === 'unauthorized'
+        ? t('rem.testUnauthorized')
+        : r.category === 'timeout'
+          ? t('rem.testTimeout')
+          : r.category === 'entry'
+            ? t('rem.testEntry', { detail: r.detail ?? '' })
+            : t('rem.testUnreachable');
+    setHostTests((p) => ({ ...p, [id]: { ok: r.ok, label } }));
+  };
+
+  const submitHost = async () => {
+    if (!editing) return;
+    if (demo) {
+      onToast(t('rem.demoNote'));
+      return;
+    }
+    setHostBusy(true);
+    const savedRoot = editing.root_url.trim().replace(/\/+$/, '');
+    const res = await saveRemoteHost({
+      id: editing.id,
+      name: editing.name,
+      root_url: editing.root_url,
+      api_key: editing.api_key || undefined,
+      clear_key: editing.clear_key,
+      active: editing.active,
+    });
+    setHostBusy(false);
+    if (!res.ok) {
+      onToast(res.error ?? t('toast.saveFailed', { error: 'unknown' }));
+      return;
+    }
+    if (res.hosts) setHosts(res.hosts);
+    setEditing(null);
+    onToast(t('rem.hostSaved'));
+    const saved = res.hosts?.find((h) => h.root_url === savedRoot);
+    if (saved) void testHost(saved.id);
+  };
+
+  const makeActive = async (id: string) => {
+    if (demo) {
+      onToast(t('rem.demoNote'));
+      return;
+    }
+    const res = await setActiveRemote(id);
+    if (res.hosts) setHosts(res.hosts);
+    if (res.ok) onToast(t('rem.activeSet'));
+    else if (res.error) onToast(res.error);
+  };
+
+  const confirmRemoveHost = async () => {
+    if (!removeHost) return;
+    const id = removeHost.id;
+    setRemoveHost(null);
+    if (demo) {
+      onToast(t('rem.demoNote'));
+      return;
+    }
+    const res = await deleteRemoteHost(id);
+    if (res.hosts) setHosts(res.hosts);
+    if (res.ok) onToast(t('rem.hostRemoved'));
+    else if (res.error) onToast(res.error);
+  };
+
+  const applyPublic = async (enabled: boolean, enableKey: boolean) => {
+    if (demo) {
+      onToast(t('rem.demoNote'));
+      return;
+    }
+    setFunnelBusy(true);
+    const res = await setPublicAccess(enabled, enableKey);
+    setFunnelBusy(false);
+    if (res.data) onSnapshot(res.data);
+    if (!res.ok && res.error) onToast(res.error);
+    await loadTs();
+  };
+
+  const publicCandidate = `https://${ts?.dns_name ?? 'host'}:${servePort}`;
+
+  const [confirmClose, setConfirmClose] = useState(false);
+  const toggleNow = async (enabled: boolean) => {
     if (demo) {
       onToast(t('rem.demoNote'));
       return;
@@ -146,6 +271,14 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
     if (res.data) onSnapshot(res.data);
     if (!res.ok && res.error) onToast(res.error);
     await loadTs();
+  };
+
+  const toggle = (enabled: boolean) => {
+    if (!enabled && snapshot.remote.enabled) {
+      setConfirmClose(true);
+      return;
+    }
+    return toggleNow(enabled);
   };
 
   const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
@@ -344,6 +477,11 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
       </div>
       <div className="pagescroll">
       {demo && <div className="banner warn">{t('rem.demoNote')}</div>}
+      <div className="tabs" style={{ marginBottom: 10 }}>
+        <button className={tab === 'host' ? 'on' : ''} onClick={() => setTab('host')}>{t('rem.tabHost')}</button>
+        <button className={tab === 'client' ? 'on' : ''} onClick={() => setTab('client')}>{t('rem.tabClient')}</button>
+      </div>
+      {tab === 'host' && (
       <div className="grid">
         <div className="panel" style={{ gridColumn: 'span 12' }}>
           <div className="ph">
@@ -355,6 +493,9 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
                 <span className="pill strata" style={{ marginLeft: 6 }}>
                   {remoteMode === 'direct' ? t('rem.modeDirect') : t('rem.modeServe')}
                 </span>
+              )}
+              {snapshot.public_enabled && (
+                <span className="pill warn" style={{ marginLeft: 6 }}>{t('rem.publicTag')}</span>
               )}
             </div>
           </div>
@@ -416,14 +557,37 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
           {remoteState === 'on' && remFw && remFw.firewall && (remFw.blocked || !remFw.allowed) && (
             <div className="note" style={{ margin: '0 12px 8px', paddingTop: 0, borderTop: 0, color: '#E6BF6E' }}>
               <div>{t('rem.fwBlocked')}</div>
-              <button className="btn amber" disabled={fwBusy} onClick={fixFw} style={{ marginTop: 6, fontSize: 11, padding: '4px 10px' }}>
+              <button className="btn amber sm" disabled={fwBusy} onClick={fixFw} style={{ marginTop: 6 }}>
                 {fwBusy ? t('rem.fwFixing') : t('rem.fwFix')}
               </button>
             </div>
           )}
-          <div className="note" style={{ margin: '0 12px 12px', paddingTop: 8 }}>
-            {t('rem.funnelNote')}
-          </div>
+          <details className="rem-funnel">
+            <summary>
+              <span>{t('rem.funnelHead')}</span>
+              <span className="r">
+                <span className={`pill ${snapshot.public_enabled ? 'warn' : 'off'}`}>
+                  {snapshot.public_enabled ? t('rem.funnelOn') : t('rem.funnelOff')}
+                </span>
+              </span>
+            </summary>
+            <div className="rem-funnel-body">
+              <div className="mk-toggle-row">
+                <span>{t('rem.funnelHead')}</span>
+                <button
+                  className={`sw${snapshot.public_enabled ? ' on' : ''}`}
+                  disabled={funnelBusy}
+                  onClick={() => (snapshot.public_enabled ? setFunnelOff(true) : setFunnelDialog({ enableKey: true, ack: false }))}
+                >
+                  <i />
+                </button>
+              </div>
+              <div className="note" style={{ margin: '0', paddingTop: 6 }}>{t('rem.funnelDesc')}</div>
+              {!snapshot.remote.enabled && (
+                <div className="small" style={{ marginTop: 6, color: 'var(--warn)' }}>{t('rem.funnelNeedRemote')}</div>
+              )}
+            </div>
+          </details>
         </div>
 
         <div className="panel" style={{ gridColumn: 'span 6' }}>
@@ -441,10 +605,10 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
                 {t('rem.tsMissing')}
               </div>
               <div className="rowflex" style={{ marginTop: 10, flexWrap: 'wrap' }}>
-                <button className="btn amber" disabled={installing} onClick={install} style={{ fontSize: 11, padding: '5px 10px' }}>
+                <button className="btn amber sm" disabled={installing} onClick={install}>
                   {installing ? t('rem.installing') : t('rem.installBtn')}
                 </button>
-                <button className="btn ghost" disabled={installing} onClick={loadTs} style={{ fontSize: 11, padding: '5px 10px' }}>
+                <button className="btn ghost sm" disabled={installing} onClick={loadTs}>
                   {t('rem.recheck')}
                 </button>
               </div>
@@ -502,10 +666,9 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
                   <span className="k">{t('rem.tsRunning')}</span>
                   <span className="v" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontFamily: 'inherit' }}>
                     <button
-                      className="btn amber"
+                      className="btn amber sm"
                       disabled={starting}
                       onClick={() => (ts.auth_url ? reopenLogin() : startHost())}
-                      style={{ fontSize: 11, padding: '5px 10px' }}
                     >
                       {starting ? t('rem.starting') : ts.auth_url ? t('rem.openLogin') : t('rem.startBtn')}
                     </button>
@@ -534,7 +697,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
                     : t('upd.latest')}
                 </span>
                 {(updates?.tailscale.update_available || installing) && (
-                  <button className="btn amber" disabled={installing} onClick={install} style={{ fontSize: 11, padding: '4px 9px', flex: 'none' }}>
+                  <button className="btn amber sm" disabled={installing} onClick={install} style={{ flex: 'none' }}>
                     {installing ? t('upd.updating') : t('upd.update')}
                   </button>
                 )}
@@ -556,7 +719,206 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
           </div>
         </div>
       </div>
+      )}
+      {tab === 'client' && (
+      <div className="grid">
+        <div className="panel" style={{ gridColumn: 'span 12' }}>
+          <div className="ph">
+            <h2>{t('rem.hostsTitle')}</h2>
+            <span className="en">CLIENT</span>
+            <div className="r">
+              <button
+                className="btn amber sm"
+                onClick={() => setEditing({ name: '', root_url: '', api_key: '', clear_key: false, active: hosts.length === 0 })}
+              >
+                {t('rem.addHost')}
+              </button>
+            </div>
+          </div>
+          {hosts.length === 0 && <div className="pb small muted">{t('rem.hostsEmpty')}</div>}
+          {hosts.map((h) => (
+            <div className="host-card" key={h.id}>
+              <div className="host-main">
+                <div className="host-name">
+                  {h.name}
+                  {h.active && <span className="pill on">{t('rem.activeTag')}</span>}
+                </div>
+                <div className="host-url">{h.root_url}</div>
+                <div className="small muted">{h.has_key ? t('rem.keySaved') : t('rem.keyNeeded')}</div>
+                {hostTests[h.id]?.label && (
+                  <div className={`row-status ${hostTests[h.id].ok ? 'ok' : 'err'}`}><i />{hostTests[h.id].label}</div>
+                )}
+              </div>
+              <div className="host-acts">
+                <button className="btn ghost sm" onClick={() => testHost(h.id)}>
+                  {hostTests[h.id]?.testing ? t('rem.testing') : t('rem.testHost')}
+                </button>
+                {!h.active && (
+                  <button className="btn ghost sm" onClick={() => makeActive(h.id)}>
+                    {t('rem.setActive')}
+                  </button>
+                )}
+                <button
+                  className="btn ghost sm"
+                  onClick={() => setEditing({ id: h.id, name: h.name, root_url: h.root_url, api_key: '', clear_key: false, active: false })}
+                >
+                  {t('rem.editHost')}
+                </button>
+                <button className="btn ghost sm" onClick={() => setRemoveHost(h)}>
+                  {t('rem.removeHost')}
+                </button>
+              </div>
+            </div>
+          ))}
+          {editing && (
+            <div className="host-form">
+              <div className="formgrid settings-form">
+                <div className="field">
+                  <label>{t('rem.hostName')}</label>
+                  <input
+                    type="text"
+                    value={editing.name}
+                    placeholder={t('rem.hostNamePh')}
+                    onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>{t('rem.hostUrl')}</label>
+                  <input
+                    type="text"
+                    value={editing.root_url}
+                    placeholder={t('rem.hostUrlPh')}
+                    onChange={(e) => setEditing({ ...editing, root_url: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>{t('rem.hostKey')}</label>
+                  <input
+                    type="password"
+                    value={editing.api_key}
+                    placeholder={editing.id ? t('rem.hostKeyKeep') : t('rem.hostKeyPh')}
+                    onChange={(e) => setEditing({ ...editing, api_key: e.target.value })}
+                  />
+                </div>
+                <div className="field" style={{ display: 'flex', flexDirection: 'column', gap: 8, justifyContent: 'end' }}>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={editing.active}
+                      onChange={(e) => setEditing({ ...editing, active: e.target.checked })}
+                    />
+                    <span>{t('rem.setActive')}</span>
+                  </label>
+                  {editing.id && (
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={editing.clear_key}
+                        onChange={(e) => setEditing({ ...editing, clear_key: e.target.checked, api_key: e.target.checked ? '' : editing.api_key })}
+                      />
+                      <span>{t('rem.hostKeyClear')}</span>
+                    </label>
+                  )}
+                </div>
+              </div>
+              <div className="formactions">
+                <button className="btn ghost" onClick={() => setEditing(null)}>{t('rem.hostCancel')}</button>
+                <button className="btn amber" disabled={hostBusy || !editing.root_url.trim()} onClick={submitHost}>
+                  {hostBusy ? t('c.saving') : t('rem.hostSave')}
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="note" style={{ margin: '0 12px 12px', paddingTop: 8 }}>{t('rem.remoteHint')}</div>
+        </div>
       </div>
+      )}
+      </div>
+      {funnelDialog && (
+        <ConfirmDialog
+          lang={lang}
+          title={t('dlg.funnelOn.title')}
+          body={`${t('dlg.funnelOn.body')} ${publicCandidate}`}
+          onClose={() => { if (!funnelBusy) setFunnelDialog(null); }}
+          actions={[
+            { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setFunnelDialog(null) },
+            {
+              label: funnelBusy ? t('dlg.working') : t('dlg.funnelOn.confirm'),
+              kind: 'amber',
+              disabled: funnelBusy || (!funnelDialog.enableKey && !funnelDialog.ack),
+              onClick: () => {
+                const enableKey = funnelDialog.enableKey || snapshot.api_key_required;
+                setFunnelDialog(null);
+                void applyPublic(true, enableKey);
+              },
+            },
+          ]}
+        >
+          <div className="funnel-opts">
+            <div className="small" style={{ lineHeight: 1.6 }}>{t('dlg.funnelOn.warn')}</div>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={funnelDialog.enableKey || snapshot.api_key_required}
+                disabled={snapshot.api_key_required}
+                onChange={(e) => setFunnelDialog({ ...funnelDialog, enableKey: e.target.checked })}
+              />
+              <span>{t('dlg.funnelOn.keyLabel')}</span>
+            </label>
+            <div className="small muted">{t('dlg.funnelOn.keyHint')}</div>
+            {!funnelDialog.enableKey && !snapshot.api_key_required && (
+              <label className="check-row" style={{ marginTop: 10 }}>
+                <input
+                  type="checkbox"
+                  checked={funnelDialog.ack}
+                  onChange={(e) => setFunnelDialog({ ...funnelDialog, ack: e.target.checked })}
+                />
+                <span>{t('dlg.funnelOn.ack')}</span>
+              </label>
+            )}
+          </div>
+        </ConfirmDialog>
+      )}
+      {funnelOff && (
+        <ConfirmDialog
+          lang={lang}
+          title={t('dlg.funnelOff.title')}
+          body={t('dlg.funnelOff.body')}
+          onClose={() => setFunnelOff(false)}
+          actions={[
+            { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setFunnelOff(false) },
+            {
+              label: t('dlg.funnelOff.confirm'),
+              kind: 'amber',
+              onClick: () => { setFunnelOff(false); void applyPublic(false, false); },
+            },
+          ]}
+        />
+      )}
+      {removeHost && (
+        <ConfirmDialog
+          lang={lang}
+          title={t('rem.hostRemoveTitle', { name: removeHost.name })}
+          body={t('rem.hostRemoveBody')}
+          onClose={() => setRemoveHost(null)}
+          actions={[
+            { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setRemoveHost(null) },
+            { label: t('rem.hostRemoveConfirm'), kind: 'err', onClick: confirmRemoveHost },
+          ]}
+        />
+      )}
+      {confirmClose && (
+        <ConfirmDialog
+          lang={lang}
+          title={t('dlg.closeRemote.title')}
+          body={t('dlg.closeRemote.body')}
+          onClose={() => setConfirmClose(false)}
+          actions={[
+            { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setConfirmClose(false) },
+            { label: t('dlg.closeRemote.confirm'), kind: 'amber', onClick: () => { setConfirmClose(false); toggleNow(false); } },
+          ]}
+        />
+      )}
     </section>
   );
 }

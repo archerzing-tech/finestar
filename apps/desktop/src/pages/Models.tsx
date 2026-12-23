@@ -16,6 +16,7 @@ import {
   type ModelScan,
   type StrataCatalogItem,
 } from '../api';
+import ConfirmDialog from '../ConfirmDialog';
 import type { Domain, Lang, Page, ServiceSnapshot } from '../types';
 import {
   downloadMediaBundle,
@@ -146,6 +147,8 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
   const [mediaCatalog, setMediaCatalog] = useState<MediaCatalog | null>(null);
   const [mediaSnap, setMediaSnap] = useState<MediaSnapshot | null>(null);
   const [mediaBusyId, setMediaBusyId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [confirm, setConfirm] = useState<{ kind: 'cancel' | 'switch'; target: DownloadTarget | LocalModel } | null>(null);
 
   useEffect(() => {
     setName(snapshot.model_name);
@@ -188,10 +191,10 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
     const res = await downloadMediaBundle(bundleId);
     setMediaBusyId(null);
     if (res.ok) {
-      onToast('已加入视频图片模型下载队列');
+      onToast(t('mod.queuedToast'));
       loadMedia();
     } else {
-      onToast(res.error ?? '启动下载失败');
+      onToast(`${t('mod.startDownloadFail')}${res.error ? `：${res.error}` : ''}`);
     }
   };
 
@@ -204,10 +207,10 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
     const res = await downloadMediaModels([modelId]);
     setMediaBusyId(null);
     if (res.ok) {
-      onToast('已加入视频图片模型下载队列');
+      onToast(t('mod.queuedToast'));
       loadMedia();
     } else {
-      onToast(res.error ?? '启动下载失败');
+      onToast(`${t('mod.startDownloadFail')}${res.error ? `：${res.error}` : ''}`);
     }
   };
 
@@ -262,7 +265,7 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
     loadCatalog();
   };
 
-  const cancelDl = async (m: DownloadTarget) => {
+  const cancelDlNow = async (m: DownloadTarget) => {
     if (demo) return;
     setBusyId(m.id);
     const res = await cancelDownload(m.id);
@@ -271,7 +274,11 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
     loadCatalog();
   };
 
-  const useModel = async (model: LocalModel) => {
+  const cancelDl = (m: DownloadTarget) => {
+    setConfirm({ kind: 'cancel', target: m });
+  };
+
+  const useModelNow = async (model: LocalModel) => {
     if (demo) {
       onToast(t('set.demoNote'));
       return;
@@ -285,6 +292,14 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
       loadModels();
     } else {
       onToast(`${t('mod.selectFailed')}${res.error ? `：${res.error}` : ''}`);
+    }
+  };
+
+  const useModel = (model: LocalModel) => {
+    if (demo || snapshot.state === 'available' || (snapshot.live?.active_streams ?? 0) > 0) {
+      setConfirm({ kind: 'switch', target: model });
+    } else {
+      useModelNow(model);
     }
   };
 
@@ -361,6 +376,21 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
   rows.sort((a, b) => rowRank(a) - rowRank(b));
 
   const modelsDir = scan?.models_dir ?? catalog?.models_dir ?? null;
+  const q = query.trim().toLowerCase();
+  const shownRows = q
+    ? rows.filter((r) => {
+        const label = (r.local?.name ?? r.strata?.display_name ?? r.gguf?.display_name ?? '').toLowerCase();
+        const id = (r.local?.id ?? r.strata?.id ?? r.gguf?.id ?? '').toLowerCase();
+        const desc = ((r.strata?.description ?? r.gguf?.description ?? '') as string).toLowerCase();
+        return label.includes(q) || id.includes(q) || desc.includes(q);
+      })
+    : rows;
+  const bundles = (mediaCatalog?.bundles ?? mediaSnap?.catalog_ready ?? []).filter(
+    (b: MediaBundleStatus) => !q || `${b.display_name} ${b.description} ${b.id}`.toLowerCase().includes(q),
+  );
+  const mediaModels = (mediaCatalog?.models ?? []).filter(
+    (m: MediaModelView) => !q || `${m.display_name} ${m.subdir}/${m.filename}`.toLowerCase().includes(q),
+  );
 
   return (
     <section className="screen" id="screen-models">
@@ -371,8 +401,8 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
       </div>
       <div className="pagescroll">
       <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-        <button className={`btn${modelTab === 'llm' ? '' : ' ghost'}`} onClick={() => setModelTab('llm')}>语言类</button>
-        <button className={`btn${modelTab === 'media' ? '' : ' ghost'}`} onClick={() => setModelTab('media')}>视频图片类</button>
+        <button className={`btn${modelTab === 'llm' ? '' : ' ghost'}`} onClick={() => setModelTab('llm')}>{t('mod.tabLang')}</button>
+        <button className={`btn${modelTab === 'media' ? '' : ' ghost'}`} onClick={() => setModelTab('media')}>{t('mod.tabMedia')}</button>
       </div>
       <div className="grid">
         {modelTab === 'llm' && (
@@ -417,13 +447,12 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
             <span className="en">LIBRARY</span>
             <div className="r">
               <button
-                className="btn ghost"
+                className="btn ghost sm"
                 disabled={scanning || demo}
                 onClick={() => {
                   loadModels();
                   loadCatalog();
                 }}
-                style={{ fontSize: 11, padding: '4px 9px' }}
               >
                 {scanning ? t('mod.rescanning') : t('mod.rescan')}
               </button>
@@ -431,6 +460,16 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
           </div>
           <div className="pb" style={{ paddingTop: 8, paddingBottom: 8 }}>
             <div className="small muted">{t('mod.libraryNote')}</div>
+            <div className="search" style={{ marginTop: 6, marginBottom: 2 }}>
+              <span>⌕</span>
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('mod.search')}
+                aria-label={t('mod.search')}
+              />
+            </div>
             {!demo && (scan || catalog) && (
               <div className="rowflex" style={{ marginTop: 4, flexWrap: 'wrap', gap: 8 }}>
                 <span className="small" style={{ color: 'var(--ink-3)', fontFamily: 'var(--mono)', wordBreak: 'break-all' }}>
@@ -438,7 +477,7 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                   {scan?.locmodel_dir ? ` · ${t('mod.locmodelDir')}: ${scan.locmodel_dir}` : ''}
                 </span>
                 {!modelsDir && (
-                  <button className="btn amber" onClick={() => onGo('settings')} style={{ fontSize: 11, padding: '3px 8px' }}>
+                  <button className="btn amber sm" onClick={() => onGo('settings')}>
                     {t('set.title')}
                   </button>
                 )}
@@ -471,7 +510,14 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((row) => {
+                  {shownRows.length === 0 && (
+                    <tr>
+                      <td colSpan={8} style={{ textAlign: 'center', padding: 18, color: 'var(--ink-3)' }}>
+                        {t('mod.noMatch')}
+                      </td>
+                    </tr>
+                  )}
+                  {shownRows.map((row) => {
                     const strata = row.strata;
                     const gguf = row.gguf;
                     const local = row.local;
@@ -499,7 +545,7 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                     const progress = job && (active || paused || failed) ? (
                       <div style={{ marginTop: 4 }}>
                         {(active || paused) && job.total_bytes > 0 && (
-                          <div className="small muted" style={{ fontFamily: 'var(--mono)', fontSize: 11 }}>
+                          <div className="small muted mono">
                             {Math.round(pct)}%
                           </div>
                         )}
@@ -516,7 +562,7 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                           <b>{name}</b>
                           {isCurrent && <span className="pill on" style={{ marginLeft: 6 }}>{t('mod.selected')}</span>}
                           {strata && <span className="pill strata" style={{ marginLeft: 6 }}>{t('mod.strataBadge')}</span>}
-                          <span className="pill off" style={{ marginLeft: 6, fontSize: 10 }}>语言类</span>
+                          <span className="pill off" style={{ marginLeft: 6 }}>{t('mod.tabLang')}</span>
                           {(strata?.recommended || gguf?.recommended) && (
                             <span className="pill on" style={{ marginLeft: 6 }}>{t('mod.recommended')}</span>
                           )}
@@ -558,7 +604,7 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                           ) : gguf ? (
                             <div className="rowflex" style={{ flexWrap: 'wrap', gap: 4 }}>
                               {gguf.capabilities.map((c) => (
-                                <span key={c} className="pill off" style={{ fontSize: 10 }}>{c}</span>
+                                <span key={c} className="pill off">{c}</span>
                               ))}
                             </div>
                           ) : (
@@ -587,10 +633,9 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                           <div className="rowflex" style={{ flexWrap: 'wrap', gap: 4 }}>
                             {local ? (
                               <button
-                                className={`btn ${isCurrent ? 'ghost' : 'amber'}`}
+                                className={`btn sm ${isCurrent ? 'ghost' : 'amber'}`}
                                 disabled={localBusy || isCurrent || !local.ready || !local.launchable}
                                 onClick={() => useModel(local)}
-                                style={{ fontSize: 11, padding: '4px 9px' }}
                               >
                                 {localBusy ? t('mod.using') : isCurrent ? t('mod.selected') : t('mod.use')}
                               </button>
@@ -598,36 +643,36 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                               <>
                                 {active && (
                                   <>
-                                    <button className="btn ghost" disabled={busy} onClick={() => pauseDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                    <button className="btn ghost sm" disabled={busy} onClick={() => pauseDl(target)}>
                                       {t('mod.pause')}
                                     </button>
-                                    <button className="btn ghost" disabled={busy} onClick={() => cancelDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                    <button className="btn ghost sm" disabled={busy} onClick={() => cancelDl(target)}>
                                       {t('mod.cancel')}
                                     </button>
                                   </>
                                 )}
                                 {paused && (
                                   <>
-                                    <button className="btn amber" disabled={busy || hasActiveJob} onClick={() => startDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                    <button className="btn amber sm" disabled={busy || hasActiveJob} onClick={() => startDl(target)}>
                                       {t('mod.resume')}
                                     </button>
-                                    <button className="btn ghost" disabled={busy} onClick={() => cancelDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                    <button className="btn ghost sm" disabled={busy} onClick={() => cancelDl(target)}>
                                       {t('mod.cancel')}
                                     </button>
                                   </>
                                 )}
                                 {failed && (
                                   <>
-                                    <button className="btn amber" disabled={busy || blocked} onClick={() => startDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                    <button className="btn amber sm" disabled={busy || blocked} onClick={() => startDl(target)}>
                                       {t('mod.resume')}
                                     </button>
-                                    <button className="btn ghost" disabled={busy} onClick={() => cancelDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                    <button className="btn ghost sm" disabled={busy} onClick={() => cancelDl(target)}>
                                       {t('mod.cancel')}
                                     </button>
                                   </>
                                 )}
                                 {!installedCatalog && !active && !paused && !failed && (
-                                  <button className="btn amber" disabled={busy || blocked} onClick={() => startDl(target)} style={{ fontSize: 11, padding: '4px 9px' }}>
+                                  <button className="btn amber sm" disabled={busy || blocked} onClick={() => startDl(target)}>
                                     {busy ? t('mod.downloading') : t('mod.download')}
                                   </button>
                                 )}
@@ -652,102 +697,108 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
         {modelTab === 'media' && (
         <div className="panel" style={{ gridColumn: 'span 12' }}>
           <div className="ph">
-            <h2>视频/图片类模型</h2>
+            <h2>{t('mod.mediaTitle')}</h2>
             <span className="en">MEDIA MODELS</span>
             <div className="r">
               <span className="small muted">
-                {mediaSnap ? `${mediaSnap.readiness.installed_models}/${mediaSnap.readiness.total_models} 已安装` : '读取中…'}
+                {mediaSnap ? t('mod.mediaReady', { done: mediaSnap.readiness.installed_models, total: mediaSnap.readiness.total_models }) : t('mod.loading')}
               </span>
             </div>
           </div>
           <div className="pb">
             <div className="small muted" style={{ marginBottom: 8 }}>
-              这些模型供“视图”服务使用，下载进度与管理统一在此。
+              {t('mod.mediaDesc')}
+            </div>
+            <div className="search" style={{ marginBottom: 8 }}>
+              <span>⌕</span>
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('mod.search')}
+                aria-label={t('mod.search')}
+              />
             </div>
             {mediaSnap?.model_download?.active && (
               <div style={{ marginBottom: 10 }}>
                 <div style={{ fontSize: 12, marginBottom: 4 }}>
-                  {mediaSnap.model_download.display_name ?? '准备下载'}
+                  {mediaSnap.model_download.display_name ?? t('mod.preparing')}
                   {' · '}
                   {Math.round(((mediaSnap.model_download.downloaded_bytes ?? 0) / Math.max(1, mediaSnap.model_download.total_bytes ?? 1)) * 100)}%
-                  {mediaSnap.model_download.queued ? ` · 队列还有 ${mediaSnap.model_download.queued} 个` : ''}
+                  {mediaSnap.model_download.queued ? t('mod.queueMore', { n: mediaSnap.model_download.queued }) : ''}
                 </div>
-                <div style={{ height: 6, background: '#2a2c2f', borderRadius: 999, overflow: 'hidden' }}>
+                <div style={{ height: 6, background: '#222528', overflow: 'hidden' }}>
                   <div
                     style={{
                       height: '100%',
                       width: `${Math.round(((mediaSnap.model_download.downloaded_bytes ?? 0) / Math.max(1, mediaSnap.model_download.total_bytes ?? 1)) * 100)}%`,
-                      background: '#6fcf97',
-                      transition: 'width 0.3s',
+                      background: 'var(--ok)',
                     }}
                   />
                 </div>
               </div>
             )}
             {mediaSnap?.model_download?.error && (
-              <div style={{ fontSize: 11, color: '#f28b82', marginBottom: 8, wordBreak: 'break-all' }}>{mediaSnap.model_download.error}</div>
+              <div className="small errc" style={{ marginBottom: 8, wordBreak: 'break-all' }}>{mediaSnap.model_download.error}</div>
             )}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
-              {(mediaCatalog?.bundles ?? mediaSnap?.catalog_ready ?? []).map((b: MediaBundleStatus) => (
+              {bundles.map((b: MediaBundleStatus) => (
                 <div
                   key={b.id}
                   style={{
-                    border: `1px solid ${b.ready ? '#2f6f4f' : '#3a3d41'}`,
-                    borderRadius: 8,
+                    border: `1px solid ${b.ready ? '#315A34' : 'var(--line)'}`,
                     padding: 12,
-                    background: b.ready ? '#14231b' : '#111214',
+                    background: b.ready ? '#132113' : '#111214',
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <b style={{ fontSize: 13 }}>{b.display_name}</b>
-                    <span className="pill off" style={{ fontSize: 10 }}>视频图片类</span>
+                    <span className="pill view">{t('mod.tabMedia')}</span>
                     {b.recommended && (
-                      <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 999, background: '#1f3a55', color: '#9ecbff' }}>推荐</span>
+                      <span className="pill on">{t('mod.recommended')}</span>
                     )}
-                    <span style={{ fontSize: 11, color: b.ready ? '#9be7bd' : '#f2c46b' }}>
-                      {b.ready ? '✓ 已安装' : `${b.installed_count}/${b.total_count} 文件`}
+                    <span className={b.ready ? 'small ok' : 'small warnc'}>
+                      {b.ready ? `✓ ${t('mod.installed')}` : t('mod.files', { done: b.installed_count, total: b.total_count })}
                     </span>
                   </div>
-                  <div style={{ fontSize: 12, color: '#9aa0a6', marginTop: 6, lineHeight: 1.5 }}>{b.description}</div>
-                  <div style={{ fontSize: 12, color: '#9aa0a6', marginTop: 6 }}>
-                    总计 {fmtBytes(b.total_bytes)} · 最低显存 {b.min_vram_gb} GB
-                    {!b.ready && ` · 还需下载 ${fmtBytes(b.missing_bytes)}`}
+                  <div style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 6, lineHeight: 1.5 }}>{b.description}</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 6 }}>
+                    {t('mod.total')} {fmtBytes(b.total_bytes)} · {t('mod.minVram')} {b.min_vram_gb} GB
+                    {!b.ready && ` · ${t('mod.missing')} ${fmtBytes(b.missing_bytes)}`}
                   </div>
                   <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
                     {!b.ready && (
                       <button
                         className="btn amber"
-                        style={{ padding: '7px 14px', fontSize: 12, fontWeight: 600 }}
                         disabled={!!mediaBusyId || !!mediaSnap?.model_download?.active}
                         onClick={() => startMediaBundle(b.id)}
                       >
-                        {b.installed_count > 0 ? '下载缺失文件' : '一键下载套餐'}
+                        {b.installed_count > 0 ? t('mod.downloadMissing') : t('mod.downloadBundle')}
                       </button>
                     )}
-                    {b.ready && <span style={{ fontSize: 12, color: '#9be7bd' }}>可用于服务</span>}
+                    {b.ready && <span style={{ fontSize: 12, color: 'var(--ok)' }}>{t('mod.usable')}</span>}
                   </div>
                 </div>
               ))}
             </div>
-            {mediaCatalog && mediaCatalog.models.length > 0 && (
+            {mediaModels.length > 0 && (
               <div style={{ marginTop: 14 }}>
-                <b style={{ fontSize: 12, color: '#9aa0a6' }}>模型文件清单</b>
+                <b style={{ fontSize: 12, color: 'var(--ink-2)' }}>{t('mod.fileList')}</b>
                 <div style={{ marginTop: 6, fontSize: 12 }}>
-                  {mediaCatalog.models.map((m: MediaModelView) => (
-                    <div key={m.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0', borderTop: '1px solid #24262a' }}>
-                      <span style={{ width: 18, color: m.installed ? '#6fcf97' : '#6b7075' }}>{m.installed ? '✓' : '·'}</span>
+                  {mediaModels.map((m: MediaModelView) => (
+                    <div key={m.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0', borderTop: '1px solid var(--line-soft)' }}>
+                      <span style={{ width: 18, color: m.installed ? 'var(--ok)' : 'var(--ink-3)' }}>{m.installed ? '✓' : '·'}</span>
                       <span style={{ flex: 1, wordBreak: 'break-all' }}>{m.display_name}</span>
-                      <span className="pill off" style={{ fontSize: 10 }}>视频图片类</span>
-                      <span style={{ color: '#6b7075' }}>{m.subdir}/{m.filename}</span>
-                      <span style={{ color: '#9aa0a6', whiteSpace: 'nowrap' }}>{fmtBytes(m.size_bytes)}</span>
+                      <span className="pill view">{t('mod.tabMedia')}</span>
+                      <span style={{ color: 'var(--ink-3)' }}>{m.subdir}/{m.filename}</span>
+                      <span style={{ color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>{fmtBytes(m.size_bytes)}</span>
                       {!m.installed && (
                         <button
-                          className="btn amber"
-                          style={{ padding: '4px 10px', fontSize: 11, fontWeight: 600 }}
+                          className="btn amber sm"
                           disabled={!!mediaBusyId || !!mediaSnap?.model_download?.active}
                           onClick={() => startMediaModel(m.id)}
                         >
-                          一键下载
+                          {t('mod.downloadOne')}
                         </button>
                       )}
                     </div>
@@ -760,6 +811,27 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
         )}
       </div>
       </div>
+      {confirm && (
+        <ConfirmDialog
+          lang={lang}
+          title={confirm.kind === 'cancel'
+            ? t('dlg.cancelDownload.title', { name: (confirm.target as DownloadTarget).display_name })
+            : t('dlg.switchModel.title', { model: (confirm.target as LocalModel).name })}
+          body={confirm.kind === 'cancel'
+            ? t('dlg.cancelDownload.body')
+            : t('dlg.switchModel.body', { n: snapshot.live?.active_streams ?? 0 })}
+          onClose={() => setConfirm(null)}
+          actions={confirm.kind === 'cancel'
+            ? [
+                { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setConfirm(null) },
+                { label: t('dlg.cancelDownload.keep'), kind: 'amber', onClick: () => { const m = confirm.target as DownloadTarget; setConfirm(null); cancelDlNow(m); } },
+              ]
+            : [
+                { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setConfirm(null) },
+                { label: t('dlg.switchModel.confirm'), kind: 'amber', onClick: () => { const m = confirm.target as LocalModel; setConfirm(null); useModelNow(m); } },
+              ]}
+        />
+      )}
     </section>
   );
 }

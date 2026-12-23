@@ -171,7 +171,11 @@ fn main() {
         .on_window_event(move |window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                quit_with_service(window.app_handle().clone(), rt_window.clone());
+                if rt_window.config().close_behavior == "tray" {
+                    let _ = window.hide();
+                } else {
+                    quit_with_service(window.app_handle().clone(), rt_window.clone());
+                }
             }
         })
         .build(tauri::generate_context!())

@@ -1,5 +1,5 @@
 use crate::config::AppConfig;
-use crate::downloads::DownloadManager;
+use crate::downloads::{DownloadManager, DownloadState};
 use crate::engines::{self, EngineKind, EngineProvider};
 use crate::gateway::{router as gateway_router, AuthSettings, GatewayState};
 use crate::gpu::{GpuArbiter, GpuOwner, GpuView, LeaseResult};
@@ -17,6 +17,7 @@ use crate::telemetry::{
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -57,6 +58,149 @@ pub struct ResourcesView {
     pub memory_total_gb: Option<f64>,
     pub context_tokens: Option<u32>,
     pub context_max: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StorageModel {
+    pub id: String,
+    pub name: String,
+    pub format: String,
+    pub quant: Option<String>,
+    pub size_bytes: u64,
+    pub path: String,
+    pub last_used: Option<i64>,
+    pub current: bool,
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StorageInfo {
+    pub models_dir: Option<String>,
+    pub data_dir: String,
+    pub logs_dir: String,
+    pub models_bytes: u64,
+    pub logs_bytes: u64,
+    pub data_bytes: u64,
+    pub disk_free_bytes: Option<u64>,
+    pub disk_total_bytes: Option<u64>,
+    pub models: Vec<StorageModel>,
+    pub cleanable_files: usize,
+    pub cleanable_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StorageCleanResult {
+    pub removed_files: usize,
+    pub freed_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeBackup {
+    pub version: String,
+    pub target_path: String,
+    pub saved_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RuntimeInfo {
+    pub available: bool,
+    pub version: Option<String>,
+    pub detail: Option<String>,
+    pub previous_version: Option<String>,
+    pub previous_saved_at: Option<i64>,
+    pub can_rollback: bool,
+}
+
+fn dir_size_any(path: &Path) -> u64 {
+    let mut total = 0;
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_dir() {
+            total += dir_size_any(&entry.path());
+        } else if ft.is_file() {
+            total += entry.metadata().map(|m| m.len()).unwrap_or(0);
+        }
+    }
+    total
+}
+
+fn disk_space(path: &Path) -> (Option<u64>, Option<u64>) {
+    #[cfg(unix)]
+    {
+        let out = std::process::Command::new("df")
+            .args(["-Pk", &path.to_string_lossy()])
+            .output();
+        if let Ok(out) = out {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if let Some(line) = text.lines().last() {
+                    let cols: Vec<&str> = line.split_whitespace().collect();
+                    if cols.len() >= 4 {
+                        let total = cols[1].parse::<u64>().ok().map(|k| k.saturating_mul(1024));
+                        let avail = cols[3].parse::<u64>().ok().map(|k| k.saturating_mul(1024));
+                        if total.is_some() {
+                            return (avail, total);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _ = path;
+    (None, None)
+}
+
+fn walk_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > 8 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        match entry.file_type() {
+            Ok(ft) if ft.is_dir() => walk_files(&p, depth + 1, out),
+            Ok(ft) if ft.is_file() => out.push(p),
+            _ => {}
+        }
+    }
+}
+
+fn open_folder(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(windows)]
+    let mut cmd = std::process::Command::new("explorer");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        return Err("当前系统不支持打开目录".into());
+    }
+    #[cfg(any(unix, windows))]
+    {
+        cmd.arg(path);
+        crate::process::std_no_window(&mut cmd);
+        cmd.spawn()
+            .map(|_| ())
+            .map_err(|e| format!("无法打开目录：{e}"))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteHostView {
+    pub id: String,
+    pub name: String,
+    pub root_url: String,
+    pub has_key: bool,
+    pub active: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -308,6 +452,9 @@ impl AppRuntime {
         if !paths.config_path.exists() {
             let _ = runtime.persist_config(&runtime.config.read().unwrap().clone());
         }
+        let boot_cfg = runtime.config();
+        crate::telemetry::set_retention_days(boot_cfg.log_retention_days);
+        runtime.downloads.configure(&boot_cfg.download_proxy, boot_cfg.download_concurrency);
         runtime.logs.log("INFO", "app", "APP_START", format!("version={}", crate::APP_VERSION));
         Ok(runtime)
     }
@@ -406,6 +553,7 @@ impl AppRuntime {
             None
         };
         let remote = self.remote.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let public_enabled = cfg.public_enabled && remote.mode.as_deref() == Some("public");
         let remote_base_url = if remote.state == "on" {
             self.remote_url.read().unwrap_or_else(|e| e.into_inner()).clone()
         } else {
@@ -446,7 +594,7 @@ impl AppRuntime {
             api_key_preview: secrets.api_key.as_deref().map(mask_key),
             autostart_app: cfg.autostart_app,
             autostart_service: cfg.autostart_service,
-            public_enabled: false,
+            public_enabled,
             live,
             resources,
             recent_requests: self.telemetry.recent_requests(12).unwrap_or_default(),
@@ -573,17 +721,38 @@ impl AppRuntime {
                     format!("addr={} url={}", addr, url),
                 );
                 let detail = format!("直连 · {}:{}", ip, cfg.remote_ingress_port);
-                (
-                    Some(tx),
-                    RemoteView {
-                        enabled: true,
-                        state: "on".into(),
-                        mode: Some("direct".into()),
-                        detail: Some(detail),
-                        fallback_reason: None,
-                    },
-                    Some(url),
-                )
+                let mut view = RemoteView {
+                    enabled: true,
+                    state: "on".into(),
+                    mode: Some("direct".into()),
+                    detail: Some(detail),
+                    fallback_reason: None,
+                };
+                let mut url = Some(url);
+                if cfg.public_enabled {
+                    match status.dns_name.as_deref() {
+                        Some(dns) => {
+                            let ts = TailscaleProvider::new(cfg.tailscale_bin.clone());
+                            match ts.funnel_on(cfg.serve_port, &ip.to_string(), cfg.remote_ingress_port).await {
+                                Ok(()) => {
+                                    let public_url = format!("https://{}:{}/v1", dns, cfg.serve_port);
+                                    view.mode = Some("public".into());
+                                    view.detail = Some(format!("公网 · Tailscale Funnel (HTTPS {})", cfg.serve_port));
+                                    self.logs.log("INFO", "tailscale", "TS_FUNNEL_ON", format!("url={public_url}"));
+                                    url = Some(public_url);
+                                }
+                                Err(e) => {
+                                    self.logs.log("WARN", "tailscale", "TS_FUNNEL_FAILED", e.clone());
+                                    view.fallback_reason = Some(e);
+                                }
+                            }
+                        }
+                        None => {
+                            view.fallback_reason = Some("Tailscale 未返回 MagicDNS 名称".into());
+                        }
+                    }
+                }
+                (Some(tx), view, url)
             }
             Err(e) => {
                 let detail = format!("无法监听 Tailscale 直连地址 {addr}：{e}");
@@ -942,10 +1111,20 @@ impl AppRuntime {
         }
         self.logs.log("INFO", "app", "SERVICE_STOPPING", format!("run={}", running.run_id));
         let remote_view = self.remote.read().unwrap_or_else(|e| e.into_inner()).clone();
-        if remote_view.state == "on" && remote_view.mode.as_deref() != Some("direct") {
+        if remote_view.state == "on" {
             let ts = TailscaleProvider::new(cfg.tailscale_bin.clone());
-            if let Err(e) = ts.serve_off(cfg.serve_port).await {
-                self.logs.log("WARN", "tailscale", "TS_SERVE_OFF_FAILED", e);
+            match remote_view.mode.as_deref() {
+                Some("public") => {
+                    if let Err(e) = ts.funnel_off(cfg.serve_port).await {
+                        self.logs.log("WARN", "tailscale", "TS_FUNNEL_OFF_FAILED", e);
+                    }
+                }
+                Some("direct") | None => {}
+                _ => {
+                    if let Err(e) = ts.serve_off(cfg.serve_port).await {
+                        self.logs.log("WARN", "tailscale", "TS_SERVE_OFF_FAILED", e);
+                    }
+                }
             }
         }
         if let Some(tx) = running.health_shutdown {
@@ -1039,9 +1218,19 @@ impl AppRuntime {
             *self.config.write().unwrap_or_else(|e| e.into_inner()) = cfg;
         } else {
             let remote_view = self.remote.read().unwrap_or_else(|e| e.into_inner()).clone();
-            if remote_view.state == "on" && remote_view.mode.as_deref() != Some("direct") {
-                if let Err(e) = ts.serve_off(cfg.serve_port).await {
-                    self.logs.log("WARN", "tailscale", "TS_SERVE_OFF_FAILED", e);
+            if remote_view.state == "on" {
+                match remote_view.mode.as_deref() {
+                    Some("public") => {
+                        if let Err(e) = ts.funnel_off(cfg.serve_port).await {
+                            self.logs.log("WARN", "tailscale", "TS_FUNNEL_OFF_FAILED", e);
+                        }
+                    }
+                    Some("direct") | None => {}
+                    _ => {
+                        if let Err(e) = ts.serve_off(cfg.serve_port).await {
+                            self.logs.log("WARN", "tailscale", "TS_SERVE_OFF_FAILED", e);
+                        }
+                    }
                 }
             }
             if let Some(running) = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
@@ -1052,9 +1241,582 @@ impl AppRuntime {
             *self.remote_url.write().unwrap_or_else(|e| e.into_inner()) = None;
             *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView::idle(false);
             cfg.remote_enabled = false;
+            cfg.public_enabled = false;
             self.persist_config(&cfg)?;
             self.logs.log("INFO", "tailscale", "TS_REMOTE_OFF", "remote access disabled");
             *self.config.write().unwrap_or_else(|e| e.into_inner()) = cfg;
+        }
+        Ok(self.snapshot())
+    }
+
+    pub async fn set_public_enabled(&self, enabled: bool, enable_api_key: bool) -> Result<Snapshot, String> {
+        let _guard = self.op_lock.lock().await;
+        if enabled {
+            let cfg = self.config();
+            if !cfg.remote_enabled {
+                return Err("请先开启仅 tailnet 的远程访问".into());
+            }
+            if enable_api_key && !cfg.api_key_required {
+                self.set_api_key(true)?;
+            }
+            let cfg = self.config();
+            let running = {
+                let r = self.remote.read().unwrap_or_else(|e| e.into_inner());
+                r.enabled && r.state == "on"
+            };
+            if running {
+                let ts = TailscaleProvider::new(cfg.tailscale_bin.clone());
+                let status = ts.status().await;
+                if !status.ready() {
+                    return Err(status.detail.unwrap_or_else(|| "Tailscale 未运行或未登录".into()));
+                }
+                let Some(ip) = status.ipv4.clone() else {
+                    return Err("Tailscale 未分配私网 IPv4 地址".into());
+                };
+                let Some(dns) = status.dns_name.clone() else {
+                    return Err("Tailscale 未返回 MagicDNS 名称".into());
+                };
+                if let Err(e) = ts.funnel_on(cfg.serve_port, &ip, cfg.remote_ingress_port).await {
+                    self.logs.log("WARN", "tailscale", "TS_FUNNEL_FAILED", e.clone());
+                    return Err(e);
+                }
+                let mut next = cfg.clone();
+                next.public_enabled = true;
+                self.persist_config(&next)?;
+                let serve_port = next.serve_port;
+                *self.config.write().unwrap_or_else(|e| e.into_inner()) = next;
+                let public_url = format!("https://{}:{}/v1", dns, serve_port);
+                *self.remote_url.write().unwrap_or_else(|e| e.into_inner()) = Some(public_url.clone());
+                *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView {
+                    enabled: true,
+                    state: "on".into(),
+                    mode: Some("public".into()),
+                    detail: Some(format!("公网 · Tailscale Funnel (HTTPS {})", serve_port)),
+                    fallback_reason: None,
+                };
+                self.logs.log("INFO", "tailscale", "TS_FUNNEL_ON", format!("url={public_url}"));
+            } else {
+                let mut next = cfg.clone();
+                next.public_enabled = true;
+                self.persist_config(&next)?;
+                *self.config.write().unwrap_or_else(|e| e.into_inner()) = next;
+            }
+        } else {
+            let mut cfg = self.config();
+            let mode = self.remote.read().unwrap_or_else(|e| e.into_inner()).mode.clone();
+            let ts = TailscaleProvider::new(cfg.tailscale_bin.clone());
+            if mode.as_deref() == Some("public") {
+                if let Err(e) = ts.funnel_off(cfg.serve_port).await {
+                    self.logs.log("WARN", "tailscale", "TS_FUNNEL_OFF_FAILED", e);
+                }
+                let status = ts.status().await;
+                match status.ipv4.clone() {
+                    Some(ip) if status.ready() => {
+                        let direct = format!("http://{}:{}/v1", ip, cfg.remote_ingress_port);
+                        *self.remote_url.write().unwrap_or_else(|e| e.into_inner()) = Some(direct);
+                        *self.remote.write().unwrap_or_else(|e| e.into_inner()) = RemoteView {
+                            enabled: true,
+                            state: "on".into(),
+                            mode: Some("direct".into()),
+                            detail: Some(format!("直连 · {}:{}", ip, cfg.remote_ingress_port)),
+                            fallback_reason: None,
+                        };
+                    }
+                    _ => {
+                        *self.remote_url.write().unwrap_or_else(|e| e.into_inner()) = None;
+                        self.reset_remote_idle(true);
+                    }
+                }
+            }
+            cfg.public_enabled = false;
+            self.persist_config(&cfg)?;
+            *self.config.write().unwrap_or_else(|e| e.into_inner()) = cfg;
+            self.logs.log("INFO", "tailscale", "TS_FUNNEL_OFF", "public access disabled");
+        }
+        Ok(self.snapshot())
+    }
+
+    pub fn list_remote_hosts(&self) -> Vec<RemoteHostView> {
+        let cfg = self.config();
+        let secrets = self.secrets.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        cfg.remote_hosts
+            .iter()
+            .map(|h| RemoteHostView {
+                id: h.id.clone(),
+                name: h.name.clone(),
+                root_url: h.root_url.clone(),
+                has_key: secrets.remote_keys.get(&h.id).is_some_and(|k| !k.is_empty()),
+                active: cfg.active_remote_id == h.id,
+            })
+            .collect()
+    }
+
+    pub fn save_remote_host(
+        &self,
+        id: Option<&str>,
+        name: &str,
+        root_url: &str,
+        api_key: Option<&str>,
+        clear_key: bool,
+    ) -> Result<Vec<RemoteHostView>, String> {
+        let root = root_url.trim().trim_end_matches('/').to_string();
+        let some_host = root
+            .strip_prefix("https://")
+            .or_else(|| root.strip_prefix("http://"))
+            .unwrap_or("");
+        if some_host.is_empty() || some_host.contains(char::is_whitespace) {
+            return Err("地址格式错误：请填写 http:// 或 https:// 开头的根地址".into());
+        }
+        let mut cfg = self.config();
+        let mut secrets = self.secrets.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let target_id = match id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(existing) => {
+                if !cfg.remote_hosts.iter().any(|h| h.id == existing) {
+                    return Err("远程主机不存在".into());
+                }
+                existing.to_string()
+            }
+            None => {
+                let mut new_id = String::new();
+                while new_id.is_empty()
+                    || cfg.remote_hosts.iter().any(|h| h.id == new_id)
+                    || secrets.remote_keys.contains_key(&new_id)
+                {
+                    new_id = new_run_id();
+                }
+                new_id
+            }
+        };
+        let display_name = if name.trim().is_empty() {
+            root.clone()
+        } else {
+            name.trim().to_string()
+        };
+        let host = crate::config::RemoteHost {
+            id: target_id.clone(),
+            name: display_name,
+            root_url: root,
+        };
+        if let Some(existing) = cfg.remote_hosts.iter_mut().find(|h| h.id == target_id) {
+            *existing = host;
+        } else {
+            cfg.remote_hosts.push(host);
+        }
+        if clear_key {
+            secrets.remote_keys.remove(&target_id);
+        }
+        if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+            secrets.remote_keys.insert(target_id.clone(), key.to_string());
+        }
+        self.secret_file.save(&secrets)?;
+        *self.secrets.lock().unwrap_or_else(|e| e.into_inner()) = secrets;
+        let cfg = cfg.sanitize();
+        self.persist_config(&cfg)?;
+        *self.config.write().unwrap_or_else(|e| e.into_inner()) = cfg;
+        self.logs.log("INFO", "remote", "REMOTE_HOST_SAVED", format!("id={target_id}"));
+        Ok(self.list_remote_hosts())
+    }
+
+    pub fn delete_remote_host(&self, id: &str) -> Result<Vec<RemoteHostView>, String> {
+        let mut cfg = self.config();
+        let before = cfg.remote_hosts.len();
+        cfg.remote_hosts.retain(|h| h.id != id);
+        if cfg.remote_hosts.len() == before {
+            return Err("远程主机不存在".into());
+        }
+        if cfg.active_remote_id == id {
+            cfg.active_remote_id.clear();
+        }
+        let mut secrets = self.secrets.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        secrets.remote_keys.remove(id);
+        self.secret_file.save(&secrets)?;
+        *self.secrets.lock().unwrap_or_else(|e| e.into_inner()) = secrets;
+        self.persist_config(&cfg)?;
+        *self.config.write().unwrap_or_else(|e| e.into_inner()) = cfg;
+        self.logs.log("INFO", "remote", "REMOTE_HOST_REMOVED", format!("id={id}"));
+        Ok(self.list_remote_hosts())
+    }
+
+    pub fn set_active_remote(&self, id: &str) -> Result<Vec<RemoteHostView>, String> {
+        let mut cfg = self.config();
+        let id = id.trim();
+        if !id.is_empty() && !cfg.remote_hosts.iter().any(|h| h.id == id) {
+            return Err("远程主机不存在".into());
+        }
+        cfg.active_remote_id = id.to_string();
+        self.persist_config(&cfg)?;
+        *self.config.write().unwrap_or_else(|e| e.into_inner()) = cfg;
+        Ok(self.list_remote_hosts())
+    }
+
+    pub async fn test_remote_host(&self, id: &str) -> Result<serde_json::Value, String> {
+        let cfg = self.config();
+        let Some(host) = cfg.remote_hosts.iter().find(|h| h.id == id) else {
+            return Err("远程主机不存在".into());
+        };
+        let root = host.root_url.trim_end_matches('/').to_string();
+        let key = self.secrets.lock().unwrap_or_else(|e| e.into_inner()).remote_keys.get(id).cloned();
+        let url = format!("{root}/v1/models");
+        let mut req = self.http.get(&url).timeout(Duration::from_secs(6));
+        if let Some(key) = key.as_deref().filter(|k| !k.is_empty()) {
+            req = req.bearer_auth(key);
+        }
+        let failed = |category: &str, status: Option<u16>, detail: String| -> serde_json::Value {
+            serde_json::json!({
+                "ok": false,
+                "status": status,
+                "category": category,
+                "detail": detail,
+                "models": { "ok": false, "status": status, "error": detail },
+                "gen": { "ok": false, "status": null, "ttft_ms": null, "error": "skipped" }
+            })
+        };
+        let resp = match req.send().await {
+            Ok(resp) => resp,
+            Err(e) => {
+                let timeout = e.is_timeout();
+                let detail = if timeout {
+                    "连接超时：主机可能未开机或不在同一 tailnet".to_string()
+                } else {
+                    format!("无法连接：{e}")
+                };
+                return Ok(failed(if timeout { "timeout" } else { "unreachable" }, None, detail));
+            }
+        };
+        let status = resp.status();
+        if !status.is_success() {
+            if status.as_u16() == 401 || status.as_u16() == 403 {
+                return Ok(failed("unauthorized", Some(status.as_u16()), "主机启用了 API Key 或密钥错误".into()));
+            }
+            return Ok(failed("entry", Some(status.as_u16()), format!("推理入口返回 HTTP {}", status.as_u16())));
+        }
+        let models_text = resp.text().await.unwrap_or_default();
+        let models_json: serde_json::Value = serde_json::from_str(&models_text).unwrap_or_default();
+        let model = models_json
+            .pointer("/data/0/id")
+            .and_then(|v| v.as_str())
+            .map(String::from);
+        let Some(model) = model else {
+            return Ok(serde_json::json!({
+                "ok": true,
+                "status": status.as_u16(),
+                "category": "ok",
+                "detail": null,
+                "models": { "ok": true, "status": status.as_u16(), "error": null },
+                "gen": { "ok": true, "status": null, "ttft_ms": null, "error": null }
+            }));
+        };
+        let gen_url = format!("{root}/v1/chat/completions");
+        let body = serde_json::json!({
+            "model": model,
+            "messages": [{ "role": "user", "content": "Reply with OK only." }],
+            "max_tokens": 4,
+            "stream": false
+        });
+        let mut gen = self
+            .http
+            .post(&gen_url)
+            .timeout(Duration::from_secs(30))
+            .header("content-type", "application/json")
+            .body(body.to_string());
+        if let Some(key) = key.as_deref().filter(|k| !k.is_empty()) {
+            gen = gen.bearer_auth(key);
+        }
+        let started = std::time::Instant::now();
+        match gen.send().await {
+            Ok(r) => {
+                let gs = r.status();
+                let ok = gs.is_success();
+                let detail = if ok { None } else { Some(format!("最小生成返回 HTTP {}", gs.as_u16())) };
+                Ok(serde_json::json!({
+                    "ok": ok,
+                    "status": gs.as_u16(),
+                    "category": if ok { "ok" } else { "entry" },
+                    "detail": detail,
+                    "models": { "ok": true, "status": status.as_u16(), "error": null },
+                    "gen": { "ok": ok, "status": gs.as_u16(), "ttft_ms": if ok { Some(started.elapsed().as_millis() as u64) } else { None }, "error": if ok { None } else { detail } }
+                }))
+            }
+            Err(e) => {
+                let timeout = e.is_timeout();
+                let detail = if timeout { "最小生成超时".to_string() } else { format!("最小生成失败：{e}") };
+                Ok(serde_json::json!({
+                    "ok": false,
+                    "status": null,
+                    "category": if timeout { "timeout" } else { "entry" },
+                    "detail": detail,
+                    "models": { "ok": true, "status": status.as_u16(), "error": null },
+                    "gen": { "ok": false, "status": null, "ttft_ms": null, "error": detail }
+                }))
+            }
+        }
+    }
+
+    pub fn clear_logs(&self) {
+        self.logs.clear();
+        let _ = self.telemetry.clear();
+    }
+
+    fn stale_partial_files(&self) -> Vec<PathBuf> {
+        let cfg = self.config();
+        let mut keep: HashSet<PathBuf> = HashSet::new();
+        for job in self.downloads.jobs() {
+            if job.state.is_active() || matches!(job.state, DownloadState::Paused) {
+                keep.insert(PathBuf::from(format!("{}.part", job.dest_path)));
+            }
+        }
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if let Some(dir) = self.effective_models_dir() {
+            roots.push(dir);
+        }
+        if !cfg.media_models_dir.trim().is_empty() {
+            roots.push(PathBuf::from(cfg.media_models_dir.trim()));
+        }
+        let mut files = Vec::new();
+        for root in roots {
+            let mut all = Vec::new();
+            walk_files(&root, 0, &mut all);
+            for f in all {
+                let is_part = f
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.ends_with(".part"))
+                    .unwrap_or(false);
+                if is_part && !keep.contains(&f) {
+                    files.push(f);
+                }
+            }
+        }
+        files
+    }
+
+    pub fn storage_info(&self) -> StorageInfo {
+        let scan = self.list_models();
+        let mut models = Vec::new();
+        let mut models_bytes = 0u64;
+        for m in &scan.models {
+            models_bytes += m.size_bytes;
+            models.push(StorageModel {
+                id: m.id.clone(),
+                name: m.name.clone(),
+                format: m.format.clone(),
+                quant: m.quant.clone(),
+                size_bytes: m.size_bytes,
+                path: m.path.clone(),
+                last_used: m.modified_at,
+                current: scan.selected_id.as_deref() == Some(m.id.as_str()),
+                ready: m.ready,
+            });
+        }
+        let logs_bytes = dir_size_any(&self.paths.logs_dir);
+        let data_bytes = dir_size_any(&self.paths.data_dir);
+        let models_dir = self.effective_models_dir();
+        let disk_base = models_dir
+            .clone()
+            .unwrap_or_else(|| self.paths.data_dir.clone());
+        let (disk_free_bytes, disk_total_bytes) = disk_space(&disk_base);
+        let partials = self.stale_partial_files();
+        let cleanable_bytes = partials
+            .iter()
+            .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+            .sum();
+        StorageInfo {
+            models_dir: models_dir.map(|p| p.to_string_lossy().to_string()),
+            data_dir: self.paths.data_dir.to_string_lossy().to_string(),
+            logs_dir: self.paths.logs_dir.to_string_lossy().to_string(),
+            models_bytes,
+            logs_bytes,
+            data_bytes,
+            disk_free_bytes,
+            disk_total_bytes,
+            models,
+            cleanable_files: partials.len(),
+            cleanable_bytes,
+        }
+    }
+
+    pub fn clean_storage(&self) -> Result<StorageCleanResult, String> {
+        let files = self.stale_partial_files();
+        let mut removed_files = 0;
+        let mut freed_bytes = 0;
+        for f in files {
+            let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+            if std::fs::remove_file(&f).is_ok() {
+                removed_files += 1;
+                freed_bytes += size;
+            }
+        }
+        self.logs.log(
+            "INFO",
+            "storage",
+            "STORAGE_CLEANED",
+            format!("files={removed_files} freed={freed_bytes}"),
+        );
+        Ok(StorageCleanResult {
+            removed_files,
+            freed_bytes,
+        })
+    }
+
+    pub fn open_storage_path(&self, target: &str) -> Result<(), String> {
+        let path = match target {
+            "logs" => self.paths.logs_dir.clone(),
+            "data" => self.paths.data_dir.clone(),
+            _ => self
+                .effective_models_dir()
+                .ok_or_else(|| "尚未设置模型目录".to_string())?,
+        };
+        if !path.exists() {
+            std::fs::create_dir_all(&path).map_err(|e| format!("无法创建目录：{e}"))?;
+        }
+        open_folder(&path)
+    }
+
+    fn runtime_dir(&self) -> PathBuf {
+        self.paths.data_dir.join("runtime")
+    }
+
+    fn runtime_backup_file(&self) -> PathBuf {
+        self.runtime_dir().join("strata-previous.bin")
+    }
+
+    fn runtime_backup_meta(&self) -> PathBuf {
+        self.runtime_dir().join("strata-previous.json")
+    }
+
+    fn load_runtime_backup(&self) -> Option<RuntimeBackup> {
+        let bytes = std::fs::read(self.runtime_backup_meta()).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub fn backup_strata_for_update(&self) -> Option<RuntimeBackup> {
+        let cfg = self.config();
+        let resolved = strata::resolve_bin(&cfg.strata_bin);
+        let target = std::fs::canonicalize(&resolved).unwrap_or_else(|_| PathBuf::from(&resolved));
+        let meta = std::fs::metadata(&target).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let version = {
+            let mut cmd = strata::std_command(&target.to_string_lossy());
+            cmd.arg("--version");
+            crate::process::std_no_window(&mut cmd);
+            cmd.output().ok().and_then(|o| {
+                if !o.status.success() {
+                    return None;
+                }
+                let text = crate::process::decode_output(&o.stdout);
+                crate::install::extract_version(&text).or_else(|| {
+                    let trimmed = text.trim();
+                    if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed.lines().next().unwrap_or(trimmed).to_string())
+                    }
+                })
+            })
+        };
+        let Some(version) = version else {
+            return None;
+        };
+        let dir = self.runtime_dir();
+        if std::fs::create_dir_all(&dir).is_err() {
+            return None;
+        }
+        let backup_path = self.runtime_backup_file();
+        if std::fs::copy(&target, &backup_path).is_err() {
+            return None;
+        }
+        let record = RuntimeBackup {
+            version: version.clone(),
+            target_path: target.to_string_lossy().to_string(),
+            saved_at: Utc::now().timestamp(),
+        };
+        let json = serde_json::to_vec_pretty(&record).ok()?;
+        if std::fs::write(self.runtime_backup_meta(), json).is_err() {
+            return None;
+        }
+        self.logs.log(
+            "INFO",
+            "runtime",
+            "RUNTIME_BACKUP",
+            format!("version={version} target={}", record.target_path),
+        );
+        Some(record)
+    }
+
+    pub async fn runtime_info(&self) -> RuntimeInfo {
+        let cfg = self.config();
+        let probe = StrataProvider::new(cfg.strata_bin.clone(), Vec::new()).probe().await;
+        let prev = self.load_runtime_backup();
+        let file_ok = self.runtime_backup_file().is_file();
+        let current = if probe.available { probe.version.clone() } else { None };
+        let can_rollback = file_ok
+            && prev
+                .as_ref()
+                .map(|p| {
+                    current
+                        .as_deref()
+                        .map(|c| !c.contains(p.version.as_str()))
+                        .unwrap_or(true)
+                })
+                .unwrap_or(false);
+        RuntimeInfo {
+            available: probe.available,
+            version: probe.version,
+            detail: probe.detail,
+            previous_version: prev.as_ref().map(|p| p.version.clone()),
+            previous_saved_at: prev.as_ref().map(|p| p.saved_at),
+            can_rollback,
+        }
+    }
+
+    pub async fn rollback_strata(&self) -> Result<Snapshot, String> {
+        let backup = self
+            .load_runtime_backup()
+            .ok_or_else(|| "没有可回滚的上一版本".to_string())?;
+        let backup_file = self.runtime_backup_file();
+        if !backup_file.is_file() {
+            return Err("上一版本备份文件不存在".into());
+        }
+        let target = PathBuf::from(&backup.target_path);
+        let was_running = self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        if was_running {
+            let _ = self.stop_service().await;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("无法准备目标目录：{e}"))?;
+        }
+        let mut tmp_name = target
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
+        tmp_name.push(".rollback.tmp");
+        let tmp = target.with_file_name(tmp_name);
+        std::fs::copy(&backup_file, &tmp).map_err(|e| format!("无法写入回滚文件：{e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+        }
+        if target.exists() {
+            let _ = std::fs::remove_file(&target);
+        }
+        std::fs::rename(&tmp, &target).map_err(|e| format!("无法替换 Strata 可执行文件：{e}"))?;
+        let probe = self.strata_probe().await;
+        if !probe.available {
+            let msg = probe.detail.unwrap_or_else(|| "回滚后无法运行 Strata".into());
+            self.logs.log("ERROR", "runtime", "RUNTIME_ROLLBACK_FAILED", msg.clone());
+            return Err(format!("回滚已写入，但 Strata 无法运行：{msg}"));
+        }
+        self.logs.log(
+            "INFO",
+            "runtime",
+            "RUNTIME_ROLLBACK",
+            format!("version={}", backup.version),
+        );
+        if was_running {
+            let _ = self.start_service().await;
         }
         Ok(self.snapshot())
     }
@@ -1100,6 +1862,8 @@ impl AppRuntime {
         let old = self.config();
         let next = next.sanitize();
         self.persist_config(&next)?;
+        crate::telemetry::set_retention_days(next.log_retention_days);
+        self.downloads.configure(&next.download_proxy, next.download_concurrency);
         *self.config.write().unwrap_or_else(|e| e.into_inner()) = next.clone();
         if old.remote_enabled != next.remote_enabled {
             let running = self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some();

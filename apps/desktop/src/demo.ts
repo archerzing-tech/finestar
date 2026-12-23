@@ -123,10 +123,13 @@ export function demoStats(range: string): StatsTotals {
       return { hour: h, local, tailnet: total - local, public: 0 };
     });
   } else if (range === '30d') {
+    const now = Date.now();
     hourly = Array.from({ length: 30 }, (_, i) => {
+      const d = new Date(now - (29 - i) * 86400_000);
+      const hour = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       const total = 1000 + Math.round(250 * Math.sin(i / 3) + 150 * Math.cos(i / 5)) + i * 8;
       const local = Math.round(total * 0.62);
-      return { hour: `11-${String(17 + i).padStart(2, '0')}`, local, tailnet: total - local, public: 0 };
+      return { hour, local, tailnet: total - local, public: 0 };
     });
   } else {
     const scale = range === '24h' ? 1.08 : 1;

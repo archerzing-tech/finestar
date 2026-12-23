@@ -58,11 +58,18 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/service/stop", post(stop))
         .route("/api/lan/firewall/fix", post(fix_lan_firewall))
         .route("/api/remote", post(remote))
+        .route("/api/public", post(public_access))
+        .route("/api/remote-hosts", get(remote_hosts))
+        .route("/api/remote-hosts/save", post(remote_host_save))
+        .route("/api/remote-hosts/delete", post(remote_host_delete))
+        .route("/api/remote-hosts/active", post(remote_host_active))
+        .route("/api/remote-hosts/test", post(remote_host_test))
         .route("/api/apikey", post(apikey))
         .route("/api/autostart", get(get_autostart).post(set_autostart))
         .route("/api/config", get(get_config).put(set_config))
         .route("/api/stats", get(stats))
         .route("/api/logs", get(logs))
+        .route("/api/logs/clear", post(clear_logs))
         .route("/api/requests", get(requests))
         .route("/api/tailscale", get(tailscale))
         .route("/api/tailscale/start", post(start_tailscale))
@@ -78,6 +85,11 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/install/pause", post(install_pause))
         .route("/api/install/resume", post(install_resume))
         .route("/api/strata", get(strata))
+        .route("/api/runtime", get(runtime_info))
+        .route("/api/runtime/rollback", post(runtime_rollback))
+        .route("/api/storage", get(storage))
+        .route("/api/storage/clean", post(storage_clean))
+        .route("/api/storage/open", post(storage_open))
         .route("/api/models", get(models))
         .route("/api/models/select", post(select_model))
         .route("/api/models/catalog", get(models_catalog))
@@ -203,6 +215,72 @@ async fn remote(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> 
     match ctx.rt.set_remote_enabled(enabled).await {
         Ok(_) => Json(json!({ "ok": true, "data": snapshot_value(&ctx.rt) })),
         Err(e) => Json(json!({ "ok": false, "error": e, "data": snapshot_value(&ctx.rt) })),
+    }
+}
+
+async fn public_access(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let enabled = body.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+    let enable_key = body.get("enable_api_key").and_then(Value::as_bool).unwrap_or(false);
+    match ctx.rt.set_public_enabled(enabled, enable_key).await {
+        Ok(_) => Json(json!({ "ok": true, "data": snapshot_value(&ctx.rt) })),
+        Err(e) => Json(json!({ "ok": false, "error": e, "data": snapshot_value(&ctx.rt) })),
+    }
+}
+
+async fn clear_logs(State(ctx): State<Ctx>) -> Json<Value> {
+    ctx.rt.clear_logs();
+    Json(json!({ "ok": true, "data": snapshot_value(&ctx.rt) }))
+}
+
+async fn remote_hosts(State(ctx): State<Ctx>) -> Json<Value> {
+    Json(json!({ "ok": true, "data": ctx.rt.list_remote_hosts() }))
+}
+
+async fn remote_host_save(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let id = body.get("id").and_then(Value::as_str);
+    let name = body.get("name").and_then(Value::as_str).unwrap_or("");
+    let root_url = body.get("root_url").and_then(Value::as_str).unwrap_or("");
+    let api_key = body.get("api_key").and_then(Value::as_str);
+    let clear_key = body.get("clear_key").and_then(Value::as_bool).unwrap_or(false);
+    let active = body.get("active").and_then(Value::as_bool).unwrap_or(false);
+    match ctx.rt.save_remote_host(id, name, root_url, api_key, clear_key) {
+        Ok(mut hosts) => {
+            if active {
+                let root = root_url.trim().trim_end_matches('/');
+                if let Some(host) = hosts.iter().find(|h| h.root_url == root) {
+                    let host_id = host.id.clone();
+                    if let Ok(next) = ctx.rt.set_active_remote(&host_id) {
+                        hosts = next;
+                    }
+                }
+            }
+            Json(json!({ "ok": true, "data": hosts }))
+        }
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn remote_host_delete(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    match ctx.rt.delete_remote_host(id) {
+        Ok(hosts) => Json(json!({ "ok": true, "data": hosts })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn remote_host_active(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    match ctx.rt.set_active_remote(id) {
+        Ok(hosts) => Json(json!({ "ok": true, "data": hosts })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn remote_host_test(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    match ctx.rt.test_remote_host(id).await {
+        Ok(result) => Json(json!({ "ok": true, "data": result })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
     }
 }
 
@@ -480,6 +558,7 @@ async fn install_strata(State(ctx): State<Ctx>) -> Json<Value> {
         // Run detached from the HTTP request so page switches never cancel the download/install.
         tokio::spawn(async move {
             let was_running = rt.snapshot().state == "available";
+            let _ = rt.backup_strata_for_update();
             let _ = rt.stop_service().await;
             let result = crate::install::install_strata(&github_mirror).await;
             if result.is_ok() {
@@ -549,6 +628,40 @@ async fn install_engine(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json
 
 async fn strata(State(ctx): State<Ctx>) -> Json<Value> {
     Json(json!({ "ok": true, "data": ctx.rt.strata_probe().await }))
+}
+
+async fn runtime_info(State(ctx): State<Ctx>) -> Json<Value> {
+    Json(json!({ "ok": true, "data": ctx.rt.runtime_info().await }))
+}
+
+async fn runtime_rollback(State(ctx): State<Ctx>) -> Json<Value> {
+    match ctx.rt.rollback_strata().await {
+        Ok(_) => Json(json!({
+            "ok": true,
+            "data": snapshot_value(&ctx.rt),
+            "runtime": ctx.rt.runtime_info().await
+        })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn storage(State(ctx): State<Ctx>) -> Json<Value> {
+    Json(json!({ "ok": true, "data": ctx.rt.storage_info() }))
+}
+
+async fn storage_clean(State(ctx): State<Ctx>) -> Json<Value> {
+    match ctx.rt.clean_storage() {
+        Ok(res) => Json(json!({ "ok": true, "data": res })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn storage_open(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let target = body.get("target").and_then(Value::as_str).unwrap_or("models");
+    match ctx.rt.open_storage_path(target) {
+        Ok(_) => Json(json!({ "ok": true })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
 }
 
 async fn updates(State(ctx): State<Ctx>) -> Json<Value> {

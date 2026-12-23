@@ -26,6 +26,7 @@ interface Props {
 
 type SourceFilter = 'all' | 'local' | 'tailnet' | 'errors';
 type Tab = 'req' | 'task' | 'log';
+type T = (key: I18nKey, vars?: Record<string, string | number>) => string;
 type KindFilter = 'all' | 'video' | 'image' | 'upscale' | 'swap';
 type StreamFilter = 'all' | 'lang' | 'view' | 'switch';
 
@@ -109,6 +110,7 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
   const [jobs, setJobs] = useState<MediaJob[]>([]);
   const [media, setMedia] = useState<MediaSnapshot | null>(null);
   const [detailJob, setDetailJob] = useState<MediaJob | null>(null);
+  const [detailReq, setDetailReq] = useState<RequestRow | null>(null);
 
   useEffect(() => {
     setTab(domain === 'view' ? 'task' : 'req');
@@ -118,7 +120,7 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
     if (demo) {
       setRequests(demoRequests());
       setLogs([...demoSnapshot('running').logs]);
-      setJobs(demoJobs());
+      setJobs(demoJobs(t));
       setMedia(null);
       return;
     }
@@ -174,7 +176,7 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
       list.push({
         id: `log-${i}-${l.ts}`,
         ts: l.ts.includes(' ') ? l.ts.split(' ').pop() ?? l.ts : l.ts,
-        sortKey: new Date(l.ts.replace(' ', 'T')).getTime() || 0,
+        sortKey: new Date(`${new Date().toISOString().slice(0, 10)}T${l.ts.split(' ').pop() ?? l.ts}`).getTime() || 0,
         domain: isSwitch ? 'switch' : 'lang',
         title: `${l.component} · ${l.event}`,
         detail: l.message,
@@ -294,7 +296,19 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
                       </tr>
                     ) : (
                       filteredRequests.map((r) => (
-                        <tr key={r.request_id}>
+                        <tr
+                          key={r.request_id}
+                          className={`req-row${detailReq?.request_id === r.request_id ? ' on' : ''}`}
+                          tabIndex={0}
+                          aria-label={t('act.detailOpen')}
+                          onClick={() => setDetailReq(detailReq?.request_id === r.request_id ? null : r)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setDetailReq(detailReq?.request_id === r.request_id ? null : r);
+                            }
+                          }}
+                        >
                           <td className="n">{r.at}</td>
                           <td>
                             <span className="src">
@@ -325,6 +339,47 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
                 <span>{t('act.retention')}</span>
                 <span style={{ marginLeft: 'auto' }}>{t('act.idNote')}</span>
               </div>
+              {detailReq && (
+                <div className="req-detail">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <b style={{ fontSize: 12 }}>{t('act.detailTitle')} · {detailReq.at}</b>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        className="btn ghost xs"
+                        onClick={() => onCopy(detailReq.request_id)}
+                      >
+                        {t('act.detailCopy')}
+                      </button>
+                      <button
+                        className="btn ghost xs"
+                        onClick={() => setDetailReq(null)}
+                      >
+                        {t('act.detailClose')}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid2">
+                    <div className="kv2"><span>{t('act.detailTime')}</span><span>{detailReq.at}</span></div>
+                    <div className="kv2"><span>{t('act.detailSource')}</span><span>{sourceLabel(detailReq.source)}</span></div>
+                    <div className="kv2"><span>{t('act.detailEndpoint')}</span><span>{detailReq.endpoint}</span></div>
+                    <div className="kv2"><span>{t('act.detailStatus')}</span><span>{detailReq.status}</span></div>
+                    <div className="kv2"><span>{t('act.detailDur')}</span><span>{fmtMs(detailReq.duration_ms)}</span></div>
+                    <div className="kv2"><span>{t('act.detailTtft')}</span><span>{fmtMs(detailReq.ttft_ms)}</span></div>
+                    <div className="kv2">
+                      <span>{t('act.detailTokens')}</span>
+                      <span>
+                        {detailReq.prompt_tokens !== null ? fmtInt(detailReq.prompt_tokens) : '—'} / {detailReq.completion_tokens !== null ? fmtInt(detailReq.completion_tokens) : '—'}
+                      </span>
+                    </div>
+                    <div className="kv2">
+                      <span>{t('act.detailTokenSrc')}</span>
+                      <span>{detailReq.prompt_tokens === null && detailReq.completion_tokens === null ? '—' : detailReq.estimated ? t('act.detailTokenEst') : t('act.detailTokenUpstream')}</span>
+                    </div>
+                    <div className="kv2"><span>{t('act.detailId')}</span><span>{detailReq.request_id}</span></div>
+                  </div>
+                  <div className="note" style={{ margin: '8px 0 0', paddingTop: 6 }}>{t('act.detailNote')}</div>
+                </div>
+              )}
             </div>
           </div>
         ) : tab === 'task' ? (
@@ -337,10 +392,10 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
                   <span className="small muted">
                     {t('act.status.running')} {media?.counts.running ?? jobs.filter((j) => j.status === 'running').length} · {t('act.status.queued')} {media?.counts.queued ?? jobs.filter((j) => j.status === 'queued').length}
                   </span>
-                  <button className="btn ghost" style={{ fontSize: 10.5, padding: '3px 8px' }} onClick={toggleQueue}>
+                  <button className="btn ghost xs" onClick={toggleQueue}>
                     {media?.queue_paused ? t('act.job.resume') : t('act.job.pause')}
                   </button>
-                  <button className="btn ghost" style={{ fontSize: 10.5, padding: '3px 8px' }} onClick={refreshJobs}>
+                  <button className="btn ghost xs" onClick={refreshJobs}>
                     {t('act.job.refresh')}
                   </button>
                 </div>
@@ -398,18 +453,17 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
                             <td>
                               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                                 {['queued', 'running', 'preparing', 'finishing'].includes(job.status) && (
-                                  <button className="btn ghost" style={{ fontSize: 10.5, padding: '3px 8px' }} onClick={() => cancelMediaJob(job.id).then(refreshJobs)}>
+                                  <button className="btn ghost xs" onClick={() => cancelMediaJob(job.id).then(refreshJobs)}>
                                     {t('act.job.cancel')}
                                   </button>
                                 )}
                                 {['failed', 'canceled', 'interrupted'].includes(job.status) && (
-                                  <button className="btn ghost" style={{ fontSize: 10.5, padding: '3px 8px' }} onClick={() => retryMediaJob(job.id).then(refreshJobs)}>
+                                  <button className="btn ghost xs" onClick={() => retryMediaJob(job.id).then(refreshJobs)}>
                                     {t('act.job.retry')}
                                   </button>
                                 )}
                                 <button
-                                  className="btn ghost"
-                                  style={{ fontSize: 10.5, padding: '3px 8px' }}
+                                  className="btn ghost xs"
                                   onClick={() => setDetailJob(detailJob?.id === job.id ? null : job)}
                                 >
                                   {t('act.job.detail')}
@@ -423,24 +477,6 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
                   </tbody>
                 </table>
               </div>
-              {detailJob && (
-                <div className="jobdetail">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                    <b style={{ fontSize: 12 }}>{detailJob.id}</b>
-                    <button className="btn ghost" style={{ fontSize: 10.5, padding: '3px 8px' }} onClick={() => setDetailJob(null)}>
-                      {t('act.job.close')}
-                    </button>
-                  </div>
-                  {detailJob.error_code && (
-                    <div className="small" style={{ color: 'var(--err)', marginBottom: 6 }}>
-                      {detailJob.error_code}: {detailJob.error_detail}
-                    </div>
-                  )}
-                  <pre style={{ fontSize: 11, color: 'var(--ink-2)', whiteSpace: 'pre-wrap', wordBreak: 'break-all', margin: 0 }}>
-                    {detailJob.argv_json ?? detailJob.recipe_json}
-                  </pre>
-                </div>
-              )}
               <div className="listfoot">
                 <span>{t('act.job.foot')}</span>
                 <span style={{ marginLeft: 'auto', fontFamily: 'var(--mono)' }}>GET /v1/media/jobs</span>
@@ -486,6 +522,23 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
                         </div>
                         <div className="line2">{e.detail}</div>
                       </div>
+                      {e.job && (
+                        <div className="act">
+                          {['queued', 'preparing', 'running', 'finishing'].includes(e.job.status) && (
+                            <button className="btn ghost" onClick={() => cancelMediaJob(e.job!.id).then(refreshJobs)}>
+                              {t('act.job.cancel')}
+                            </button>
+                          )}
+                          {['failed', 'canceled', 'interrupted'].includes(e.job.status) && (
+                            <button className="btn ghost" onClick={() => retryMediaJob(e.job!.id).then(refreshJobs)}>
+                              {t('act.job.retry')}
+                            </button>
+                          )}
+                          <button className="btn ghost" onClick={() => setDetailJob(e.job!)}>
+                            {t('act.job.detail')}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))
                 )}
@@ -494,6 +547,26 @@ export default function Activity({ snapshot, lang, domain, demo, onCopy }: Props
                 <span>{t('act.stream.foot')}</span>
                 <span style={{ marginLeft: 'auto', fontFamily: 'var(--mono)' }}>GET /v1/logs</span>
               </div>
+            </div>
+          </div>
+        )}
+        {detailJob && (
+          <div className="panel" style={{ gridColumn: 'span 12' }}>
+            <div className="jobdetail" style={{ borderTop: 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <b style={{ fontSize: 12 }}>{detailJob.id}</b>
+                <button className="btn ghost xs" onClick={() => setDetailJob(null)}>
+                  {t('act.job.close')}
+                </button>
+              </div>
+              {detailJob.error_code && (
+                <div className="small" style={{ color: 'var(--err)', marginBottom: 6 }}>
+                  {detailJob.error_code}: {detailJob.error_detail}
+                </div>
+              )}
+              <pre style={{ fontSize: 11, color: 'var(--ink-2)', whiteSpace: 'pre-wrap', wordBreak: 'break-all', margin: 0 }}>
+                {detailJob.argv_json ?? detailJob.recipe_json}
+              </pre>
             </div>
           </div>
         )}
@@ -511,12 +584,12 @@ function demoRequests(): RequestRow[] {
   ];
 }
 
-function demoJobs(): MediaJob[] {
+function demoJobs(t: T): MediaJob[] {
   const now = Math.floor(Date.now() / 1000);
   return [
     { id: 'job_8f2a', kind: 'video', status: 'queued', waiting_reason: 'gpu_llm_busy', recipe_json: '{"kind":"video","prompt":"a cat walking"}', argv_json: null, engine_version: '0.5.25', model_id: 'wan2.2-i2v', seed: 42, progress: null, phase: null, exit_code: null, error_code: null, error_detail: null, output_path: null, priority: 1, source: 'local', created_at: now - 120, started_at: null, finished_at: null, elapsed_ms: null },
     { id: 'job_8f19', kind: 'image', status: 'queued', waiting_reason: 'job_8f2a', recipe_json: '{"kind":"image","prompt":"a quiet harbor"}', argv_json: null, engine_version: '0.5.25', model_id: 'flux-schnell', seed: 7, progress: null, phase: null, exit_code: null, error_code: null, error_detail: null, output_path: null, priority: 1, source: 'local', created_at: now - 260, started_at: null, finished_at: null, elapsed_ms: null },
-    { id: 'job_8ef0', kind: 'video', status: 'failed', waiting_reason: null, recipe_json: '{"kind":"video","prompt":"city rain"}', argv_json: null, engine_version: '0.5.25', model_id: 'wan2.2-i2v', seed: 12, progress: null, phase: null, exit_code: 2, error_code: 'CUDA OOM', error_detail: '显存不足', output_path: null, priority: 1, source: 'local', created_at: now - 900, started_at: now - 880, finished_at: now - 820, elapsed_ms: 60000 },
+    { id: 'job_8ef0', kind: 'video', status: 'failed', waiting_reason: null, recipe_json: '{"kind":"video","prompt":"city rain"}', argv_json: null, engine_version: '0.5.25', model_id: 'wan2.2-i2v', seed: 12, progress: null, phase: null, exit_code: 2, error_code: 'CUDA OOM', error_detail: t('vboard.demoOom'), output_path: null, priority: 1, source: 'local', created_at: now - 900, started_at: now - 880, finished_at: now - 820, elapsed_ms: 60000 },
     { id: 'job_8e77', kind: 'image', status: 'succeeded', waiting_reason: null, recipe_json: '{"kind":"image","prompt":"mountain dusk"}', argv_json: null, engine_version: '0.5.25', model_id: 'flux-schnell', seed: 3, progress: 1, phase: null, exit_code: 0, error_code: null, error_detail: null, output_path: '/outputs/job_8e77.png', priority: 1, source: 'tailnet', created_at: now - 1800, started_at: now - 1790, finished_at: now - 1784, elapsed_ms: 6400 },
   ];
 }

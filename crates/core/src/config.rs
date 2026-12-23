@@ -99,6 +99,20 @@ pub struct AppConfig {
     pub media_remote_priority: i64,
     #[serde(default = "default_media_upload_max_mb")]
     pub media_upload_max_mb: u64,
+    #[serde(default)]
+    pub public_enabled: bool,
+    #[serde(default = "default_close_behavior")]
+    pub close_behavior: String,
+    #[serde(default = "default_log_retention_days")]
+    pub log_retention_days: u32,
+    #[serde(default)]
+    pub remote_hosts: Vec<RemoteHost>,
+    #[serde(default)]
+    pub active_remote_id: String,
+    #[serde(default = "default_download_proxy")]
+    pub download_proxy: String,
+    #[serde(default = "default_download_concurrency")]
+    pub download_concurrency: u32,
 }
 
 fn default_media_tela_bin() -> String {
@@ -119,6 +133,29 @@ fn default_media_remote_priority() -> i64 {
 
 fn default_media_upload_max_mb() -> u64 {
     1024
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RemoteHost {
+    pub id: String,
+    pub name: String,
+    pub root_url: String,
+}
+
+fn default_close_behavior() -> String {
+    "quit".into()
+}
+
+fn default_log_retention_days() -> u32 {
+    14
+}
+
+fn default_download_proxy() -> String {
+    "system".into()
+}
+
+fn default_download_concurrency() -> u32 {
+    1
 }
 
 impl Default for AppConfig {
@@ -190,6 +227,13 @@ impl Default for AppConfig {
             media_remote_max_queued: default_media_remote_max_queued(),
             media_remote_priority: default_media_remote_priority(),
             media_upload_max_mb: default_media_upload_max_mb(),
+            public_enabled: false,
+            close_behavior: default_close_behavior(),
+            log_retention_days: default_log_retention_days(),
+            remote_hosts: Vec::new(),
+            active_remote_id: String::new(),
+            download_proxy: default_download_proxy(),
+            download_concurrency: default_download_concurrency(),
         }
     }
 }
@@ -512,6 +556,35 @@ impl AppConfig {
         if self.startup_timeout_secs == 0 || self.startup_timeout_secs == 15 {
             self.startup_timeout_secs = 300;
         }
+        if self.close_behavior != "tray" {
+            self.close_behavior = default_close_behavior();
+        }
+        self.log_retention_days = self.log_retention_days.clamp(1, 90);
+        for host in &mut self.remote_hosts {
+            host.id = host.id.trim().to_string();
+            host.name = host.name.trim().to_string();
+            host.root_url = host.root_url.trim().trim_end_matches('/').to_string();
+        }
+        self.remote_hosts
+            .retain(|h| !h.id.is_empty() && !h.root_url.is_empty());
+        self.active_remote_id = self.active_remote_id.trim().to_string();
+        if !self.remote_hosts.iter().any(|h| h.id == self.active_remote_id) {
+            self.active_remote_id.clear();
+        }
+        self.download_proxy = self.download_proxy.trim().to_string();
+        let proxy_lower = self.download_proxy.to_ascii_lowercase();
+        if proxy_lower.is_empty() || proxy_lower == "system" {
+            self.download_proxy = default_download_proxy();
+        } else if proxy_lower == "direct" {
+            self.download_proxy = "direct".into();
+        } else if !(proxy_lower.starts_with("http://")
+            || proxy_lower.starts_with("https://")
+            || proxy_lower.starts_with("socks5://")
+            || proxy_lower.starts_with("socks5h://"))
+        {
+            self.download_proxy = default_download_proxy();
+        }
+        self.download_concurrency = self.download_concurrency.clamp(1, 8);
         self
     }
 }

@@ -11,6 +11,7 @@ interface Props {
   domain: Domain;
   onDomain: (d: Domain) => void;
   demoMode: 'first' | 'stopped' | 'running' | null;
+  switching: boolean;
   onDemoMode: (m: 'first' | 'stopped' | 'running') => void;
   onStart: () => void;
   onStop: () => void;
@@ -24,7 +25,7 @@ function fmtDuration(seconds: number): string {
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
-function Gauge({ value, idleLabel }: { value: number | null; idleLabel: string }) {
+function Gauge({ value, peakLabel, idleLabel }: { value: number | null; peakLabel: string; idleLabel: string }) {
   const running = value !== null;
   const pct = running ? Math.max(0, Math.min(1, value / 60)) : 0;
   const ticks = Array.from({ length: 11 }, (_, i) => 180 - i * 18);
@@ -70,7 +71,7 @@ function Gauge({ value, idleLabel }: { value: number | null; idleLabel: string }
             {value.toFixed(1)}
           </text>
           <text x="80" y="89" textAnchor="middle" fontFamily="JetBrains Mono,monospace" fontSize="8.5" fill="#9A9C95">
-            tok/s
+            {peakLabel}
           </text>
         </>
       ) : (
@@ -142,7 +143,7 @@ function FlowLink() {
   );
 }
 
-export default function Overview({ snapshot, lang, domain, onDomain, demoMode, onDemoMode, onStart, onStop, onGo }: Props) {
+export default function Overview({ snapshot, lang, domain, onDomain, demoMode, switching, onDemoMode, onStart, onStop, onGo }: Props) {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const [engines, setEngines] = useState<EngineProbe[] | null>(null);
   const [media, setMedia] = useState<MediaSnapshot | null>(null);
@@ -206,8 +207,9 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, o
       };
 
   const gpu = snapshot.gpu?.gpus?.[0];
+  const gpuKnown = !!gpu && gpu.vram_total_mb > 0;
   const gpuUsed = gpu ? gpu.vram_used_mb / 1024 : 0;
-  const gpuTotal = gpu && gpu.vram_total_mb > 0 ? gpu.vram_total_mb / 1024 : 16;
+  const gpuTotal = gpuKnown ? (gpu!.vram_total_mb / 1024) : 16;
   const gpuPct = gpuTotal > 0 ? Math.min(100, Math.round((gpuUsed / gpuTotal) * 100)) : 0;
 
   const langDomain = domain === 'lang';
@@ -217,31 +219,33 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, o
     ? { label: t('launch.gpuHeld'), ok: false }
     : { label: t('launch.gpu'), ok: !starting };
   const gaugeValue = langDomain && running ? live?.decode_tps ?? null : null;
-  const idleLabel = lang === 'zh' ? '待机' : 'Idle';
+  const idleLabel = t('ov.idle');
 
-  const title = langDomain
-    ? running
-      ? t('launch.langRunning')
-      : unavailable
-        ? t('svc.unavailableTitle')
-        : stopping
-          ? t('svc.stoppingTitle')
-          : starting
-            ? snapshot.start_message || t('svc.startingTitle')
-            : first
-              ? t('svc.notReady')
-              : t('launch.langReady')
-    : viewInfo.running > 0
-      ? t('launch.viewRunning')
-      : running
-        ? t('launch.viewIdle')
-        : viewInfo.readyNow
-          ? t('launch.viewReady')
-          : lang === 'zh'
-            ? '视图尚未准备'
-            : 'View not ready';
+  const title = switching
+    ? t('switch.title')
+    : langDomain
+      ? running
+        ? t('launch.langRunning')
+        : unavailable
+          ? t('svc.unavailableTitle')
+          : stopping
+            ? t('svc.stoppingTitle')
+            : starting
+              ? snapshot.start_message || t('svc.startingTitle')
+              : first
+                ? t('svc.notReady')
+                : t('launch.langReady')
+      : viewInfo.running > 0
+        ? t('launch.viewRunning')
+        : running
+          ? t('launch.viewIdle')
+          : viewInfo.readyNow
+            ? t('launch.viewReady')
+            : t('ov.viewNotReady');
 
-  const meta = running && !langDomain
+  const meta = switching
+    ? t('switch.meta')
+    : running && !langDomain
     ? 'WAITING FOR GPU 0'
     : running && langDomain
       ? snapshot.uptime_seconds !== null
@@ -263,9 +267,11 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, o
                   ? 'READY'
                   : 'SETUP';
 
-  const desc = langDomain ? (
+  const desc = switching ? (
+    <>{t('switch.hint')}</>
+  ) : langDomain ? (
     <>
-      {snapshot.model_name || '—'} · {engineReady ? engineNames : '—'} · {running ? (lang === 'zh' ? '占用 GPU 0' : 'using GPU 0') : (lang === 'zh' ? '请求自动排队' : 'requests queue')}
+      {snapshot.model_name || '—'} · {engineReady ? engineNames : '—'} · {running ? t('ov.usingGpu') : t('ov.queuing')}
     </>
   ) : (
     <>
@@ -275,7 +281,7 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, o
           ? `${t('launch.modelsUnloaded')} · ${viewInfo.queued > 0 ? t('other.tasksQueued', { n: viewInfo.queued }) : t('other.langUnloaded')}`
           : viewInfo.modelsReady
             ? t('other.viewReady', { done: viewInfo.installed, total: viewInfo.total })
-            : lang === 'zh' ? '模型未下载' : 'models missing'}
+            : t('ov.modelsMissing')}
     </>
   );
 
@@ -293,36 +299,45 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, o
         { label: t('launch.port'), ok: !!snapshot.local_base_url },
       ];
 
-  const primaryDisabled = langDomain && (starting || stopping);
-  const ctaLabel = langDomain
-    ? running
-      ? t('launch.stopLang')
-      : `⚡ ${t('launch.startLang')}`
-    : running
-      ? t('launch.stopView')
-      : `⚡ ${t('launch.startView')}`;
-  const ctaHint = langDomain
-    ? running
-      ? t('launch.runningHint')
-      : t('launch.chainHint')
-    : running
-      ? lang === 'zh'
-        ? '语言服务占用显卡 · 点击停止并让出'
-        : 'Language service holds the GPU · click to stop'
-      : t('launch.chainHint');
+  const primaryDisabled = switching || (langDomain && (starting || stopping));
+  const firstRun = langDomain && !running && !starting && !stopping && !snapshot.model_path;
+  const ctaLabel = switching
+    ? t('top.switching')
+    : firstRun
+      ? t('svc.goFirst')
+      : langDomain
+        ? running
+          ? t('launch.stopLang')
+          : `⚡ ${t('launch.startLang')}`
+        : running
+          ? t('launch.stopView')
+          : `⚡ ${t('launch.startView')}`;
+  const ctaHint = switching
+    ? t('switch.hint')
+    : firstRun
+      ? t('svc.firstHint')
+      : langDomain
+        ? running
+          ? t('launch.runningHint')
+          : t('launch.chainHint')
+        : running
+          ? t('ov.viewHoldHint')
+          : t('launch.chainHint');
   const goModels = () => {
     try { localStorage.setItem('finestar.modelsTab', langDomain ? 'llm' : 'media'); } catch {}
     onGo('models');
   };
 
   const onCta = () => {
-    if (langDomain) {
+    if (firstRun) {
+      goModels();
+    } else if (langDomain) {
       if (running) onStop();
       else onStart();
     } else if (running) {
       onStop();
     } else {
-      onGo('studio');
+      onGo(viewInfo.modelsReady ? 'activity' : 'models');
     }
   };
 
@@ -374,19 +389,23 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, o
         <div className="grid">
           <div className="panel ov-launch">
             <div className="ov-gauge-wrap">
-              <Gauge value={gaugeValue} idleLabel={idleLabel} />
+              <Gauge
+                value={gaugeValue}
+                peakLabel={live?.peak !== null && live?.peak !== undefined ? t('ov.gaugePeak', { v: live.peak.toFixed(1) }) : 'tok/s'}
+                idleLabel={idleLabel}
+              />
               <div className="ov-gauge-stats">
                 <span>
                   <b>{live?.avg !== null && live?.avg !== undefined ? live.avg.toFixed(1) : '—'}</b>
-                  {lang === 'zh' ? '均值' : 'avg'}
+                  {t('ov.gaugeAvg')}
                 </span>
                 <span>
                   <b>{live?.active_streams ?? '—'}</b>
-                  {lang === 'zh' ? '会话' : 'streams'}
+                  {t('ov.gaugeStreams')}
                 </span>
                 <span>
-                  <b>{live?.queue_length ?? 0}</b>
-                  {lang === 'zh' ? '排队' : 'queue'}
+                  <b>{live?.queue_length ?? '—'}</b>
+                  {t('ov.gaugeQueue')}
                 </span>
               </div>
             </div>
@@ -414,8 +433,8 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, o
               <button className={`btn ${running ? 'ghost' : 'amber'} big`} disabled={primaryDisabled} onClick={onCta}>
                 {ctaLabel}
               </button>
-              <button className="btn ghost" disabled={stopping || starting} onClick={goModels}>
-                {t('nav.models')}
+              <button className="btn ghost" onClick={() => onGo('connect')}>
+                {t('ov.api')}
               </button>
               <div className="ov-hint">{ctaHint}</div>
             </div>
@@ -477,9 +496,9 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, o
               <Spark values={live?.spark ?? []} />
             </div>
             <div className="xlab" style={{ margin: '0 12px 8px' }}>
-              <span>{lang === 'zh' ? '60 秒前' : '60s ago'}</span>
-              <span>{lang === 'zh' ? '30 秒前' : '30s ago'}</span>
-              <span>{lang === 'zh' ? '现在' : 'now'}</span>
+              <span>{t('ov.ago60')}</span>
+              <span>{t('ov.ago30')}</span>
+              <span>{t('ov.now')}</span>
             </div>
           </div>
 
@@ -488,20 +507,20 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, o
               <h2>{t('card.vram')}</h2>
               <span className="en">GPU 0</span>
               <div className="r">
-                {gpuUsed.toFixed(1)} / {gpuTotal.toFixed(0)} GB
+                {gpuKnown ? `${gpuUsed.toFixed(1)} / ${gpuTotal.toFixed(0)} GB` : t('ov.gpuUnknown')}
               </div>
             </div>
             <div className="ov-gpu-num">
-              <b>{gpuUsed.toFixed(1)}</b>
+              <b>{gpuKnown ? gpuUsed.toFixed(1) : '—'}</b>
               <span>/ {gpuTotal.toFixed(0)} GB</span>
             </div>
             <div className="ov-gpu-bar">
-              <i style={{ width: `${gpuPct}%`, background: owner === 'lang' ? '#F5A83E' : '#49C6B6' }} />
-              <i style={{ width: `${100 - gpuPct}%`, background: '#222528' }} />
+              <i style={{ width: `${gpuKnown ? gpuPct : 0}%`, background: owner === 'lang' ? '#F5A83E' : '#49C6B6' }} />
+              <i style={{ width: `${gpuKnown ? 100 - gpuPct : 100}%`, background: '#222528' }} />
             </div>
             <div className="ov-mini">
               <span>
-                <b>{(gpuTotal - gpuUsed).toFixed(1)}</b> GB {lang === 'zh' ? '空闲' : 'free'}
+                <b>{gpuKnown ? (gpuTotal - gpuUsed).toFixed(1) : '—'}</b> GB {t('ov.free')}
               </span>
               <span>{owner === 'lang' ? t('other.lang') : owner === 'view' ? t('other.view') : langDomain ? t('other.lang') : t('other.view')}</span>
             </div>
@@ -511,7 +530,7 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, o
             <div className="ph">
               <h2>{t('card.other')}</h2>
               <span className="en">OTHER SERVICE</span>
-              <div className="r">{lang === 'zh' ? '共用 GPU 0' : 'shared GPU 0'}</div>
+              <div className="r">{t('ov.sharedGpu')}</div>
             </div>
             <div className="ov-other">
               <span className={`ov-ico ${viewOther ? 'amber' : 'teal'}`}>
@@ -528,8 +547,7 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, o
             <div className="ov-other-foot">
               <span>{otherDesc}</span>
               <button
-                className="btn ghost"
-                style={{ fontSize: 10.5, padding: '4px 9px' }}
+                className="btn ghost xs"
                 onClick={() => (viewOther ? onDomain('lang') : viewInfo.modelsReady ? onDomain('view') : goModels())}
               >
                 {viewOther ? t('other.switchLang') : viewInfo.modelsReady ? t('other.switchView') : t('nav.models')}

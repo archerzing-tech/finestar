@@ -132,6 +132,70 @@ export interface AppConfig {
   media_remote_max_queued: number;
   media_remote_priority: number;
   media_upload_max_mb: number;
+  public_enabled: boolean;
+  close_behavior: string;
+  log_retention_days: number;
+  remote_hosts: { id: string; name: string; root_url: string }[];
+  active_remote_id: string;
+  download_proxy: string;
+  download_concurrency: number;
+}
+
+export interface StorageModel {
+  id: string;
+  name: string;
+  format: string;
+  quant: string | null;
+  size_bytes: number;
+  path: string;
+  last_used: number | null;
+  current: boolean;
+  ready: boolean;
+}
+
+export interface StorageInfo {
+  models_dir: string | null;
+  data_dir: string;
+  logs_dir: string;
+  models_bytes: number;
+  logs_bytes: number;
+  data_bytes: number;
+  disk_free_bytes: number | null;
+  disk_total_bytes: number | null;
+  models: StorageModel[];
+  cleanable_files: number;
+  cleanable_bytes: number;
+}
+
+export interface StorageCleanResult {
+  removed_files: number;
+  freed_bytes: number;
+}
+
+export interface RuntimeInfo {
+  available: boolean;
+  version: string | null;
+  detail: string | null;
+  previous_version: string | null;
+  previous_saved_at: number | null;
+  can_rollback: boolean;
+}
+
+export interface RemoteHost {
+  id: string;
+  name: string;
+  root_url: string;
+  has_key: boolean;
+  active: boolean;
+}
+
+export interface RemoteTestResult {
+  ok: boolean;
+  status: number | null;
+  category: string;
+  detail: string | null;
+  models?: { ok: boolean; status: number | null; error: string | null };
+  gen?: { ok: boolean; status: number | null; ttft_ms: number | null; error: string | null };
 }
 
 export interface LocalModel {
@@ -629,6 +693,165 @@ export async function rotateApiKey(): Promise<{ ok: boolean; key?: string; error
       body: JSON.stringify({ action: 'rotate' }),
     });
     return { ok: res.ok, key: res.data?.key, error: res.error };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export interface VerifyStep {
+  ok: boolean;
+  status: number | null;
+  error: string | null;
+}
+
+export interface VerifyResult {
+  models: VerifyStep;
+  gen: VerifyStep & { ttft_ms: number | null };
+}
+
+export async function verifyConnection(baseUrl: string, key: string | null, model: string): Promise<VerifyResult> {
+  const auth: Record<string, string> = key ? { authorization: `Bearer ${key}` } : {};
+  const step = async (url: string, init?: RequestInit): Promise<VerifyStep> => {
+    try {
+      const res = await fetch(url, {
+        ...init,
+        headers: { 'content-type': 'application/json', ...auth },
+      });
+      if (res.ok) return { ok: true, status: res.status, error: null };
+      return { ok: false, status: res.status, error: `HTTP ${res.status}` };
+    } catch {
+      return { ok: false, status: null, error: 'offline' };
+    }
+  };
+  const models = await step(`${baseUrl}/models`);
+  if (!models.ok) {
+    return { models, gen: { ok: false, status: null, error: 'skipped', ttft_ms: null } };
+  }
+  const started = performance.now();
+  const gen = await step(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    body: JSON.stringify({
+      model,
+      messages: [{ role: 'user', content: 'Reply with OK only.' }],
+      max_tokens: 4,
+      stream: false,
+    }),
+  });
+  return { models, gen: { ...gen, ttft_ms: gen.ok ? Math.round(performance.now() - started) : null } };
+}
+
+export async function fetchStorage(): Promise<StorageInfo | null> {
+  try {
+    const res = await request<{ ok: boolean; data?: StorageInfo }>('/api/storage');
+    return res.ok && res.data ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function cleanStorage(): Promise<{ ok: boolean; result?: StorageCleanResult; error?: string }> {
+  try {
+    const res = await request<{ ok: boolean; data?: StorageCleanResult; error?: string }>('/api/storage/clean', {
+      method: 'POST',
+      body: '{}',
+    });
+    return { ok: res.ok, result: res.data, error: res.error };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function openStoragePath(target: 'models' | 'logs' | 'data'): Promise<{ ok: boolean; error?: string }> {
+  return postAction('/api/storage/open', { target });
+}
+
+export async function fetchRuntimeInfo(): Promise<RuntimeInfo | null> {
+  try {
+    const res = await request<{ ok: boolean; data?: RuntimeInfo }>('/api/runtime');
+    return res.ok && res.data ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function rollbackRuntime(): Promise<ActionResponse & { runtime?: RuntimeInfo }> {
+  try {
+    return await request<ActionResponse & { runtime?: RuntimeInfo }>('/api/runtime/rollback', {
+      method: 'POST',
+      body: '{}',
+    });
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function setPublicAccess(enabled: boolean, enableApiKey: boolean): Promise<ActionResponse> {
+  return postAction('/api/public', { enabled, enable_api_key: enableApiKey });
+}
+
+export async function clearLogs(): Promise<ActionResponse> {
+  return postAction('/api/logs/clear');
+}
+
+export async function fetchRemoteHosts(): Promise<RemoteHost[]> {
+  try {
+    const res = await request<{ ok: boolean; data?: RemoteHost[] }>('/api/remote-hosts');
+    return res.ok && res.data ? res.data : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveRemoteHost(input: {
+  id?: string;
+  name: string;
+  root_url: string;
+  api_key?: string;
+  clear_key?: boolean;
+  active?: boolean;
+}): Promise<{ ok: boolean; hosts?: RemoteHost[]; error?: string }> {
+  try {
+    const res = await request<{ ok: boolean; data?: RemoteHost[]; error?: string }>('/api/remote-hosts/save', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return { ok: res.ok, hosts: res.data, error: res.error };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function deleteRemoteHost(id: string): Promise<{ ok: boolean; hosts?: RemoteHost[]; error?: string }> {
+  try {
+    const res = await request<{ ok: boolean; data?: RemoteHost[]; error?: string }>('/api/remote-hosts/delete', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    });
+    return { ok: res.ok, hosts: res.data, error: res.error };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function setActiveRemote(id: string): Promise<{ ok: boolean; hosts?: RemoteHost[]; error?: string }> {
+  try {
+    const res = await request<{ ok: boolean; data?: RemoteHost[]; error?: string }>('/api/remote-hosts/active', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    });
+    return { ok: res.ok, hosts: res.data, error: res.error };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function testRemoteHost(id: string): Promise<{ ok: boolean; result?: RemoteTestResult; error?: string }> {
+  try {
+    const res = await request<{ ok: boolean; data?: RemoteTestResult; error?: string }>('/api/remote-hosts/test', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    });
+    return { ok: res.ok, result: res.data, error: res.error };
   } catch (e) {
     return { ok: false, error: String(e) };
   }

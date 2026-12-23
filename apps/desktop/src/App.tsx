@@ -4,7 +4,9 @@ import { demoSnapshot, type DemoMode } from './demo';
 import { checkAppUpdate, fetchConfig, fetchSnapshot, postAction, saveConfig, type AppUpdateInfo } from './api';
 import { cancelMediaJob, fetchMediaJobs, fetchMediaSnapshot, yieldGpu } from './mediaApi';
 import { useInstallProgressMap } from './InstallProgress';
+import ConfirmDialog from './ConfirmDialog';
 import DownloadCenter from './DownloadCenter';
+import Onboarding from './Onboarding';
 import Overview from './pages/Overview';
 import Board from './pages/Board';
 import Models from './pages/Models';
@@ -45,7 +47,7 @@ function initialPage(): Page {
 function initialLang(): Lang {
   const stored = localStorage.getItem('finestar.lang');
   if (stored === 'zh' || stored === 'en') return stored;
-  return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'zh';
+  return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
 function initialDomain(): Domain {
@@ -105,7 +107,11 @@ export default function App() {
     device: number;
   } | null>(null);
   const [gpuResolving, setGpuResolving] = useState(false);
+  const [handoff, setHandoff] = useState(false);
+  const handoffAtRef = useRef(0);
+  const [stopConfirm, setStopConfirm] = useState(false);
   const [mediaOwner, setMediaOwner] = useState<'llm' | 'media' | null>(null);
+  const [onboardingDone, setOnboardingDone] = useState(() => localStorage.getItem('finestar.onboarded') === '1');
   const installProgress = useInstallProgressMap();
   const prevInstallRef = useRef<typeof installProgress | null>(null);
 
@@ -302,9 +308,9 @@ export default function App() {
       if (raw.code === 'gpu_busy' && payload) {
         if (payload.snapshot) setLive(payload.snapshot);
         setGpuConflict({
-          error: res.error ?? '显卡正被占用',
+          error: res.error ?? t('dlg.gpuBusy.title'),
           reason: payload.reason === 'use' ? 'use' : 'idle',
-          holderLabel: payload.holder?.label ?? t(`nav.studio`) ?? '视频/图片任务',
+          holderLabel: payload.holder?.label ?? t('domain.view'),
           device: payload.holder?.device ?? 0,
         });
         return;
@@ -335,7 +341,7 @@ export default function App() {
         await new Promise((resolve) => window.setTimeout(resolve, 400));
       }
       if (!yielded) {
-        showToast(lang === 'zh' ? '暂时无法释放显卡，请稍后再试' : 'Could not release GPU yet');
+        showToast(t('dlg.gpuBusy.yieldFail'));
         setGpuResolving(false);
         return;
       }
@@ -345,11 +351,11 @@ export default function App() {
       await start();
     } catch {
       setGpuResolving(false);
-      showToast(lang === 'zh' ? '处理失败，请稍后重试' : 'Failed to resolve GPU conflict');
+      showToast(t('dlg.gpuBusy.failed'));
     }
   };
 
-  const stop = async () => {
+  const stopNow = async () => {
     if (busy) return;
     if (real === false) {
       if (!demo) {
@@ -367,6 +373,15 @@ export default function App() {
     if (res.data) setLive(res.data);
     if (res.ok) showToast(t('toast.stopped'));
     else showToast(res.error ?? 'stop failed');
+  };
+
+  const stop = () => {
+    if (busy) return;
+    if (real === true && (snapshot.remote.enabled || (snapshot.live?.active_streams ?? 0) > 0 || (snapshot.live?.slots_in_use ?? 0) > 0)) {
+      setStopConfirm(true);
+      return;
+    }
+    return stopNow();
   };
 
   const diagnostics = () => {
@@ -394,30 +409,69 @@ export default function App() {
       : demo && demoMode === 'running'
         ? 'lang'
         : null;
+  const takeoverTarget: Domain = gpuOwner === 'view' ? 'lang' : 'view';
   const domainActive = gpuOwner !== null && gpuOwner === domain;
-  const topStatusKey: I18nKey = domainActive
-    ? domain === 'lang'
-      ? 'top.running'
-      : 'top.viewRunning'
-    : gpuOwner === null
+  const topStatusKey: I18nKey = handoff
+    ? 'top.switching'
+    : domainActive
       ? domain === 'lang'
-        ? 'top.langWaiting'
-        : 'top.viewWaiting'
-      : gpuOwner === 'view'
-        ? 'top.langWaiting'
-        : 'top.viewWaiting';
+        ? 'top.running'
+        : 'top.viewRunning'
+      : gpuOwner === null
+        ? domain === 'lang'
+          ? 'top.langWaiting'
+          : 'top.viewWaiting'
+        : gpuOwner === 'view'
+          ? 'top.langWaiting'
+          : 'top.viewWaiting';
   const topOwnerKey: I18nKey = gpuOwner === 'view'
     ? 'top.gpuView'
     : gpuOwner === 'lang'
       ? 'top.gpuLang'
       : 'top.gpuFree';
-  const takeoverTarget: Domain = gpuOwner === 'view' ? 'lang' : 'view';
   const takeOver = () => {
-    if (starting || busy) return;
+    if (starting || busy || handoff) return;
+    handoffAtRef.current = Date.now();
+    setHandoff(true);
     changeDomain(takeoverTarget);
-    if (takeoverTarget === 'view' && running) stop();
+    if (takeoverTarget === 'view' && running) stopNow();
     else if (takeoverTarget === 'lang' && !running) start();
   };
+
+  useEffect(() => {
+    if (!handoff) return;
+    if (demo) {
+      const tid = window.setTimeout(() => setHandoff(false), 1100);
+      return () => window.clearTimeout(tid);
+    }
+    if (busy || startPending || gpuResolving || starting || snapshot.state === 'stopping') return;
+    const settled = takeoverTarget === 'view' ? gpuOwner !== 'lang' : running;
+    const wait = Math.max(0, 900 - (Date.now() - handoffAtRef.current));
+    const tid = window.setTimeout(() => setHandoff(false), settled ? wait : Math.max(wait, 8000));
+    return () => window.clearTimeout(tid);
+  }, [handoff, busy, startPending, gpuResolving, starting, snapshot.state, takeoverTarget, gpuOwner, running, demo]);
+
+  const showOnboarding =
+    real === true && !onboardingDone && !snapshot.model_path && snapshot.state !== 'available';
+  if (showOnboarding) {
+    return (
+      <div className="app">
+        <Onboarding
+          snapshot={snapshot}
+          lang={lang}
+          onCopy={copy}
+          onToast={showToast}
+          onSnapshot={setLive}
+          onDone={(next) => {
+            localStorage.setItem('finestar.onboarded', '1');
+            setOnboardingDone(true);
+            if (next) setPage(next);
+          }}
+        />
+        <div className={`toast${toast ? ' on' : ''}`}>{toast}</div>
+      </div>
+    );
+  }
 
   return (
     <div className="app">
@@ -480,13 +534,13 @@ export default function App() {
           <b>{t(topOwnerKey)}</b>
         </div>
         <div className="spacer" />
-        <div className={`statusline${domainActive ? ' live' : ''}`}>
+        <div className={`statusline${domainActive || handoff ? ' live' : ''}`}>
           <span className="led" />
           <b>{t(topStatusKey)}</b>
           <span>·</span>
           <span>{snapshot.api_key_required ? t('top.keyRequired') : t('top.nokey')}</span>
         </div>
-        <button className="btn ghost" disabled={starting || busy} onClick={takeOver}>
+        <button className="btn ghost" disabled={starting || busy || handoff} onClick={takeOver}>
           {t(takeoverTarget === 'view' ? 'other.switchView' : 'other.switchLang')}
         </button>
         <button className="btn ghost" onClick={toggleLang} aria-label="Language">
@@ -531,6 +585,7 @@ export default function App() {
               domain={domain}
               onDomain={changeDomain}
               demoMode={demo ? demoMode : null}
+              switching={handoff}
               onDemoMode={setDemoMode}
               onStart={start}
               onStop={stop}
@@ -555,74 +610,41 @@ export default function App() {
         </main>
       </div>
       {gpuConflict && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.55)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-          }}
-          onClick={() => {
-            if (!gpuResolving) setGpuConflict(null);
-          }}
-        >
-          <div
-            style={{
-              width: 440,
-              maxWidth: '90vw',
-              background: '#17181a',
-              border: '1px solid #33363a',
-              borderRadius: 12,
-              padding: 18,
-              color: '#e8eaed',
-              boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 style={{ margin: '0 0 8px', fontSize: 16 }}>
-              {lang === 'zh' ? '显卡正被视频/图片任务占用' : 'GPU is busy with a Video/Image job'}
-            </h3>
-            <p style={{ margin: '0 0 8px', fontSize: 13, lineHeight: 1.6 }}>
-              {lang === 'zh'
-                ? `GPU ${gpuConflict.device} 正被“${gpuConflict.holderLabel}”占用。`
-                : `GPU ${gpuConflict.device} is held by ${gpuConflict.holderLabel}.`}
-            </p>
-            <p style={{ margin: '0 0 14px', fontSize: 13, lineHeight: 1.6, color: '#9aa0a6' }}>
-              {gpuConflict.reason === 'use'
-                ? lang === 'zh'
-                  ? '视频/图片任务正在使用显卡。可以先停止当前任务，再启动聊天服务。'
-                  : 'A media job is running. Stop the active media tasks, then start the chat service.'
-                : lang === 'zh'
-                  ? '视频/图片服务当前保留着显卡但未在运行，可以让出显卡后启动聊天服务。'
-                  : 'The media service holds the GPU lease while idle. Yield the GPU, then start the chat service.'}
-            </p>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-              <button
-                className="btn ghost"
-                disabled={gpuResolving}
-                onClick={() => setGpuConflict(null)}
-              >
-                {lang === 'zh' ? '取消' : 'Cancel'}
-              </button>
-              <button className="btn" disabled={gpuResolving} onClick={resolveGpuConflict}>
-                {gpuResolving
-                  ? lang === 'zh'
-                    ? '处理中…'
-                    : 'Working…'
-                  : gpuConflict.reason === 'use'
-                    ? lang === 'zh'
-                      ? '停止视频/图片任务并启动服务'
-                      : 'Stop media tasks and start'
-                    : lang === 'zh'
-                      ? '让出显卡并启动服务'
-                      : 'Yield GPU and start'}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          lang={lang}
+          title={t('dlg.gpuBusy.title')}
+          body={t(gpuConflict.reason === 'use' ? 'dlg.gpuBusy.bodyUse' : 'dlg.gpuBusy.bodyIdle', {
+            device: gpuConflict.device,
+            holder: gpuConflict.holderLabel,
+          })}
+          onClose={() => { if (!gpuResolving) setGpuConflict(null); }}
+          actions={[
+            { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setGpuConflict(null) },
+            {
+              label: gpuResolving
+                ? t('dlg.working')
+                : t(gpuConflict.reason === 'use' ? 'dlg.gpuBusy.confirmUse' : 'dlg.gpuBusy.confirmIdle'),
+              kind: 'amber',
+              onClick: resolveGpuConflict,
+            },
+          ]}
+        />
+      )}
+      {stopConfirm && (
+        <ConfirmDialog
+          lang={lang}
+          title={t('dlg.stopService.title')}
+          body={t('dlg.stopService.body')}
+          onClose={() => setStopConfirm(false)}
+          actions={[
+            { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setStopConfirm(false) },
+            {
+              label: t('dlg.stopService.confirm'),
+              kind: 'amber',
+              onClick: () => { setStopConfirm(false); stopNow(); },
+            },
+          ]}
+        />
       )}
       <div className={`toast${toast ? ' on' : ''}`}>{toast}</div>
     </div>
@@ -651,14 +673,6 @@ function NavIcon({ name }: { name: Page }) {
       <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4">
         <path d="M10 2.6 17 6.3v7.4L10 17.4 3 13.7V6.3z" />
         <path d="M3 6.3l7 3.8 7-3.8M10 10.1v7.3" />
-      </svg>
-    );
-  }
-  if (name === 'studio') {
-    return (
-      <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4">
-        <rect x="2.8" y="4.5" width="14.4" height="11" rx="1.6" />
-        <path d="M7.6 4.5v11M7.6 8.2h9.6M7.6 11.8h9.6" />
       </svg>
     );
   }

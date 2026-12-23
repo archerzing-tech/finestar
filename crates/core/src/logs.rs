@@ -80,6 +80,16 @@ impl LogHub {
         rows
     }
 
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.clear();
+        }
+        let _ = std::fs::remove_file(self.path.as_path());
+        let mut backup = self.path.as_os_str().to_os_string();
+        backup.push(".1");
+        let _ = std::fs::remove_file(PathBuf::from(backup));
+    }
+
     pub fn path(&self) -> &PathBuf {
         &self.path
     }

@@ -69,15 +69,26 @@ pub struct DownloadJob {
     pub files: Vec<String>,
 }
 
-struct Active {
-    id: String,
-    flag: Arc<AtomicU8>,
-}
-
 struct Inner {
     state_path: PathBuf,
     data: Mutex<HashMap<String, DownloadJob>>,
-    active: Mutex<Option<Active>>,
+    active: Mutex<HashMap<String, Arc<AtomicU8>>>,
+    proxy: Mutex<String>,
+    concurrency: Mutex<u32>,
+}
+
+pub fn apply_proxy(builder: reqwest::ClientBuilder, proxy: &str) -> reqwest::ClientBuilder {
+    let p = proxy.trim();
+    if p.eq_ignore_ascii_case("direct") {
+        builder.no_proxy()
+    } else if p.is_empty() || p.eq_ignore_ascii_case("system") {
+        builder
+    } else {
+        match reqwest::Proxy::all(p) {
+            Ok(pr) => builder.proxy(pr),
+            Err(_) => builder,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -542,9 +553,24 @@ impl DownloadManager {
             inner: Arc::new(Inner {
                 state_path,
                 data: Mutex::new(map),
-                active: Mutex::new(None),
+                active: Mutex::new(HashMap::new()),
+                proxy: Mutex::new("system".into()),
+                concurrency: Mutex::new(1),
             }),
         }
+    }
+
+    pub fn configure(&self, proxy: &str, concurrency: u32) {
+        *self.inner.proxy.lock().unwrap_or_else(|e| e.into_inner()) = proxy.trim().to_string();
+        *self.inner.concurrency.lock().unwrap_or_else(|e| e.into_inner()) = concurrency.clamp(1, 8);
+    }
+
+    fn concurrency(&self) -> usize {
+        *self.inner.concurrency.lock().unwrap_or_else(|e| e.into_inner()) as usize
+    }
+
+    fn active_count(&self) -> usize {
+        self.inner.active.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     /// Mark an already complete file as ready and return its job.
@@ -582,13 +608,11 @@ impl DownloadManager {
         out
     }
 
-    fn has_active(&self) -> bool {
-        self.inner
-            .data
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .any(|j| j.state.is_active())
+    fn slot_error(&self) -> String {
+        format!(
+            "已有 {} 个下载任务在运行（并发上限），请等待完成或调整并发设置",
+            self.concurrency()
+        )
     }
 
     pub fn jobs(&self) -> Vec<DownloadJob> {
@@ -621,8 +645,8 @@ impl DownloadManager {
         if dest.is_file() && file_len(&dest) > 0 {
             return Ok(self.mark_ready(model, &dest));
         }
-        if self.has_active() {
-            return Err("已有模型正在下载，请等待完成或先暂停/取消".into());
+        if self.active_count() >= self.concurrency() {
+            return Err(self.slot_error());
         }
 
         std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建模型目录 {}：{e}", dir.display()))?;
@@ -672,8 +696,8 @@ impl DownloadManager {
                 return Ok(self.mark_ready(&synth, &dest));
             }
         }
-        if self.has_active() {
-            return Err("已有模型正在下载，请等待完成或先暂停/取消".into());
+        if self.active_count() >= self.concurrency() {
+            return Err(self.slot_error());
         }
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)
@@ -738,7 +762,7 @@ impl DownloadManager {
         let flag = Arc::new(AtomicU8::new(FLAG_NONE));
         {
             let mut active = self.inner.active.lock().unwrap_or_else(|e| e.into_inner());
-            *active = Some(Active { id: model.id.clone(), flag: flag.clone() });
+            active.insert(model.id.clone(), flag.clone());
         }
         let inner = self.inner.clone();
         let id = model.id.clone();
@@ -746,9 +770,9 @@ impl DownloadManager {
         tokio::spawn(async move {
             run_job(&inner, &model, &dest, &urls, &flag).await;
             let mut active = inner.active.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(current) = active.as_ref() {
-                if current.id == id && Arc::ptr_eq(&current.flag, &flag_for_clear) {
-                    *active = None;
+            if let Some(current) = active.get(&id) {
+                if Arc::ptr_eq(current, &flag_for_clear) {
+                    active.remove(&id);
                 }
             }
         });
@@ -764,8 +788,8 @@ impl DownloadManager {
         strata_bin: &str,
     ) -> Result<DownloadJob, String> {
         let dest = models_dir.join("models");
-        if self.has_active() {
-            return Err("已有模型正在下载，请等待完成或先暂停/取消".into());
+        if self.active_count() >= self.concurrency() {
+            return Err(self.slot_error());
         }
         let previous = self.job(&model.id);
         let preserve_bytes = previous
@@ -817,10 +841,7 @@ impl DownloadManager {
         let flag = Arc::new(AtomicU8::new(FLAG_NONE));
         {
             let mut active = self.inner.active.lock().unwrap_or_else(|e| e.into_inner());
-            *active = Some(Active {
-                id: model.id.clone(),
-                flag: flag.clone(),
-            });
+            active.insert(model.id.clone(), flag.clone());
         }
         let inner = self.inner.clone();
         let id = model.id.clone();
@@ -828,9 +849,9 @@ impl DownloadManager {
         tokio::spawn(async move {
             run_strata_job(&inner, &model, &models_dir, &dest, &hf_endpoint, &strata_bin, &flag).await;
             let mut active = inner.active.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(current) = active.as_ref() {
-                if current.id == id && Arc::ptr_eq(&current.flag, &flag_clear) {
-                    *active = None;
+            if let Some(current) = active.get(&id) {
+                if Arc::ptr_eq(current, &flag_clear) {
+                    active.remove(&id);
                 }
             }
         });
@@ -838,12 +859,10 @@ impl DownloadManager {
 
     pub fn pause(&self, id: &str) -> Result<DownloadJob, String> {
         let active = self.inner.active.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(a) = active.as_ref() {
-            if a.id == id {
-                a.flag.store(FLAG_PAUSE, Ordering::SeqCst);
-                drop(active);
-                return self.job(id).ok_or_else(|| "下载任务不存在".into());
-            }
+        if let Some(flag) = active.get(id) {
+            flag.store(FLAG_PAUSE, Ordering::SeqCst);
+            drop(active);
+            return self.job(id).ok_or_else(|| "下载任务不存在".into());
         }
         drop(active);
         let Some(job) = self.job(id) else {
@@ -865,12 +884,10 @@ impl DownloadManager {
             return Err("下载任务不存在".into());
         };
         let active = self.inner.active.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(a) = active.as_ref() {
-            if a.id == id {
-                a.flag.store(FLAG_CANCEL, Ordering::SeqCst);
-                drop(active);
-                return Ok(self.job(id).unwrap_or(job));
-            }
+        if let Some(flag) = active.get(id) {
+            flag.store(FLAG_CANCEL, Ordering::SeqCst);
+            drop(active);
+            return Ok(self.job(id).unwrap_or(job));
         }
         drop(active);
         if job.kind == "strata" {
@@ -945,10 +962,14 @@ async fn run_job(inner: &Arc<Inner>, model: &CatalogModel, dest: &Path, urls: &[
     let id = model.id.as_str();
     let part = part_path(dest);
 
-    let client = match reqwest::Client::builder()
-        .user_agent("FineStar/0.1")
-        .connect_timeout(Duration::from_secs(20))
-        .build()
+    let proxy = inner.proxy.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let client = match apply_proxy(
+        reqwest::Client::builder()
+            .user_agent("FineStar/0.1")
+            .connect_timeout(Duration::from_secs(20)),
+        &proxy,
+    )
+    .build()
     {
         Ok(c) => c,
         Err(e) => {
@@ -1251,6 +1272,16 @@ async fn run_strata_job(
             return;
         }
     };
+    let proxy = inner.proxy.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if proxy.eq_ignore_ascii_case("direct") {
+        cmd.env("NO_PROXY", "*").env("no_proxy", "*");
+    } else if !proxy.is_empty() && !proxy.eq_ignore_ascii_case("system") {
+        cmd.env("HTTP_PROXY", &proxy)
+            .env("HTTPS_PROXY", &proxy)
+            .env("ALL_PROXY", &proxy)
+            .env("http_proxy", &proxy)
+            .env("https_proxy", &proxy);
+    }
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
