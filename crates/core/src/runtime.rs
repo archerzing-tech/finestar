@@ -1662,6 +1662,10 @@ impl AppRuntime {
         let path = match target {
             "logs" => self.paths.logs_dir.clone(),
             "data" => self.paths.data_dir.clone(),
+            "engines" => self
+                .config()
+                .engines_root()
+                .unwrap_or_else(|| self.paths.data_dir.clone()),
             _ => self
                 .effective_models_dir()
                 .ok_or_else(|| "尚未设置模型目录".to_string())?,
@@ -1691,7 +1695,7 @@ impl AppRuntime {
 
     pub fn backup_strata_for_update(&self) -> Option<RuntimeBackup> {
         let cfg = self.config();
-        let resolved = strata::resolve_bin(&cfg.strata_bin);
+        let resolved = strata::resolve_bin_in(&cfg.strata_bin, cfg.engines_root().as_deref());
         let target = std::fs::canonicalize(&resolved).unwrap_or_else(|_| PathBuf::from(&resolved));
         let meta = std::fs::metadata(&target).ok()?;
         if !meta.is_file() {
@@ -1747,7 +1751,8 @@ impl AppRuntime {
 
     pub async fn runtime_info(&self) -> RuntimeInfo {
         let cfg = self.config();
-        let probe = StrataProvider::new(cfg.strata_bin.clone(), Vec::new()).probe().await;
+        let bin = strata::resolve_bin_in(&cfg.strata_bin, cfg.engines_root().as_deref());
+        let probe = StrataProvider::new(bin, Vec::new()).probe().await;
         let prev = self.load_runtime_backup();
         let file_ok = self.runtime_backup_file().is_file();
         let current = if probe.available { probe.version.clone() } else { None };
@@ -2094,7 +2099,7 @@ impl AppRuntime {
     }
 
     async fn strata_tuned_preset(&self, cfg: &AppConfig) -> Option<String> {
-        let bin = strata::resolve_bin(&cfg.strata_bin);
+        let bin = strata::resolve_bin_in(&cfg.strata_bin, cfg.engines_root().as_deref());
         let mut cmd = strata::tokio_command(&bin);
         cmd.args(["presets", "status", cfg.model_profile.trim(), "--output", "json"])
             .kill_on_drop(true)
@@ -2216,7 +2221,7 @@ impl AppRuntime {
                 return;
             }
         };
-        let bin = strata::resolve_bin(&cfg.strata_bin);
+        let bin = strata::resolve_bin_in(&cfg.strata_bin, cfg.engines_root().as_deref());
         let mut cmd = strata::tokio_command(&bin);
         cmd.arg("tune")
             .arg("auto")
@@ -2293,7 +2298,8 @@ impl AppRuntime {
 
     pub async fn strata_probe(&self) -> strata::StrataProbe {
         let cfg = self.config();
-        StrataProvider::new(cfg.strata_bin, cfg.strata_args).probe().await
+        let bin = strata::resolve_bin_in(&cfg.strata_bin, cfg.engines_root().as_deref());
+        StrataProvider::new(bin, cfg.strata_args).probe().await
     }
 
     pub async fn engine_probes(&self) -> Vec<engines::EngineProbe> {
@@ -2564,6 +2570,10 @@ impl MediaHost for RuntimeMediaHost {
             .upgrade()
             .map(|rt| rt.paths.data_dir.clone())
             .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    fn engines_dir(&self) -> Option<PathBuf> {
+        self.rt.upgrade().and_then(|rt| rt.config().engines_root())
     }
 
     fn hf_endpoint(&self) -> String {

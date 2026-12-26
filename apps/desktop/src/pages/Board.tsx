@@ -349,7 +349,7 @@ function GpuTimeline({ demo, owner, t }: { demo: boolean; owner: 'lang' | 'view'
       </div>
       <div className="mk-chart" style={{ paddingBottom: 0 }}>
         <svg viewBox="0 0 600 104" preserveAspectRatio="none" aria-hidden="true">
-          <g fontFamily="JetBrains Mono,monospace" fontSize="9" fill="#8A8C86">
+          <g fontFamily="Consolas,Cascadia Mono,monospace" fontSize="11" fill="#A8ADA9">
             <text x="0" y="26">{t('vboard.laneLang')}</text>
             <text x="0" y="78">{t('vboard.laneView')}</text>
           </g>

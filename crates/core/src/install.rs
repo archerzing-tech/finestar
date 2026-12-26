@@ -960,13 +960,21 @@ fn copy_tree_files(src: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn install_llamacpp(github_mirror: &str, data_dir: &Path) -> Result<String, String> {
-    let result = install_llamacpp_inner(github_mirror, data_dir).await;
+pub async fn install_llamacpp(
+    github_mirror: &str,
+    data_dir: &Path,
+    engines_dir: Option<&Path>,
+) -> Result<String, String> {
+    let result = install_llamacpp_inner(github_mirror, data_dir, engines_dir).await;
     finish(COMPONENT_LLAMA, &result);
     result
 }
 
-async fn install_llamacpp_inner(github_mirror: &str, data_dir: &Path) -> Result<String, String> {
+async fn install_llamacpp_inner(
+    github_mirror: &str,
+    data_dir: &Path,
+    engines_dir: Option<&Path>,
+) -> Result<String, String> {
     begin(COMPONENT_LLAMA, InstallPhase::Resolving, "获取 llama.cpp 最新版本");
     let tag = latest_llamacpp_tag(github_mirror)
         .await
@@ -991,7 +999,10 @@ async fn install_llamacpp_inner(github_mirror: &str, data_dir: &Path) -> Result<
     if !downloaded {
         return Err(format!("下载 llama.cpp 失败：{}", errors.join("；")));
     }
-    let dest = data_dir.join("engines").join("llama");
+    let dest = match engines_dir {
+        Some(root) => root.join("llama"),
+        None => data_dir.join("engines").join("llama"),
+    };
     let _ = std::fs::remove_dir_all(&dest);
     std::fs::create_dir_all(&dest).map_err(|e| format!("无法创建 {}：{e}", dest.display()))?;
     update_progress(COMPONENT_LLAMA, |p| {
@@ -1040,8 +1051,8 @@ async fn install_llamacpp_inner(github_mirror: &str, data_dir: &Path) -> Result<
     Ok(format!("llama.cpp 已安装：{}", final_bin.display()))
 }
 
-pub async fn install_strata(github_mirror: &str) -> Result<String, String> {
-    let result = install_strata_inner(github_mirror).await;
+pub async fn install_strata(github_mirror: &str, engines_dir: Option<&Path>) -> Result<String, String> {
+    let result = install_strata_inner(github_mirror, engines_dir).await;
     finish(COMPONENT_STRATA, &result);
     result
 }
@@ -1069,9 +1080,13 @@ fn strata_feeds(github_mirror: &str) -> Vec<String> {
     feeds
 }
 
-async fn install_strata_inner(github_mirror: &str) -> Result<String, String> {
+async fn install_strata_inner(github_mirror: &str, engines_dir: Option<&Path>) -> Result<String, String> {
     begin(COMPONENT_STRATA, InstallPhase::Resolving, "获取 Strata 安装脚本");
     let feeds = strata_feeds(github_mirror);
+    // The official installer honours STRATA_DATA_DIR (and STRATA_BIN_DIR on Unix),
+    // so a custom engines folder keeps the whole Strata install there.
+    let strata_data_dir = engines_dir.map(|root| root.join("strata").to_string_lossy().into_owned());
+    let strata_bin_dir = engines_dir.map(|root| root.join("strata").join("bin").to_string_lossy().into_owned());
     if cfg!(target_os = "windows") {
         let script = std::env::temp_dir().join("finestar-strata-install.ps1");
         download_github_candidates(COMPONENT_STRATA, STRATA_INSTALL_PS1, github_mirror, &script).await?;
@@ -1092,10 +1107,14 @@ async fn install_strata_inner(github_mirror: &str) -> Result<String, String> {
         let monitor = tokio::spawn(monitor_strata_windows_download(started));
         let mut last_error = String::new();
         for feed in &feeds {
+            let mut envs: Vec<(&str, &str)> = vec![("STRATA_FEED", feed.as_str())];
+            if let Some(dir) = strata_data_dir.as_deref() {
+                envs.push(("STRATA_DATA_DIR", dir));
+            }
             let out = run_command_env(
                 "powershell",
                 &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &command],
-                &[("STRATA_FEED", feed.as_str())],
+                &envs,
                 1800,
             )
             .await;
@@ -1123,11 +1142,18 @@ async fn install_strata_inner(github_mirror: &str) -> Result<String, String> {
         let script_path = script.to_string_lossy().to_string();
         let mut last_error = String::new();
         for feed in &feeds {
+            let mut envs: Vec<(&str, &str)> = vec![("STRATA_FEED", feed.as_str())];
+            if let Some(dir) = strata_data_dir.as_deref() {
+                envs.push(("STRATA_DATA_DIR", dir));
+            }
+            if let Some(dir) = strata_bin_dir.as_deref() {
+                envs.push(("STRATA_BIN_DIR", dir));
+            }
             let out = run_script_streaming(
                 COMPONENT_STRATA,
                 "sh",
                 &[&script_path],
-                &[("STRATA_FEED", feed.as_str())],
+                &envs,
                 1800,
                 "正在安装 Strata",
             )

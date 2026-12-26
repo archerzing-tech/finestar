@@ -15,6 +15,7 @@ import {
   type InstallProgress,
   type InstallProgressMap,
 } from './api';
+import { fetchMediaSnapshot, type MediaSnapshot } from './mediaApi';
 import type { Lang } from './types';
 
 interface Props {
@@ -121,6 +122,25 @@ function useDownloadJobs(active: boolean): DownloadJob[] {
   return jobs;
 }
 
+function useMediaSnapshot(active: boolean): MediaSnapshot | null {
+  const [snap, setSnap] = useState<MediaSnapshot | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    let alive = true;
+    const tick = async () => {
+      const m = await fetchMediaSnapshot();
+      if (alive && m) setSnap(m);
+    };
+    void tick();
+    const timer = window.setInterval(tick, 1500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [active]);
+  return snap;
+}
+
 function closeForUpdate() {
   const tauri = (window as unknown as { __TAURI__?: { window?: { getCurrentWindow?: () => { close: () => void } } } }).__TAURI__;
   const win = tauri?.window?.getCurrentWindow?.();
@@ -137,6 +157,7 @@ export default function DownloadCenter({ lang, progress, active, appUpdate, onAp
   const closeRef = useRef(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const jobs = useDownloadJobs(active);
+  const mediaSnap = useMediaSnapshot(active);
 
   // App update progress is polled even when the panel is closed. This keeps
   // the header button in sync and lets the app restart as soon as an update
@@ -229,6 +250,32 @@ export default function DownloadCenter({ lang, progress, active, appUpdate, onAp
           }
         : null,
       stateKey: installPhaseKey(p),
+    });
+  });
+
+  ([
+    { key: 'media:engine', setup: mediaSnap?.engine_setup, title: t('vboard.tela'), downloading: t('vset.engineDownloading') },
+    { key: 'media:ffmpeg', setup: mediaSnap?.ffmpeg_setup, title: t('vboard.ffmpeg'), downloading: t('vset.ffmpegDownloading') },
+  ]).forEach(({ key, setup, title, downloading }) => {
+    if (!setup || (setup.state !== 'downloading' && setup.state !== 'extracting')) return;
+    const extracting = setup.state === 'extracting';
+    const percent = setup.total_bytes > 0
+      ? Math.max(0, Math.min(100, (setup.downloaded_bytes / setup.total_bytes) * 100))
+      : null;
+    items.push({
+      key,
+      title,
+      subtitle: setup.message || downloading,
+      percent: extracting ? null : percent,
+      downloaded: setup.downloaded_bytes,
+      total: setup.total_bytes > 0 ? setup.total_bytes : null,
+      speed: 0,
+      paused: false,
+      pausable: false,
+      active: true,
+      onPause: null,
+      onResume: null,
+      stateKey: extracting ? 'prog.installing' : 'mod.downloading',
     });
   });
 

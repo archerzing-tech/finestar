@@ -222,7 +222,7 @@ fn find_setup_root(path: &Path) -> Option<PathBuf> {
     None
 }
 
-fn find_strata_root(strata_bin: &str) -> Option<PathBuf> {
+pub(crate) fn find_strata_root(strata_bin: &str) -> Option<PathBuf> {
     let resolved = crate::providers::strata::resolve_bin(strata_bin.trim());
     let bin = resolved.trim();
     if !bin.is_empty() && (bin.contains('/') || bin.contains('\\')) {
@@ -257,7 +257,7 @@ fn find_strata_root(strata_bin: &str) -> Option<PathBuf> {
     None
 }
 
-fn find_strata_python(root: &Path) -> Option<String> {
+pub(crate) fn find_strata_python(root: &Path) -> Option<String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if cfg!(windows) {
         candidates.push(root.join("python").join("python.exe"));

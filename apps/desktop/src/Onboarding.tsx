@@ -77,14 +77,17 @@ function matchesLocal(c: Choice, locals: LocalModel[]): LocalModel | undefined {
   if (c.kind === 'local') return locals.find((m) => m.id === c.local.id) ?? c.local;
   if (c.kind === 'strata') {
     const hay = c.item.id.toLowerCase();
-    return locals.find(
-      (m) =>
+    const model = c.item.model.toLowerCase();
+    return locals.find((m) => {
+      const nm = m.name.toLowerCase();
+      return (
         m.format === 'strata' &&
-        (m.name === c.item.model ||
-          m.name.endsWith(`-${c.item.model}`) ||
+        (nm === model ||
+          nm.endsWith(`-${model}`) ||
           m.name === c.item.display_name ||
-          m.name.toLowerCase().includes(hay)),
-    );
+          nm.includes(hay))
+      );
+    });
   }
   const target = normPath(c.item.dest_path);
   const file = c.item.file_name.toLowerCase();

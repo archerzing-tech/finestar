@@ -100,6 +100,7 @@ export interface AppConfig {
   model_profile: string;
   model_id: string;
   models_dir: string;
+  engines_dir: string;
   engine: string;
   llama_bin: string;
   llama_args: string[];
@@ -761,7 +762,7 @@ export async function cleanStorage(): Promise<{ ok: boolean; result?: StorageCle
   }
 }
 
-export async function openStoragePath(target: 'models' | 'logs' | 'data'): Promise<{ ok: boolean; error?: string }> {
+export async function openStoragePath(target: 'models' | 'logs' | 'data' | 'engines'): Promise<{ ok: boolean; error?: string }> {
   return postAction('/api/storage/open', { target });
 }
 

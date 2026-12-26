@@ -7,12 +7,13 @@
 
 use crate::downloads::{DownloadJob, DownloadManager, DownloadState};
 use crate::models;
-use serde::Serialize;
-use std::path::Path;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
 
 const GB: u64 = 1_073_741_824;
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StrataModel {
     pub id: String,
     pub display_name: String,
@@ -154,11 +155,47 @@ pub fn models() -> Vec<StrataModel> {
             false,
             "3-bit 量化，质量更好，适合 16 GB 显存、64 GB 以上内存。",
         ),
+        model(
+            "strata-deepseek41-iq1_s",
+            "DeepSeek-V4.1-Flash-1214 · GSQ-RCO IQ1_S",
+            "deepseek41",
+            "GSQ-RCO-IQ1_S",
+            "GSQ-RCO-IQ1_S",
+            208,
+            12,
+            64,
+            false,
+            "GSQ-RCO IQ1_S（1.50 bpw，5 分片，含 Engram、DSpark-3 与视觉；12–24 GB 显存 + 96–128 GB 内存，默认均衡版）。",
+        ),
+        model(
+            "strata-deepseek41-iq1_m",
+            "DeepSeek-V4.1-Flash-1214 · GSQ-RCO IQ1_M",
+            "deepseek41",
+            "GSQ-RCO-IQ1_M",
+            "GSQ-RCO-IQ1_M",
+            224,
+            16,
+            128,
+            false,
+            "GSQ-RCO IQ1_M（1.75 bpw，5 分片，含 Engram、DSpark-3 与视觉；16–32 GB 显存 + 128 GB 内存，高精度版）。",
+        ),
+        model(
+            "strata-deepseek41-iq2_xxs",
+            "DeepSeek-V4.1-Flash-1214 · GSQ-RCO IQ2_XXS",
+            "deepseek41",
+            "GSQ-RCO-IQ2_XXS",
+            "GSQ-RCO-IQ2_XXS",
+            241,
+            24,
+            128,
+            false,
+            "GSQ-RCO IQ2_XXS（2.00 bpw，5 分片，含 Engram、DSpark-3 与视觉；24–32 GB 显存 + 128–192 GB 内存，日常主力版）。",
+        ),
     ]
 }
 
 pub fn find(id: &str) -> Option<StrataModel> {
-    models().into_iter().find(|m| m.id == id)
+    current_models().into_iter().find(|m| m.id == id)
 }
 
 impl StrataModel {
@@ -167,6 +204,7 @@ impl StrataModel {
         match self.family.as_str() {
             "qwen4-35b-a3b" => "qwen4-35b-a3b".into(),
             "qwen36" => format!("qwen36-{}", self.model),
+            "deepseek41" => "deepseek41".into(),
             _ => self.model.clone(),
         }
     }
@@ -182,9 +220,194 @@ impl StrataModel {
                     || name.contains(&format!("qwen36-{model}"))
             }
             "qwen" => name.ends_with(&format!("qwen3.8-flash-next-{model}")),
-            _ => false,
+            "deepseek41" => {
+                name.ends_with(&format!("deepseek-v4.1-flash-{model}"))
+                    || name.ends_with(&format!("deepseek-v4.1-flash-1214-{model}"))
+            }
+            _ => {
+                name == model
+                    || name.ends_with(&format!("-{model}"))
+                    || (name.contains(&self.family.to_ascii_lowercase())
+                        && name.ends_with(&model))
+            }
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CatalogCache {
+    updated_at: i64,
+    models: Vec<StrataModel>,
+}
+
+static CURRENT: OnceLock<RwLock<Vec<StrataModel>>> = OnceLock::new();
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn merge_models(extra: Vec<StrataModel>) -> Vec<StrataModel> {
+    let mut out = models();
+    for item in extra {
+        let exists = out.iter().any(|m| {
+            m.family.eq_ignore_ascii_case(&item.family) && m.model.eq_ignore_ascii_case(&item.model)
+        });
+        if !exists && !out.iter().any(|m| m.id == item.id) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+fn set_current(list: Vec<StrataModel>) {
+    if let Some(lock) = CURRENT.get() {
+        *lock.write().unwrap_or_else(|e| e.into_inner()) = list;
+    } else {
+        let _ = CURRENT.set(RwLock::new(list));
+    }
+}
+
+fn current_models() -> Vec<StrataModel> {
+    CURRENT
+        .get()
+        .map(|lock| lock.read().unwrap_or_else(|e| e.into_inner()).clone())
+        .unwrap_or_else(models)
+}
+
+pub fn cache_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("cache").join("strata_models.json")
+}
+
+/// Load the previous local cache (if any) and merge it with the built-in list.
+pub fn init_cache(path: &Path) {
+    let cached: Vec<StrataModel> = std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<CatalogCache>(&b).ok())
+        .map(|c| c.models)
+        .unwrap_or_default();
+    set_current(merge_models(cached));
+}
+
+fn sanitize_id_part(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+fn parse_catalog_rows(raw: &str) -> Result<Vec<StrataModel>, String> {
+    let rows: Vec<serde_json::Value> = serde_json::from_str(raw)
+        .map_err(|e| format!("Strata 模型目录格式错误：{e}"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let get_str = |key: &str| {
+            row.get(key)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string()
+        };
+        let family = get_str("family");
+        let model = get_str("model");
+        if family.is_empty() || model.is_empty() {
+            continue;
+        }
+        if row.get("offered").and_then(|v| v.as_bool()) == Some(false) {
+            continue;
+        }
+        let title = {
+            let t = get_str("family_title");
+            if t.is_empty() { family.clone() } else { t }
+        };
+        let download_gb = row.get("download_gb").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let need_vram = row.get("need_vram_gb").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let need_ram = row.get("need_ram_gb").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let about = get_str("about");
+        out.push(StrataModel {
+            id: format!("strata-{}-{}", sanitize_id_part(&family), sanitize_id_part(&model)),
+            display_name: format!("{title} · {model}"),
+            family,
+            model: model.clone(),
+            quant: model,
+            size_bytes: (download_gb.max(0.0) * 1_000_000_000.0).round() as u64,
+            min_vram_gb: if need_vram > 0.0 { need_vram.ceil() as u32 } else { 0 },
+            min_ram_gb: if need_ram > 0.0 { need_ram.ceil() as u32 } else { 0 },
+            description: about,
+            recommended: row.get("recommended").and_then(|v| v.as_bool()).unwrap_or(false),
+        });
+    }
+    if out.is_empty() {
+        return Err("Strata 模型目录为空".into());
+    }
+    Ok(out)
+}
+
+const CATALOG_SCRIPT: &str = r#"
+import sys, os, json, dataclasses
+root = sys.argv[1]
+sys.path.insert(0, root)
+sys.path.insert(0, os.path.join(root, 'tools'))
+from strata_cli.launch.catalog import Catalog
+cat = Catalog(src=root, root=root)
+hw = {'ram_gb': 64.0, 'gpus': [], 'disk_free_gb': None, 'os': 'Windows', 'cpu': {'avx2': True}}
+rows = cat.rows(hw=hw)
+out = []
+for r in rows:
+    d = dataclasses.asdict(r)
+    out.append({k: d.get(k) for k in ('family','family_title','model','id','about','download_gb','need_vram_gb','need_ram_gb','offered','recommended')})
+print(json.dumps(out, ensure_ascii=False))
+"#;
+
+/// Refresh the local cache once from the installed Strata catalog.
+/// A failed refresh keeps the current cache untouched.
+pub fn refresh_cache(path: &Path, strata_bin: &str, engines_root: Option<&Path>) -> Result<usize, String> {
+    let resolved = crate::providers::strata::resolve_bin_in(strata_bin, engines_root);
+    let root = crate::downloads::find_strata_root(&resolved)
+        .ok_or_else(|| "未找到 Strata 安装".to_string())?;
+    let python = crate::downloads::find_strata_python(&root)
+        .ok_or_else(|| "未找到 Strata 的 Python 运行环境".to_string())?;
+    let mut cmd = std::process::Command::new(python);
+    cmd.arg("-c")
+        .arg(CATALOG_SCRIPT)
+        .arg(&root)
+        .current_dir(&root)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONNOUSERSITE", "1")
+        .env_remove("PYTHONHOME")
+        .env_remove("PYTHONPATH")
+        .stdin(std::process::Stdio::null());
+    crate::process::std_no_window(&mut cmd);
+    let output = cmd.output().map_err(|e| format!("无法启动 Strata 目录读取：{e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        let tail: String = err.trim().chars().rev().take(300).collect::<String>().chars().rev().collect();
+        return Err(format!("读取 Strata 模型目录失败：{tail}"));
+    }
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let rows = parse_catalog_rows(raw.trim())?;
+    let merged = merge_models(rows);
+    let cache = CatalogCache { updated_at: now_secs(), models: merged.clone() };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("无法创建缓存目录：{e}"))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let bytes = serde_json::to_vec_pretty(&cache).map_err(|e| format!("无法序列化缓存：{e}"))?;
+    std::fs::write(&tmp, bytes).map_err(|e| format!("无法写入缓存：{e}"))?;
+    if std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(path);
+        std::fs::rename(&tmp, path).map_err(|e| format!("无法保存缓存：{e}"))?;
+    }
+    let count = merged.len();
+    set_current(merged);
+    Ok(count)
 }
 
 /// Strata catalog entry joined with its installed / download state for the UI.
@@ -203,7 +426,7 @@ pub fn items(
     strata_dir: Option<&Path>,
 ) -> Vec<StrataItem> {
     let local = strata_dir.map(models::discover_strata_models).unwrap_or_default();
-    models()
+    current_models()
         .into_iter()
         .map(|model| {
             let job = downloads.job(&model.id);
@@ -230,9 +453,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_has_eight_unique_entries_with_valid_strata_fields() {
+    fn catalog_has_eleven_unique_entries_with_valid_strata_fields() {
         let all = models();
-        assert_eq!(all.len(), 8);
+        assert_eq!(all.len(), 11);
         for (i, m) in all.iter().enumerate() {
             assert!(!m.id.is_empty());
             assert!(!m.family.is_empty());
@@ -260,5 +483,10 @@ mod tests {
         let q2 = find("strata-qwen-q2_0").unwrap();
         assert!(q2.matches_config_name("qwen3.8-flash-next-q2_0"));
         assert!(!q2.matches_config_name("qwen3.8-flash-next-iq3_xxs"));
+
+        let ds = find("strata-deepseek41-iq1_s").unwrap();
+        assert!(ds.matches_config_name("deepseek-v4.1-flash-gsq-rco-iq1_s"));
+        assert!(!ds.matches_config_name("deepseek-v4.1-flash-gsq-rco-iq1_m"));
+        assert_eq!(ds.target_folder(), "deepseek41");
     }
 }

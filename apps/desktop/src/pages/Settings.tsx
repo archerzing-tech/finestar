@@ -66,21 +66,24 @@ interface Props {
 const ARGS_HINT = 'serve --profile {profile} --host 127.0.0.1 --port {port}';
 type SetTab = 'lang' | 'view' | 'general';
 interface EngineForm {
-  tela_bin: string;
   models_dir: string;
   output_dir: string;
-  ffmpeg_dir: string;
   gpu_mode: string;
   gpu_device: string;
   auto_yield: boolean;
 }
+
+const shortVersion = (v?: string | null): string => {
+  if (!v) return '';
+  const s = v.split(' (')[0].trim();
+  return s.length > 36 ? `${s.slice(0, 35)}…` : s;
+};
 
 export default function Settings({ snapshot, lang, domain, demo, onLang, onToast, onCopy, onSnapshot, onStart, onStop, onGo }: Props) {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const [tab, setTab] = useState<SetTab>(domain === 'view' ? 'view' : 'lang');
   const [media, setMedia] = useState<MediaSnapshot | null>(null);
   const [engineForm, setEngineForm] = useState<EngineForm | null>(null);
-  const engineLoaded = useRef(false);
   const [cfg, setCfg] = useState<AppConfig | null>(null);
   const [argsText, setArgsText] = useState('');
   const [saving, setSaving] = useState(false);
@@ -101,6 +104,10 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
   const [rtInfo, setRtInfo] = useState<RuntimeInfo | null>(null);
   const [rtConfirm, setRtConfirm] = useState(false);
   const [rtBusy, setRtBusy] = useState(false);
+  const enginesFieldRef = useRef<HTMLDivElement | null>(null);
+  const enginesInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingEnginesFocus = useRef(false);
+  const [enginesFlash, setEnginesFlash] = useState(false);
   const tsProgress = useInstallProgressMap();
   const strataProgress = tsProgress;
   const installingTs = isInstallActive(tsProgress.tailscale);
@@ -160,10 +167,8 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
   useEffect(() => {
     if (!demo || tab !== 'view') return;
     setEngineForm({
-      tela_bin: 'tela',
       models_dir: demo ? '/Users/studio/models' : '',
       output_dir: demo ? '/Users/studio/outputs' : '',
-      ffmpeg_dir: '',
       gpu_mode: 'exclusive',
       gpu_device: '0',
       auto_yield: true,
@@ -171,15 +176,12 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
   }, [demo, tab]);
 
   useEffect(() => {
-    if (demo || tab !== 'view' || engineLoaded.current) return;
+    if (demo || tab !== 'view') return;
     fetchConfig().then((c) => {
       if (!c) return;
-      engineLoaded.current = true;
       setEngineForm({
-        tela_bin: c.media_tela_bin ?? 'tela',
         models_dir: c.media_models_dir ?? '',
         output_dir: c.media_output_dir ?? '',
-        ffmpeg_dir: c.media_ffmpeg_dir ?? '',
         gpu_mode: c.media_gpu_mode ?? 'exclusive',
         gpu_device: c.media_gpu_device == null ? '' : String(c.media_gpu_device),
         auto_yield: !!c.media_auto_yield,
@@ -213,10 +215,8 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
     const gpu = engineForm.gpu_device.trim();
     const res = await saveConfig({
       ...current,
-      media_tela_bin: engineForm.tela_bin.trim() || 'tela',
       media_models_dir: engineForm.models_dir.trim(),
       media_output_dir: engineForm.output_dir.trim(),
-      media_ffmpeg_dir: engineForm.ffmpeg_dir.trim(),
       media_gpu_mode: engineForm.gpu_mode,
       media_gpu_device: gpu === '' ? null : Number(gpu),
       media_auto_yield: engineForm.auto_yield,
@@ -313,6 +313,7 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
       if (res.data) onSnapshot(res.data);
       onToast(t('set.saved'));
       fetchStrata().then(setStrata);
+      fetchEngines().then((list) => list && setEngines(list));
       fetchStorage().then(setStorage);
       fetchRuntimeInfo().then(setRtInfo);
     } else {
@@ -365,7 +366,30 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
     fetchStorage().then(setStorage);
   };
 
-  const doOpenStorage = async (target: 'models' | 'logs') => {
+  const flashEnginesField = () => {
+    enginesFieldRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    enginesInputRef.current?.focus({ preventScroll: true });
+    setEnginesFlash(true);
+    window.setTimeout(() => setEnginesFlash(false), 1600);
+  };
+
+  const openEnginesDirSetting = () => {
+    if (tab === 'general') {
+      flashEnginesField();
+    } else {
+      pendingEnginesFocus.current = true;
+      setTab('general');
+    }
+  };
+
+  useEffect(() => {
+    if (tab !== 'general' || !pendingEnginesFocus.current || !cfg) return;
+    pendingEnginesFocus.current = false;
+    const timer = window.setTimeout(flashEnginesField, 60);
+    return () => window.clearTimeout(timer);
+  }, [tab, cfg]);
+
+  const doOpenStorage = async (target: 'models' | 'logs' | 'engines') => {
     if (demo) {
       onToast(t('set.demoNote'));
       return;
@@ -619,6 +643,61 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
     else if (!res.ok && res.error) onToast(res.error);
   };
 
+  const pickEnginesDir = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    if (!cfg) return;
+    const res = await pickFolder(cfg.engines_dir || undefined);
+    if (res.ok && res.path) update('engines_dir', res.path);
+    else if (!res.ok && res.error) onToast(res.error);
+  };
+
+  const pickLlamaBin = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    if (!cfg) return;
+    const res = await pickFile(cfg.llama_bin || undefined);
+    if (res.ok && res.path) update('llama_bin', res.path);
+    else if (!res.ok && res.error) onToast(res.error);
+  };
+
+  const pickStrataBin = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    if (!cfg) return;
+    const res = await pickFile(cfg.strata_bin || undefined);
+    if (res.ok && res.path) update('strata_bin', res.path);
+    else if (!res.ok && res.error) onToast(res.error);
+  };
+
+  const pickTelaBin = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    if (!cfg) return;
+    const res = await pickFile(cfg.media_tela_bin || undefined);
+    if (res.ok && res.path) update('media_tela_bin', res.path);
+    else if (!res.ok && res.error) onToast(res.error);
+  };
+
+  const pickFfmpegDir = async () => {
+    if (demo) {
+      onToast(t('set.demoNote'));
+      return;
+    }
+    if (!cfg) return;
+    const res = await pickFolder(cfg.media_ffmpeg_dir || undefined);
+    if (res.ok && res.path) update('media_ffmpeg_dir', res.path);
+    else if (!res.ok && res.error) onToast(res.error);
+  };
+
   const pickTsInstaller = async () => {
     if (demo) {
       onToast(t('set.demoNote'));
@@ -652,6 +731,7 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
       : t('svc.startingTitle'));
   const strataReady = !!strata?.available;
   const llama = engines.find((e) => e.engine === 'llama.cpp');
+  const strataEngine = engines.find((e) => e.engine === 'strata');
   const maya = engines.find((e) => e.engine === 'maya');
   const anyEngineReady = strataReady || !!llama?.available || !!maya?.available;
   const modelReady = !!(cfg?.model_path?.trim() || snapshot.model_path);
@@ -702,108 +782,96 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
             <h2>{t('set.stepDeps')}</h2>
             <span className="en">DEPENDENCIES</span>
             <div className="r">
+              <button className="btn ghost xs" type="button" onClick={openEnginesDirSetting}>
+                {t('st.setEnginesDir')}
+              </button>
               <span className={`pill ${anyEngineReady ? 'on' : 'warn'}`}>{anyEngineReady ? t('set.stepDone') : t('set.stepPending')}</span>
             </div>
           </div>
-          <div>
-            <div className="kv" style={{ flexWrap: 'wrap' }}>
-              <span className="k">Strata</span>
-              <span className="v" style={{ minWidth: 180, color: strata?.available ? (updates?.strata.update_available ? '#E6BF6E' : '#8FBF6A') : strata ? '#E08A78' : 'var(--ink-3)' }}>
+          <div className="eng-list">
+            <div className="eng-row">
+              <span className="eng-name">Strata</span>
+              <span className={`eng-state ${strata?.available ? 'ok' : strata ? 'err' : ''}`} title={strata?.detail ?? undefined}>
                 {strata
                   ? strata.available
-                    ? `${t('set.strataOk')} · ${strata.version ?? ''}${updates?.strata.update_available ? ` · ${t('upd.available', { latest: updates.strata.latest ?? '' })}` : ''}`
-                    : `${t('set.strataMissing')} · ${strata.detail ?? ''}`
+                    ? `${t('set.strataOk')}${strata.version ? ` · ${shortVersion(strata.version)}` : ''}`
+                    : t('set.strataMissing')
                   : '—'}
               </span>
-              {strata && !strata.available && (
-                <button className="btn amber sm" disabled={installingStrata} onClick={installStrata} style={{ flex: 'none' }}>
-                  {installingStrata ? t('mod.installingStrata') : t('mod.installStrata')}
-                </button>
-              )}
-              {strata?.available && (updates?.strata.update_available || installingStrata) && (
-                <button className="btn amber sm" disabled={installingStrata} onClick={installStrata} style={{ flex: 'none' }}>
-                  {installingStrata ? t('upd.updating') : t('upd.update')}
-                </button>
-              )}
-              {installingStrata && <InstallProgressBar component="strata" progress={strataProgress} lang={lang} />}
-              {rtInfo?.previous_version && (
-                <span className="small muted" style={{ flexBasis: '100%', paddingLeft: 0 }}>
-                  {t('rt.previous')} · {rtInfo.previous_version}
-                  {rtInfo.previous_saved_at ? ` · ${t('rt.savedAt', { time: fmtTime(rtInfo.previous_saved_at) })}` : ''}
-                </span>
-              )}
-              {rtInfo && !rtInfo.can_rollback && strata?.available && (
-                <span className="small muted" style={{ flexBasis: '100%', paddingLeft: 0 }}>{t('rt.noPrevious')}</span>
-              )}
-              {rtInfo?.can_rollback && (
-                <button
-                  className="btn ghost sm"
-                  disabled={rtBusy || installingStrata}
-                  onClick={() => setRtConfirm(true)}
-                  style={{ flex: 'none' }}
-                >
-                  {rtBusy ? t('rt.rollingBack') : t('rt.rollback')}
-                </button>
-              )}
-            </div>
-            <div className="kv" style={{ flexWrap: 'wrap' }}>
-              <span className="k">llama.cpp</span>
-              <span className="v" style={{ minWidth: 180, color: llama?.available ? '#8FBF6A' : llama ? '#E08A78' : 'var(--ink-3)' }}>
-                {llama
-                  ? llama.available
-                    ? `${t('set.engineOk')}${llama.version ? ` · ${llama.version}` : ''}`
-                    : `${t('set.engineMissing')}${llama.detail ? ` · ${llama.detail}` : ''}`
-                  : '—'}
-              </span>
-              {!llama?.available && (
-                <button className="btn amber sm" disabled={installingLlama} onClick={installLlama} style={{ flex: 'none' }}>
-                  {installingLlama ? t('mod.installingLlama') : t('mod.installLlama')}
-                </button>
-              )}
-              {llama?.available && (
-                <button className="btn amber sm" disabled={installingLlama} onClick={installLlama} style={{ flex: 'none' }}>
-                  {installingLlama ? t('upd.updating') : t('upd.update')}
-                </button>
-              )}
-              {installingLlama && <InstallProgressBar component="llamacpp" progress={tsProgress} lang={lang} />}
-            </div>
-            <div className="kv" style={{ flexWrap: 'wrap' }}>
-              <span className="k" style={{ width: 112, display: 'flex', alignItems: 'center', gap: 6 }}>
-                Maya
-                <span className="pill off">{t('set.optional')}</span>
-              </span>
-              <span className="v" style={{ minWidth: 180, color: maya?.available ? '#8FBF6A' : maya ? '#E6BF6E' : 'var(--ink-3)' }}>
-                {maya
-                  ? maya.available
-                    ? `${t('set.engineOk')}${maya.version ? ` · ${maya.version}` : ''}`
-                    : `${t('set.engineMissing')} · ${t('set.mayaHint')}`
-                  : t('set.mayaHint')}
+              <span className="eng-path" title={strataEngine?.bin || undefined}>{strataEngine?.bin || '—'}</span>
+              <span className="eng-actions">
+                {strata && !strata.available && (
+                  <button className="btn amber sm" disabled={installingStrata} onClick={installStrata}>
+                    {installingStrata ? t('mod.installingStrata') : t('mod.installStrata')}
+                  </button>
+                )}
+                {strata?.available && (updates?.strata.update_available || installingStrata) && (
+                  <button className="btn amber sm" disabled={installingStrata} onClick={installStrata}>
+                    {installingStrata ? t('upd.updating') : t('upd.update')}
+                  </button>
+                )}
+                {rtInfo?.can_rollback && (
+                  <button
+                    className="btn ghost sm"
+                    disabled={rtBusy || installingStrata}
+                    onClick={() => setRtConfirm(true)}
+                    title={rtInfo.previous_version ? `${rtInfo.previous_version}${rtInfo.previous_saved_at ? ` · ${t('rt.savedAt', { time: fmtTime(rtInfo.previous_saved_at) })}` : ''}` : undefined}
+                  >
+                    {rtBusy ? t('rt.rollingBack') : t('rt.rollback')}
+                  </button>
+                )}
+                {installingStrata && <InstallProgressBar component="strata" progress={strataProgress} lang={lang} />}
               </span>
             </div>
-            <div className="kv" style={{ flexWrap: 'wrap' }}>
-              <span className="k" style={{ width: 112, display: 'flex', alignItems: 'center', gap: 6 }}>
-                Tailscale
-                <span className="pill off">{t('set.optional')}</span>
+            <div className="eng-row">
+              <span className="eng-name">llama.cpp</span>
+              <span className={`eng-state ${llama?.available ? 'ok' : llama ? 'err' : ''}`} title={llama?.detail ?? undefined}>
+                {llama ? (llama.available ? `${t('set.engineOk')}${llama.version ? ` · ${shortVersion(llama.version)}` : ''}` : t('set.engineMissing')) : '—'}
               </span>
-              <span className="v" style={{ minWidth: 180, color: ts?.installed ? (updates?.tailscale.update_available ? '#E6BF6E' : ts.running ? '#8FBF6A' : '#E6BF6E') : ts ? '#E08A78' : 'var(--ink-3)' }}>
-                {ts
-                  ? `${ts.installed ? (ts.running ? 'Running' : 'Stopped') : t('rem.tsNotInstalled')}${ts.version ? ` · ${ts.version}` : ''}${ts.dns_name ? ` · ${ts.dns_name}` : ''}${ts.detail ? ` · ${ts.detail}` : ''}${updates?.tailscale.update_available ? ` · ${t('upd.available', { latest: updates.tailscale.latest ?? '' })}` : ''}`
-                  : '—'}
+              <span className="eng-path" title={llama?.bin || undefined}>{llama?.bin || '—'}</span>
+              <span className="eng-actions">
+                {!llama?.available && (
+                  <button className="btn amber sm" disabled={installingLlama} onClick={installLlama}>
+                    {installingLlama ? t('mod.installingLlama') : t('mod.installLlama')}
+                  </button>
+                )}
+                {llama?.available && (
+                  <button className="btn amber sm" disabled={installingLlama} onClick={installLlama}>
+                    {installingLlama ? t('upd.updating') : t('upd.update')}
+                  </button>
+                )}
+                {installingLlama && <InstallProgressBar component="llamacpp" progress={tsProgress} lang={lang} />}
               </span>
-              {ts && !ts.installed && (
-                <button className="btn amber sm" disabled={installingTs} onClick={installTs} style={{ flex: 'none' }}>
-                  {installingTs ? t('rem.installing') : t('rem.installBtn')}
-                </button>
-              )}
-              {ts?.installed && (updates?.tailscale.update_available || installingTs) && (
-                <button className="btn amber sm" disabled={installingTs} onClick={installTs} style={{ flex: 'none' }}>
-                  {installingTs ? t('upd.updating') : t('upd.update')}
-                </button>
-              )}
-              {installingTs && <InstallProgressBar component="tailscale" progress={tsProgress} lang={lang} />}
+            </div>
+            <div className="eng-row">
+              <span className="eng-name">Maya <span className="pill off">{t('set.optional')}</span></span>
+              <span className={`eng-state ${maya?.available ? 'ok' : maya ? 'warn' : ''}`} title={maya && !maya.available ? t('set.mayaHint') : undefined}>
+                {maya ? (maya.available ? `${t('set.engineOk')}${maya.version ? ` · ${shortVersion(maya.version)}` : ''}` : t('set.engineMissing')) : '—'}
+              </span>
+              <span className="eng-path" title={maya?.bin || undefined}>{maya?.bin || '—'}</span>
+              <span className="eng-actions" />
+            </div>
+            <div className="eng-row">
+              <span className="eng-name">Tailscale <span className="pill off">{t('set.optional')}</span></span>
+              <span className={`eng-state ${ts?.installed ? (updates?.tailscale.update_available ? 'warn' : ts.running ? 'ok' : 'warn') : ts ? 'err' : ''}`} title={ts?.detail ?? undefined}>
+                {ts ? `${ts.installed ? (ts.running ? 'Running' : 'Stopped') : t('rem.tsNotInstalled')}${ts.version ? ` · ${ts.version}` : ''}${ts.dns_name ? ` · ${ts.dns_name}` : ''}` : '—'}
+              </span>
+              <span className="eng-path" title={ts?.detail || undefined}>{ts?.detail || '—'}</span>
+              <span className="eng-actions">
+                {ts && !ts.installed && (
+                  <button className="btn amber sm" disabled={installingTs} onClick={installTs}>
+                    {installingTs ? t('rem.installing') : t('rem.installBtn')}
+                  </button>
+                )}
+                {ts?.installed && (updates?.tailscale.update_available || installingTs) && (
+                  <button className="btn amber sm" disabled={installingTs} onClick={installTs}>
+                    {installingTs ? t('upd.updating') : t('upd.update')}
+                  </button>
+                )}
+                {installingTs && <InstallProgressBar component="tailscale" progress={tsProgress} lang={lang} />}
+              </span>
             </div>
           </div>
-          <div className="note" style={{ margin: '0 12px 8px', paddingTop: 6 }}>{t('set.depsNote')}</div>
         </div>
 
         {/* Step 2 · model */}
@@ -837,27 +905,6 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                   <label>{t('set.modelPath')}</label>
                   <input type="text" value={cfg.model_path} onChange={(e) => update('model_path', e.target.value)} placeholder="/models/qwen3.8-flash-next.gguf" />
                   <span className="hint">{t('set.modelPathHint')}</span>
-                </div>
-                <div className="field wide">
-                  <label>{t('set.modelsDir')}</label>
-                  <div className="rowflex" style={{ alignItems: 'stretch', flexWrap: 'nowrap' }}>
-                    <input
-                      type="text"
-                      value={cfg.models_dir}
-                      onChange={(e) => update('models_dir', e.target.value)}
-                      placeholder={t('set.modelsDirPlaceholder')}
-                      style={{ flex: 1, minWidth: 0 }}
-                    />
-                    <button className="btn ghost sm" type="button" onClick={pickModelsDir} style={{ flex: 'none' }}>
-                      {t('set.browse')}
-                    </button>
-                    {cfg.models_dir && (
-                      <button className="btn ghost sm" type="button" onClick={() => update('models_dir', '')} style={{ flex: 'none' }}>
-                        {t('set.reset')}
-                      </button>
-                    )}
-                  </div>
-                  <span className="hint">{t('set.modelsDirHint')}</span>
                 </div>
               </div>
               <div className="formactions">
@@ -953,6 +1000,9 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
               <h2>{t('vset.title')}</h2>
               <span className="en">{t('vset.en')}</span>
               <div className="r">
+                <button className="btn ghost xs" type="button" onClick={openEnginesDirSetting}>
+                  {t('st.setEnginesDir')}
+                </button>
                 <span className={`pill ${demo || media?.readiness.ready ? 'view' : 'warn'}`}>
                   {demo || media?.readiness.ready ? t('vset.engineReady') : t('set.stepPending')}
                 </span>
@@ -964,8 +1014,8 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                 <span className="small muted">{demo ? 'v0.5.25 · tela' : media?.engine.version ? `tela ${media.engine.version}` : media?.engine.path ?? '—'}</span>
                 <span className={`row-status ${viewEngineReady ? 'ok' : 'err'}`}><i />{viewEngineReady ? t('board.health.ok') : t('vset.engineNotReady')}</span>
                 {!viewEngineReady && (
-                  <button className="btn ghost xs" onClick={startEngineInstall}>
-                    {t('vset.installEngine')}
+                  <button className="btn ghost xs" disabled={engineBusy} onClick={startEngineInstall}>
+                    {engineBusy ? t('vset.engineDownloading') : t('vset.installEngine')}
                   </button>
                 )}
               </span>
@@ -987,6 +1037,11 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                 <div className="vset-prog"><i style={{ width: `${engineSetup?.state === 'extracting' ? 100 : enginePct}%` }} /></div>
               </div>
             )}
+            {engineSetup?.state === 'failed' && engineSetup.message && (
+              <div className="pb" style={{ borderBottom: '1px solid var(--line-soft)', paddingTop: 6, paddingBottom: 6 }}>
+                <div className="small" style={{ color: '#E08A78' }}>{engineSetup.message}</div>
+              </div>
+            )}
             {ffmpegBusy && (
               <div className="pb" style={{ borderBottom: '1px solid var(--line-soft)', paddingTop: 6, paddingBottom: 6 }}>
                 <div className="small" style={{ marginBottom: 4 }}>{t('vset.ffmpegDownloading')} · {ffmpegPct}%</div>
@@ -995,15 +1050,11 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
             )}
             {engineForm ? (
               <div className="formgrid mk-formgrid">
-                <div className="field full">
-                  <label>{t('vset.telaBin')}</label>
-                  <input type="text" value={engineForm.tela_bin} onChange={(e) => setEngineForm({ ...engineForm, tela_bin: e.target.value })} />
-                </div>
                 <div className="field">
                   <label>{t('vset.modelsDir')}</label>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div className="inputgroup">
                     <input type="text" value={engineForm.models_dir} onChange={(e) => setEngineForm({ ...engineForm, models_dir: e.target.value })} />
-                    <button className="btn ghost sm" style={{ flex: 'none' }} onClick={async () => {
+                    <button className="btn" type="button" onClick={async () => {
                       const dir = await pickFolder();
                       if (dir.ok && dir.path) setEngineForm({ ...engineForm, models_dir: dir.path });
                     }}>{t('set.browse')}</button>
@@ -1011,17 +1062,13 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                 </div>
                 <div className="field">
                   <label>{t('vset.outputDir')}</label>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div className="inputgroup">
                     <input type="text" value={engineForm.output_dir} onChange={(e) => setEngineForm({ ...engineForm, output_dir: e.target.value })} />
-                    <button className="btn ghost sm" style={{ flex: 'none' }} onClick={async () => {
+                    <button className="btn" type="button" onClick={async () => {
                       const dir = await pickFolder();
                       if (dir.ok && dir.path) setEngineForm({ ...engineForm, output_dir: dir.path });
                     }}>{t('set.browse')}</button>
                   </div>
-                </div>
-                <div className="field">
-                  <label>{t('vset.ffmpegDir')}</label>
-                  <input type="text" value={engineForm.ffmpeg_dir} onChange={(e) => setEngineForm({ ...engineForm, ffmpeg_dir: e.target.value })} placeholder="auto" />
                 </div>
                 <div className="field">
                   <label>{t('vset.gpuMode')}</label>
@@ -1069,6 +1116,7 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
               </div>
             </div>
             <div className="kv"><span className="k">{t('vset.enginePath')}</span><span className="v">{demo ? 'tela' : media?.engine.path ?? media?.engine.detail ?? '—'}</span></div>
+            <div className="kv"><span className="k">FFmpeg</span><span className="v">{demo ? 'ffmpeg' : media?.readiness.ffmpeg_detail || '—'}</span></div>
             <div className="kv"><span className="k">{t('vset.doctorState')}</span><span className={`v${demo || media?.doctor_ok ? ' live' : ''}`}>{demo ? t('vset.passed') : media?.doctor_ok == null ? t('vset.notRun') : media.doctor_ok ? t('vset.passed') : t('vset.failed')}</span></div>
             <div className="kv"><span className="k">{t('vset.gpuPolicy')}</span><span className="v">{t('vset.gpuPolicyText', { mode: media?.gpu.mode === 'partition' ? t('vset.gpuModePartition') : t('vset.gpuModeExclusive'), llm: media?.gpu.llm_device ?? 0, view: media?.gpu.media_device ?? 0 })}</span></div>
             <div className="kv"><span className="k">{t('set.modelsDir')}</span><span className="v">{demo ? '/Users/studio/models' : media?.models_dir ?? '—'}</span></div>
@@ -1204,6 +1252,9 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                 <button className="btn ghost sm" onClick={() => doOpenStorage('models')}>
                   {t('st.openModels')}
                 </button>
+                <button className="btn ghost sm" onClick={() => doOpenStorage('engines')}>
+                  {t('st.openEngines')}
+                </button>
                 <button className="btn ghost sm" onClick={() => doOpenStorage('logs')}>
                   {t('st.openLogs')}
                 </button>
@@ -1211,20 +1262,21 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
             </div>
             {cfg ? (
               <>
-                <div className="formgrid settings-form">
-                  <div className="field wide">
+                <div className="formgrid settings-form storage-dirs">
+                  <div className="field">
                     <label>{t('st.modelsDir')}</label>
                     <div className="rowflex" style={{ alignItems: 'stretch', flexWrap: 'nowrap' }}>
-                      <input
-                        type="text"
-                        value={cfg.models_dir}
-                        onChange={(e) => update('models_dir', e.target.value)}
-                        placeholder={storage?.models_dir ?? t('set.modelsDirPlaceholder')}
-                        style={{ flex: 1, minWidth: 0 }}
-                      />
-                      <button className="btn ghost sm" type="button" onClick={pickModelsDir} style={{ flex: 'none' }}>
-                        {t('set.browse')}
-                      </button>
+                      <div className="inputgroup">
+                        <input
+                          type="text"
+                          value={cfg.models_dir}
+                          onChange={(e) => update('models_dir', e.target.value)}
+                          placeholder={storage?.models_dir ?? t('set.modelsDirPlaceholder')}
+                        />
+                        <button className="btn" type="button" onClick={pickModelsDir}>
+                          {t('set.browse')}
+                        </button>
+                      </div>
                       {cfg.models_dir && (
                         <button className="btn ghost sm" type="button" onClick={() => update('models_dir', '')} style={{ flex: 'none' }}>
                           {t('set.reset')}
@@ -1233,9 +1285,99 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                     </div>
                     <span className="hint">{t('st.modelsDirHint')}</span>
                   </div>
+                  <div
+                    className="field"
+                    ref={enginesFieldRef}
+                    style={enginesFlash ? { outline: '2px solid #E9A23C', outlineOffset: 6, borderRadius: 8, transition: 'outline-color .25s' } : { outline: '2px solid transparent', outlineOffset: 6, borderRadius: 8, transition: 'outline-color .25s' }}
+                  >
+                    <label>{t('st.enginesDir')}</label>
+                    <div className="rowflex" style={{ alignItems: 'stretch', flexWrap: 'nowrap' }}>
+                      <div className="inputgroup">
+                        <input
+                          ref={enginesInputRef}
+                          type="text"
+                          value={cfg.engines_dir ?? ''}
+                          onChange={(e) => update('engines_dir', e.target.value)}
+                          placeholder={t('st.enginesDirPlaceholder')}
+                        />
+                        <button className="btn" type="button" onClick={pickEnginesDir}>
+                          {t('set.browse')}
+                        </button>
+                      </div>
+                      {cfg.engines_dir && (
+                        <button className="btn ghost sm" type="button" onClick={() => update('engines_dir', '')} style={{ flex: 'none' }}>
+                          {t('set.reset')}
+                        </button>
+                      )}
+                    </div>
+                    <span className="hint">{t('st.enginesDirHint')}</span>
+                  </div>
+                </div>
+                <div className="storage-sub">
+                  <div className="storage-subhead">
+                    <span>{t('st.installedTitle')}</span>
+                    <span className="small muted">{t('st.installedHint')}</span>
+                  </div>
+                  <div className="formgrid settings-form storage-dirs">
+                    <div className="field">
+                      <label>{t('set.llamaBin')}</label>
+                      <div className="rowflex" style={{ alignItems: 'stretch', flexWrap: 'nowrap' }}>
+                        <div className="inputgroup">
+                          <input type="text" value={cfg.llama_bin} onChange={(e) => update('llama_bin', e.target.value)} placeholder="llama-server" />
+                          <button className="btn" type="button" onClick={pickLlamaBin}>{t('set.browse')}</button>
+                        </div>
+                        {cfg.llama_bin.trim() !== 'llama-server' && (
+                          <button className="btn ghost sm" type="button" onClick={() => update('llama_bin', 'llama-server')} style={{ flex: 'none' }}>
+                            {t('set.reset')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="field">
+                      <label>{t('set.strataBin')}</label>
+                      <div className="rowflex" style={{ alignItems: 'stretch', flexWrap: 'nowrap' }}>
+                        <div className="inputgroup">
+                          <input type="text" value={cfg.strata_bin} onChange={(e) => update('strata_bin', e.target.value)} placeholder="strata" />
+                          <button className="btn" type="button" onClick={pickStrataBin}>{t('set.browse')}</button>
+                        </div>
+                        {cfg.strata_bin.trim() !== 'strata' && (
+                          <button className="btn ghost sm" type="button" onClick={() => update('strata_bin', 'strata')} style={{ flex: 'none' }}>
+                            {t('set.reset')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="field">
+                      <label>{t('vset.telaBin')}</label>
+                      <div className="rowflex" style={{ alignItems: 'stretch', flexWrap: 'nowrap' }}>
+                        <div className="inputgroup">
+                          <input type="text" value={cfg.media_tela_bin} onChange={(e) => update('media_tela_bin', e.target.value)} placeholder="tela" />
+                          <button className="btn" type="button" onClick={pickTelaBin}>{t('set.browse')}</button>
+                        </div>
+                        {cfg.media_tela_bin.trim() !== 'tela' && (
+                          <button className="btn ghost sm" type="button" onClick={() => update('media_tela_bin', 'tela')} style={{ flex: 'none' }}>
+                            {t('set.reset')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="field">
+                      <label>{t('vset.ffmpegDir')}</label>
+                      <div className="rowflex" style={{ alignItems: 'stretch', flexWrap: 'nowrap' }}>
+                        <div className="inputgroup">
+                          <input type="text" value={cfg.media_ffmpeg_dir} onChange={(e) => update('media_ffmpeg_dir', e.target.value)} placeholder="auto" />
+                          <button className="btn" type="button" onClick={pickFfmpegDir}>{t('set.browse')}</button>
+                        </div>
+                        {cfg.media_ffmpeg_dir && (
+                          <button className="btn ghost sm" type="button" onClick={() => update('media_ffmpeg_dir', '')} style={{ flex: 'none' }}>
+                            {t('set.reset')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
                 <div className="formactions">
-                  <span className="small muted">{storage?.models_dir ?? '—'}</span>
                   <button className="btn amber" disabled={saving} onClick={save}>
                     {saving ? t('c.saving') : t('set.save')}
                   </button>
@@ -1246,12 +1388,16 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
             )}
             {storage && (
               <>
-                <div className="kv"><span className="k">{t('st.modelsBytes')}</span><span className="v">{fmtBytes(storage.models_bytes)}</span></div>
-                <div className="kv"><span className="k">{t('st.logsBytes')}</span><span className="v">{fmtBytes(storage.logs_bytes)}</span></div>
-                <div className="kv"><span className="k">{t('st.dataBytes')}</span><span className="v">{fmtBytes(storage.data_bytes)}</span></div>
-                <div className="kv"><span className="k">{t('st.disk')}</span><span className="v">{storage.disk_free_bytes != null && storage.disk_total_bytes != null ? t('st.diskValue', { free: fmtBytes(storage.disk_free_bytes), total: fmtBytes(storage.disk_total_bytes) }) : '—'}</span></div>
-                <div className="kv"><span className="k">{t('st.dataDir')}</span><span className="v">{storage.data_dir}</span></div>
-                <div className="kv"><span className="k">{t('st.logsDir')}</span><span className="v">{storage.logs_dir}</span></div>
+                <div className="storage-stats">
+                  <span><em>{t('st.modelsBytes')}</em>{fmtBytes(storage.models_bytes)}</span>
+                  <span><em>{t('st.logsBytes')}</em>{fmtBytes(storage.logs_bytes)}</span>
+                  <span><em>{t('st.dataBytes')}</em>{fmtBytes(storage.data_bytes)}</span>
+                  <span><em>{t('st.disk')}</em>{storage.disk_free_bytes != null && storage.disk_total_bytes != null ? t('st.diskValue', { free: fmtBytes(storage.disk_free_bytes), total: fmtBytes(storage.disk_total_bytes) }) : '—'}</span>
+                </div>
+                <div className="storage-paths">
+                  <div className="storage-path"><span className="k">{t('st.dataDir')}</span><span className="v" title={storage.data_dir}>{storage.data_dir}</span></div>
+                  <div className="storage-path"><span className="k">{t('st.logsDir')}</span><span className="v" title={storage.logs_dir}>{storage.logs_dir}</span></div>
+                </div>
                 <div className="mk-ready">
                   <span>{t('st.cleanTitle')}</span>
                   <span className="r">
@@ -1312,10 +1458,6 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                 <div className="field">
                   <label>{t('set.upstream')}</label>
                   <input type="text" value={cfg.upstream_url} onChange={(e) => update('upstream_url', e.target.value)} placeholder="http://127.0.0.1:8080" />
-                </div>
-                <div className="field">
-                  <label>{t('set.strataBin')}</label>
-                  <input type="text" value={cfg.strata_bin} onChange={(e) => update('strata_bin', e.target.value)} placeholder="strata" />
                 </div>
                 <div className="field">
                   <label>{t('set.tailscaleBin')}</label>
@@ -1484,16 +1626,17 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                     <div className="field">
                       <label>{t('set.tsInstaller')}</label>
                       <div className="rowflex" style={{ alignItems: 'stretch', flexWrap: 'nowrap' }}>
-                        <input
-                          type="text"
-                          value={cfg.tailscale_installer}
-                          onChange={(e) => update('tailscale_installer', e.target.value)}
-                          placeholder={t('set.tsInstallerPlaceholder')}
-                          style={{ flex: 1, minWidth: 0 }}
-                        />
-                        <button className="btn ghost sm" type="button" onClick={pickTsInstaller} style={{ flex: 'none' }}>
-                          {t('set.browse')}
-                        </button>
+                        <div className="inputgroup">
+                          <input
+                            type="text"
+                            value={cfg.tailscale_installer}
+                            onChange={(e) => update('tailscale_installer', e.target.value)}
+                            placeholder={t('set.tsInstallerPlaceholder')}
+                          />
+                          <button className="btn" type="button" onClick={pickTsInstaller}>
+                            {t('set.browse')}
+                          </button>
+                        </div>
                         {cfg.tailscale_installer && (
                           <button className="btn ghost sm" type="button" onClick={() => update('tailscale_installer', '')} style={{ flex: 'none' }}>
                             {t('set.reset')}

@@ -63,21 +63,21 @@ function Gauge({ value, peakLabel, idleLabel }: { value: number | null; peakLabe
           );
         })}
       </g>
-      <text x="13" y="98" fontSize="8.5" fill="#7E827D" fontFamily="JetBrains Mono,monospace">0</text>
-      <text x="147" y="98" fontSize="8.5" fill="#7E827D" fontFamily="JetBrains Mono,monospace" textAnchor="end">60</text>
+      <text x="13" y="98" fontSize="10" fill="#A2A7A9" fontFamily="Consolas,Cascadia Mono,monospace">0</text>
+      <text x="147" y="98" fontSize="10" fill="#A2A7A9" fontFamily="Consolas,Cascadia Mono,monospace" textAnchor="end">60</text>
       {running ? (
         <>
-          <text x="80" y="75" textAnchor="middle" fontFamily="JetBrains Mono,monospace" fontSize="25" fontWeight="600" fill="#F7F2E7">
+          <text x="80" y="75" textAnchor="middle" fontFamily="Consolas,Cascadia Mono,monospace" fontSize="25" fontWeight="600" fill="#F7F2E7">
             {value.toFixed(1)}
           </text>
-          <text x="80" y="89" textAnchor="middle" fontFamily="JetBrains Mono,monospace" fontSize="8.5" fill="#9A9C95">
+          <text x="80" y="89" textAnchor="middle" fontFamily="Consolas,Cascadia Mono,monospace" fontSize="10" fill="#B5BAB6">
             {peakLabel}
           </text>
         </>
       ) : (
         <>
           <rect x="70" y="78" width="20" height="3" fill="#8A8C86" />
-          <text x="80" y="93" textAnchor="middle" fontFamily="PingFang SC,sans-serif" fontSize="11" letterSpacing="1" fill="#9A9C95">
+          <text x="80" y="93" textAnchor="middle" fontFamily="Microsoft YaHei,PingFang SC,sans-serif" fontSize="11" letterSpacing="1" fill="#B5BAB6">
             {idleLabel}
           </text>
         </>
@@ -441,7 +441,7 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
             </div>
 
             <div className="ov-acts">
-              <button className={`btn ${running ? 'ghost' : 'amber'} big`} disabled={primaryDisabled} onClick={onCta}>
+              <button className={`btn ${running ? 'err' : 'amber'} big`} disabled={primaryDisabled} onClick={onCta}>
                 {ctaLabel}
               </button>
               <button className="btn ghost" onClick={() => onGo('connect')}>

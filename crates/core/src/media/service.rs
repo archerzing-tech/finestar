@@ -51,6 +51,10 @@ pub trait MediaHost: Send + Sync {
     fn stop_llm(&self) -> Pin<Box<dyn Future<Output = ()> + Send>>;
     fn log_event(&self, level: &str, event: &str, message: String);
     fn data_dir(&self) -> PathBuf;
+    /// Folder chosen by the user for downloaded engines (tela, FFmpeg).
+    fn engines_dir(&self) -> Option<PathBuf> {
+        None
+    }
     fn hf_endpoint(&self) -> String {
         crate::accel::DEFAULT_HF_ENDPOINT.to_string()
     }
@@ -268,6 +272,14 @@ impl MediaService {
         self.data_dir().join("media").join("outputs")
     }
 
+    /// Root for downloaded runtimes: the user's engines folder when set,
+    /// otherwise `<data_dir>/runtime` (the historical default).
+    pub fn runtime_root(&self) -> PathBuf {
+        self.host()
+            .and_then(|h| h.engines_dir())
+            .unwrap_or_else(|| self.data_dir().join("runtime"))
+    }
+
     pub fn models_dir(&self) -> PathBuf {
         tela::models_dir(&self.settings().models_dir)
     }
@@ -454,10 +466,16 @@ impl MediaService {
             return configured;
         }
         let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
-        let runtime = self.data_dir().join("runtime").join("ffmpeg");
-        if let Some(found) = find_file_recursive(&runtime, exe) {
-            if let Some(parent) = found.parent() {
-                return parent.to_string_lossy().into_owned();
+        let mut roots = vec![self.runtime_root()];
+        let legacy = self.data_dir().join("runtime");
+        if !roots.contains(&legacy) {
+            roots.push(legacy);
+        }
+        for root in roots {
+            if let Some(found) = find_file_recursive(&root.join("ffmpeg"), exe) {
+                if let Some(parent) = found.parent() {
+                    return parent.to_string_lossy().into_owned();
+                }
             }
         }
         if let Some(paths) = std::env::var_os("PATH") {
@@ -801,7 +819,7 @@ impl MediaService {
     async fn install_ffmpeg_inner(&self) -> Result<String, String> {
         let (filename, archive_kind) = ffmpeg_asset()?;
         let host = self.host().ok_or_else(|| "服务未就绪".to_string())?;
-        let base_dir = self.data_dir().join("runtime").join("ffmpeg");
+        let base_dir = self.runtime_root().join("ffmpeg");
         std::fs::create_dir_all(&base_dir).map_err(|e| format!("无法创建 FFmpeg 目录：{e}"))?;
         let archive = base_dir.join(filename);
         let direct = format!(
@@ -1027,7 +1045,7 @@ impl MediaService {
         let (filename, sha, size_hint) = engine_asset()?;
         let version = catalog::LATEST_ENGINE_VERSION;
         let host = self.host().ok_or_else(|| "服务未就绪".to_string())?;
-        let base_dir = self.data_dir().join("runtime").join("tela").join(version);
+        let base_dir = self.runtime_root().join("tela").join(version);
         std::fs::create_dir_all(&base_dir).map_err(|e| format!("无法创建引擎目录：{e}"))?;
         let archive = base_dir.join(filename);
         let direct = format!(

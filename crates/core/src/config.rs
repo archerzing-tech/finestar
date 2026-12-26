@@ -27,6 +27,10 @@ pub struct AppConfig {
     /// Model folder to scan for GGUF files; empty means auto-detect (LocModel).
     #[serde(default)]
     pub models_dir: String,
+    /// Folder for downloaded engines (llama.cpp, Strata, tela, FFmpeg);
+    /// empty means the app data directory default.
+    #[serde(default)]
+    pub engines_dir: String,
     /// Engine preference: `auto`, `strata`, `llama.cpp` or `maya`.
     #[serde(default)]
     pub engine: String,
@@ -171,6 +175,7 @@ impl Default for AppConfig {
             model_profile: String::new(),
             model_id: String::new(),
             models_dir: String::new(),
+            engines_dir: String::new(),
             engine: "auto".into(),
             llama_bin: "llama-server".into(),
             llama_args: vec![
@@ -406,6 +411,16 @@ impl AppConfig {
         SocketAddr::from(([127, 0, 0, 1], self.local_port))
     }
 
+    /// Folder chosen by the user for downloaded engines, if any.
+    pub fn engines_root(&self) -> Option<std::path::PathBuf> {
+        let dir = self.engines_dir.trim();
+        if dir.is_empty() {
+            None
+        } else {
+            Some(std::path::PathBuf::from(dir))
+        }
+    }
+
     /// Local gateway listens on all interfaces so LAN clients can reach it.
     pub fn gateway_bind_addr(&self) -> SocketAddr {
         SocketAddr::from(([0, 0, 0, 0], self.local_port))
@@ -494,6 +509,7 @@ impl AppConfig {
             self.media_upload_max_mb = default_media_upload_max_mb();
         }
         self.models_dir = self.models_dir.trim().to_string();
+        self.engines_dir = self.engines_dir.trim().to_string();
         self.engine = self.engine.trim().to_ascii_lowercase();
         if !matches!(self.engine.as_str(), "auto" | "strata" | "llama.cpp" | "llamacpp" | "maya") {
             self.engine = "auto".into();
@@ -641,12 +657,15 @@ mod tests {
         obj.remove("model_profile");
         obj.remove("model_id");
         obj.remove("models_dir");
+        obj.remove("engines_dir");
         obj.remove("github_mirror");
         obj.remove("hf_endpoint");
         let parsed: AppConfig = serde_json::from_value(serde_json::Value::Object(obj)).unwrap();
         assert_eq!(parsed.model_profile, "");
         assert_eq!(parsed.model_id, "");
         assert_eq!(parsed.models_dir, "");
+        assert_eq!(parsed.engines_dir, "");
+        assert!(parsed.engines_root().is_none());
         assert_eq!(parsed.github_mirror, crate::accel::GITHUB_MIRROR_AUTO);
         assert_eq!(parsed.hf_endpoint, crate::accel::DEFAULT_HF_ENDPOINT);
     }
@@ -656,9 +675,12 @@ mod tests {
         let mut c = AppConfig::default();
         c.github_mirror = " https://gh-proxy.com/ ".into();
         c.hf_endpoint = "https://hf-mirror.com/".into();
+        c.engines_dir = "  D:\\FineStar-Engines  ".into();
         let c = c.sanitize();
         assert_eq!(c.github_mirror, "https://gh-proxy.com");
         assert_eq!(c.hf_endpoint, "https://hf-mirror.com");
+        assert_eq!(c.engines_dir, "D:\\FineStar-Engines");
+        assert_eq!(c.engines_root(), Some(std::path::PathBuf::from("D:\\FineStar-Engines")));
 
         let mut c = AppConfig::default();
         c.github_mirror = "not a url".into();

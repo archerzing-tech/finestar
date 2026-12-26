@@ -82,6 +82,8 @@ function strataMatches(item: StrataCatalogItem, localName: string): boolean {
       return name.endsWith(`qwen3.6-35b-a3b-${model}`) || name.includes(`qwen36-${model}`);
     case 'qwen':
       return name.endsWith(`qwen3.8-flash-next-${model}`);
+    case 'deepseek41':
+      return name.endsWith(`deepseek-v4.1-flash-${model}`) || name.endsWith(`deepseek-v4.1-flash-1214-${model}`);
     default:
       return false;
   }
@@ -596,10 +598,11 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                         <td>
                           {strata ? (
                             <div className="small" style={{ whiteSpace: 'nowrap' }}>
-                              ≥ {strata.min_vram_gb} GB {t('mod.vram')}
+                              {strata.min_vram_gb > 0 ? `≥ ${strata.min_vram_gb} GB ${t('mod.vram')}` : ''}
                               {strata.min_ram_gb > 0 && (
                                 <div className="small muted" style={{ fontFamily: 'inherit' }}>≥ {strata.min_ram_gb} GB {t('mod.ram')}</div>
                               )}
+                              {strata.min_vram_gb === 0 && strata.min_ram_gb === 0 && '—'}
                             </div>
                           ) : gguf ? (
                             <div className="rowflex" style={{ flexWrap: 'wrap', gap: 4 }}>

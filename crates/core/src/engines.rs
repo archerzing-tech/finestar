@@ -89,7 +89,7 @@ fn candidate_dirs(data_dir: Option<&Path>, relative: &[&str]) -> Vec<PathBuf> {
     out
 }
 
-pub fn resolve_llama_bin(bin: &str, data_dir: Option<&Path>) -> String {
+pub fn resolve_llama_bin(bin: &str, data_dir: Option<&Path>, engines_dir: Option<&Path>) -> String {
     let bin = bin.trim();
     if !bin.is_empty() && (bin.contains('/') || bin.contains('\\')) {
         return bin.to_string();
@@ -108,6 +108,9 @@ pub fn resolve_llama_bin(bin: &str, data_dir: Option<&Path>) -> String {
                     return p.to_string_lossy().into_owned();
                 }
             }
+        }
+        if let Some(root) = engines_dir {
+            candidates.push(root.join("llama").join(name));
         }
         for dir in candidate_dirs(data_dir, &["engines", "llama", name]) {
             candidates.push(dir);
@@ -167,13 +170,13 @@ impl EngineProvider {
         match kind {
             EngineKind::Strata => Self {
                 kind,
-                bin: crate::providers::strata::resolve_bin(&cfg.strata_bin),
+                bin: crate::providers::strata::resolve_bin_in(&cfg.strata_bin, cfg.engines_root().as_deref()),
                 args: cfg.strata_args.clone(),
                 cwd: None,
             },
             EngineKind::LlamaCpp => Self {
                 kind,
-                bin: resolve_llama_bin(&cfg.llama_bin, data_dir),
+                bin: resolve_llama_bin(&cfg.llama_bin, data_dir, cfg.engines_root().as_deref()),
                 args: cfg.llama_args.clone(),
                 cwd: None,
             },

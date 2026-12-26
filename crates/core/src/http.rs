@@ -471,10 +471,14 @@ async fn model_download(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json
     };
     let cfg = ctx.rt.config();
     if let Some(model) = crate::strata_catalog::find(id) {
+        let strata_bin = crate::providers::strata::resolve_bin_in(
+            &cfg.strata_bin,
+            cfg.engines_root().as_deref(),
+        );
         return match ctx
             .rt
             .downloads()
-            .start_strata(&model, &dir, &cfg.hf_endpoint, &cfg.strata_bin)
+            .start_strata(&model, &dir, &cfg.hf_endpoint, &strata_bin)
         {
             Ok(job) => Json(json!({ "ok": true, "data": job })),
             Err(e) => Json(json!({ "ok": false, "error": e })),
@@ -549,6 +553,7 @@ async fn accel(State(ctx): State<Ctx>) -> Json<Value> {
 
 async fn install_strata(State(ctx): State<Ctx>) -> Json<Value> {
     let github_mirror = ctx.rt.config().github_mirror;
+    let engines_dir = ctx.rt.config().engines_root();
     let started = crate::install::claim_install(
         crate::install::COMPONENT_STRATA,
         "获取 Strata 安装脚本",
@@ -560,8 +565,21 @@ async fn install_strata(State(ctx): State<Ctx>) -> Json<Value> {
             let was_running = rt.snapshot().state == "available";
             let _ = rt.backup_strata_for_update();
             let _ = rt.stop_service().await;
-            let result = crate::install::install_strata(&github_mirror).await;
+            let result = crate::install::install_strata(&github_mirror, engines_dir.as_deref()).await;
             if result.is_ok() {
+                // With a custom engines folder, point the config at the newly installed
+                // binary (an old absolute path from a previous install would otherwise win).
+                if engines_dir.is_some() {
+                    let mut cfg = rt.config();
+                    let resolved = crate::providers::strata::resolve_bin_in(
+                        "strata",
+                        engines_dir.as_deref(),
+                    );
+                    if resolved != cfg.strata_bin {
+                        cfg.strata_bin = resolved;
+                        let _ = rt.update_config(cfg);
+                    }
+                }
                 let probe = rt.strata_probe().await;
                 let cfg = rt.config();
                 let message = if !probe.available {
@@ -594,7 +612,9 @@ async fn install_engine(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json
     let engine = body.get("engine").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
     match engine.as_str() {
         "llama.cpp" | "llamacpp" | "llama" => {
-            let github_mirror = ctx.rt.config().github_mirror;
+            let config = ctx.rt.config();
+            let engines_dir = config.engines_root();
+            let github_mirror = config.github_mirror;
             let started = crate::install::claim_install(
                 crate::install::COMPONENT_LLAMA,
                 "获取 llama.cpp 最新版本",
@@ -603,10 +623,19 @@ async fn install_engine(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json
                 let rt = ctx.rt.clone();
                 tokio::spawn(async move {
                     let data_dir = rt.paths().data_dir.clone();
-                    let result = crate::install::install_llamacpp(&github_mirror, &data_dir).await;
+                    let result = crate::install::install_llamacpp(
+                        &github_mirror,
+                        &data_dir,
+                        engines_dir.as_deref(),
+                    )
+                    .await;
                     if result.is_ok() {
                         let mut cfg = rt.config();
-                        let resolved = crate::engines::resolve_llama_bin("llama-server", Some(&data_dir));
+                        let resolved = crate::engines::resolve_llama_bin(
+                            "llama-server",
+                            Some(&data_dir),
+                            engines_dir.as_deref(),
+                        );
                         cfg.llama_bin = resolved;
                         let _ = rt.update_config(cfg);
                         crate::install::set_done_message(

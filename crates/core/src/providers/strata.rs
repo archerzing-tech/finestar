@@ -18,6 +18,12 @@ pub struct StrataProvider {
 }
 
 pub fn resolve_bin(bin: &str) -> String {
+    resolve_bin_in(bin, None)
+}
+
+/// Like `resolve_bin`, but also checks `engines_dir/strata` when the user
+/// chose a custom folder for downloaded engines.
+pub fn resolve_bin_in(bin: &str, engines_dir: Option<&Path>) -> String {
     let bin = bin.trim();
     if bin.contains('/') || bin.contains('\\') {
         return bin.to_string();
@@ -28,6 +34,15 @@ pub fn resolve_bin(bin: &str) -> String {
         names.push(format!("{bin}.exe"));
     }
     let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(root) = engines_dir {
+        let base = root.join("strata");
+        for name in &names {
+            candidates.push(base.join("terminal").join("current").join("bin").join(name));
+            candidates.push(base.join("terminal").join("bin").join(name));
+            candidates.push(base.join("bin").join(name));
+            candidates.push(base.join(name));
+        }
+    }
     if let Ok(home) = std::env::var("HOME") {
         candidates.push(PathBuf::from(&home).join(".local/bin").join(bin));
         if cfg!(target_os = "macos") || cfg!(target_os = "linux") {

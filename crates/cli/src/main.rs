@@ -267,13 +267,25 @@ async fn daemon_main() {
     }
     let paths = AppPaths::under(data_dir());
     let _ = std::fs::create_dir_all(&paths.data_dir);
-    let rt = match AppRuntime::bootstrap(paths) {
+    let rt = match AppRuntime::bootstrap(paths.clone()) {
         Ok(rt) => std::sync::Arc::new(rt),
         Err(e) => {
             eprintln!("bootstrap failed: {e}");
             return;
         }
     };
+    rt.attach_media();
+    let boot_cfg = rt.config();
+    let catalog_cache = finestar_core::strata_catalog::cache_path(&paths.data_dir);
+    finestar_core::strata_catalog::init_cache(&catalog_cache);
+    match finestar_core::strata_catalog::refresh_cache(
+        &catalog_cache,
+        &boot_cfg.strata_bin,
+        boot_cfg.engines_root().as_deref(),
+    ) {
+        Ok(count) => rt.log("INFO", "strata", "CATALOG_CACHE_REFRESHED", format!("models={count}")),
+        Err(e) => rt.log("WARN", "strata", "CATALOG_CACHE_REFRESH_FAILED", e),
+    }
     let listener = match TcpListener::bind(("127.0.0.1", 0)).await {
         Ok(l) => l,
         Err(e) => {
