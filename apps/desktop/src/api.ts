@@ -603,11 +603,11 @@ export async function cancelDownload(id: string) {
   return downloadAction('/api/models/download/cancel', id);
 }
 
-export async function pickFolder(initial?: string): Promise<{ ok: boolean; path?: string | null; error?: string }> {
+export async function pickFolder(initial?: string, title?: string): Promise<{ ok: boolean; path?: string | null; error?: string }> {
   try {
     const res = await request<{ ok: boolean; data?: { path: string | null }; error?: string }>('/api/dialog/folder', {
       method: 'POST',
-      body: JSON.stringify({ initial: initial ?? '' }),
+      body: JSON.stringify({ initial: initial ?? '', title: title ?? '' }),
     });
     return { ok: res.ok, path: res.data?.path ?? null, error: res.error };
   } catch (e) {

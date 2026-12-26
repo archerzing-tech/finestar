@@ -5,35 +5,41 @@ use std::time::Duration;
 use tokio::process::Command;
 
 /// Open the OS folder chooser. Returns `Ok(None)` when the user cancels.
-pub async fn pick_folder(initial: Option<&str>) -> Result<Option<String>, String> {
+pub async fn pick_folder(initial: Option<&str>, title: &str) -> Result<Option<String>, String> {
     let initial = initial.map(str::trim).filter(|s| !s.is_empty());
+    let title = title.trim();
+    let title = if title.is_empty() { "选择模型存储目录" } else { title };
+    let ps_title = title.replace('\'', "''");
     let mut cmd;
     if cfg!(target_os = "windows") {
         cmd = Command::new("powershell");
-        let script = r#"
+        let script = format!(
+            r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8;
 Add-Type -AssemblyName System.Windows.Forms;
 $d = New-Object System.Windows.Forms.FolderBrowserDialog;
-$d.Description = '选择模型存储目录';
+$d.Description = '{ps_title}';
 $d.ShowNewFolderButton = $true;
-if ($env:FINESTAR_PICK_INITIAL) { $d.SelectedPath = $env:FINESTAR_PICK_INITIAL }
-if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }
-"#;
-        cmd.args(["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script]);
+if ($env:FINESTAR_PICK_INITIAL) {{ $d.SelectedPath = $env:FINESTAR_PICK_INITIAL }}
+if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write($d.SelectedPath) }}
+"#
+        );
+        cmd.args(["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", &script]);
         if let Some(dir) = initial {
             cmd.env("FINESTAR_PICK_INITIAL", dir);
         }
     } else if cfg!(target_os = "macos") {
         cmd = Command::new("osascript");
+        let escaped = title.replace('\\', "\\\\").replace('"', "\\\"");
         let script = if let Some(dir) = initial {
-            format!("POSIX path of (choose folder with prompt \"选择模型存储目录\" default location POSIX file \"{}\")", dir.replace('"', "\\\""))
+            format!("POSIX path of (choose folder with prompt \"{escaped}\" default location POSIX file \"{}\")", dir.replace('"', "\\\""))
         } else {
-            "POSIX path of (choose folder with prompt \"选择模型存储目录\")".to_string()
+            format!("POSIX path of (choose folder with prompt \"{escaped}\")")
         };
         cmd.args(["-e", &script]);
     } else {
         cmd = Command::new("zenity");
-        cmd.args(["--file-selection", "--directory", "--title=选择模型存储目录"]);
+        cmd.args(["--file-selection", "--directory", &format!("--title={title}")]);
         if let Some(dir) = initial {
             cmd.arg(format!("--filename={dir}/"));
         }

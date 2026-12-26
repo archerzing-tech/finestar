@@ -523,7 +523,8 @@ async fn downloads_list(State(ctx): State<Ctx>) -> Json<Value> {
 
 async fn dialog_folder(State(_ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
     let initial = body.get("initial").and_then(Value::as_str);
-    match crate::dialog::pick_folder(initial).await {
+    let title = body.get("title").and_then(Value::as_str).unwrap_or("选择模型存储目录");
+    match crate::dialog::pick_folder(initial, title).await {
         Ok(path) => Json(json!({ "ok": true, "data": { "path": path } })),
         Err(e) => Json(json!({ "ok": false, "error": e })),
     }

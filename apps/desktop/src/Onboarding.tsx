@@ -25,6 +25,7 @@ import {
   type TailscaleStatus,
 } from './api';
 import InstallProgressBar, { isInstallActive, useInstallProgressMap } from './InstallProgress';
+import { useEngineInstallPrompt } from './useEngineInstallPrompt';
 import type { Page, ServiceSnapshot, Lang } from './types';
 
 type Step = 1 | 2 | 3 | 4;
@@ -163,10 +164,14 @@ export default function Onboarding({ snapshot, lang, onCopy, onToast, onSnapshot
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [strataPhase, strataUpdatedAt]);
 
+  const { askBeforeInstall, dialog: engineInstallDialog } = useEngineInstallPrompt(lang, onToast);
+
   const installRuntime = async () => {
     if (installingStrata) return;
-    const res = await installStrata();
-    if (!res.ok && res.error) onToast(`${t('rem.installFail')}${lang === 'zh' ? '：' : ': '}${res.error}`);
+    await askBeforeInstall('Strata', true, async () => {
+      const res = await installStrata();
+      if (!res.ok && res.error) onToast(`${t('rem.installFail')}${lang === 'zh' ? '：' : ': '}${res.error}`);
+    });
   };
 
   const locals = scan?.models ?? [];
@@ -688,6 +693,7 @@ export default function Onboarding({ snapshot, lang, onCopy, onToast, onSnapshot
           </div>
         </div>
       </div>
+      {engineInstallDialog}
     </section>
   );
 }

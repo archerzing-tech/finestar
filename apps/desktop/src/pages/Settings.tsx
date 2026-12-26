@@ -47,6 +47,7 @@ import {
 import CopyButton from '../CopyButton';
 import ConfirmDialog from '../ConfirmDialog';
 import Select from '../Select';
+import { useEngineInstallPrompt } from '../useEngineInstallPrompt';
 import type { Domain, Lang, Page, ServiceSnapshot } from '../types';
 
 interface Props {
@@ -108,6 +109,11 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
   const enginesInputRef = useRef<HTMLInputElement | null>(null);
   const pendingEnginesFocus = useRef(false);
   const [enginesFlash, setEnginesFlash] = useState(false);
+  const { askBeforeInstall, dialog: engineInstallDialog } = useEngineInstallPrompt(
+    lang,
+    onToast,
+    (dir) => setCfg((prev) => (prev ? { ...prev, engines_dir: dir } : prev)),
+  );
   const tsProgress = useInstallProgressMap();
   const strataProgress = tsProgress;
   const installingTs = isInstallActive(tsProgress.tailscale);
@@ -232,23 +238,27 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
   };
 
   const startEngineInstall = async () => {
-    const res = await installMediaEngine();
-    if (!res.ok) {
-      onToast(res.error ?? t('vset.engineNotReady'));
-      return;
-    }
-    onToast(t('vset.engineDlStarted'));
-    refreshMedia();
+    await askBeforeInstall('tela', true, async () => {
+      const res = await installMediaEngine();
+      if (!res.ok) {
+        onToast(res.error ?? t('vset.engineNotReady'));
+        return;
+      }
+      onToast(t('vset.engineDlStarted'));
+      refreshMedia();
+    });
   };
 
   const startFfmpegInstall = async () => {
-    const res = await installMediaFfmpeg();
-    if (!res.ok) {
-      onToast(res.error ?? t('vset.engineNotReady'));
-      return;
-    }
-    onToast(t('vset.ffmpegDlStarted'));
-    refreshMedia();
+    await askBeforeInstall('FFmpeg', true, async () => {
+      const res = await installMediaFfmpeg();
+      if (!res.ok) {
+        onToast(res.error ?? t('vset.engineNotReady'));
+        return;
+      }
+      onToast(t('vset.ffmpegDlStarted'));
+      refreshMedia();
+    });
   };
 
   const checkUpdate = async () => {
@@ -602,34 +612,38 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
     }
   };
 
-  const installStrata = async () => {
+  const installStrata = async (firstTime: boolean) => {
     if (demo) {
       onToast(t('set.demoNote'));
       return;
     }
     if (installingStrata) return;
-    const res = await installStrataApi();
-    await refreshInstallProgress();
-    if (res.ok) {
-      if (res.started) onToast(t('prog.startedHint'));
-    } else {
-      onToast(`${t('mod.installFail')}${res.error ? `：${res.error}` : ''}`);
-    }
+    await askBeforeInstall('Strata', firstTime, async () => {
+      const res = await installStrataApi();
+      await refreshInstallProgress();
+      if (res.ok) {
+        if (res.started) onToast(t('prog.startedHint'));
+      } else {
+        onToast(`${t('mod.installFail')}${res.error ? `：${res.error}` : ''}`);
+      }
+    });
   };
 
-  const installLlama = async () => {
+  const installLlama = async (firstTime: boolean) => {
     if (demo) {
       onToast(t('set.demoNote'));
       return;
     }
     if (installingLlama) return;
-    const res = await installEngine('llama.cpp');
-    await refreshInstallProgress();
-    if (res.ok) {
-      if (res.started) onToast(t('prog.startedHint'));
-    } else {
-      onToast(`${t('mod.llamaInstallFail')}${res.error ? `：${res.error}` : ''}`);
-    }
+    await askBeforeInstall('llama.cpp', firstTime, async () => {
+      const res = await installEngine('llama.cpp');
+      await refreshInstallProgress();
+      if (res.ok) {
+        if (res.started) onToast(t('prog.startedHint'));
+      } else {
+        onToast(`${t('mod.llamaInstallFail')}${res.error ? `：${res.error}` : ''}`);
+      }
+    });
   };
 
   const pickModelsDir = async () => {
@@ -801,12 +815,12 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
               <span className="eng-path" title={strataEngine?.bin || undefined}>{strataEngine?.bin || '—'}</span>
               <span className="eng-actions">
                 {strata && !strata.available && (
-                  <button className="btn amber sm" disabled={installingStrata} onClick={installStrata}>
+                  <button className="btn amber sm" disabled={installingStrata} onClick={() => void installStrata(true)}>
                     {installingStrata ? t('mod.installingStrata') : t('mod.installStrata')}
                   </button>
                 )}
                 {strata?.available && (updates?.strata.update_available || installingStrata) && (
-                  <button className="btn amber sm" disabled={installingStrata} onClick={installStrata}>
+                  <button className="btn amber sm" disabled={installingStrata} onClick={() => void installStrata(false)}>
                     {installingStrata ? t('upd.updating') : t('upd.update')}
                   </button>
                 )}
@@ -831,12 +845,12 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
               <span className="eng-path" title={llama?.bin || undefined}>{llama?.bin || '—'}</span>
               <span className="eng-actions">
                 {!llama?.available && (
-                  <button className="btn amber sm" disabled={installingLlama} onClick={installLlama}>
+                  <button className="btn amber sm" disabled={installingLlama} onClick={() => void installLlama(true)}>
                     {installingLlama ? t('mod.installingLlama') : t('mod.installLlama')}
                   </button>
                 )}
                 {llama?.available && (
-                  <button className="btn amber sm" disabled={installingLlama} onClick={installLlama}>
+                  <button className="btn amber sm" disabled={installingLlama} onClick={() => void installLlama(false)}>
                     {installingLlama ? t('upd.updating') : t('upd.update')}
                   </button>
                 )}
@@ -1763,6 +1777,7 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
           ]}
         />
       )}
+      {engineInstallDialog}
     </section>
   );
 }
