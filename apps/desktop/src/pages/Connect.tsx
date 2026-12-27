@@ -282,8 +282,8 @@ export default function Connect({ snapshot, lang, domain, demo, onCopy, onToast,
               <table className="table ep-table">
                 <thead>
                   <tr>
-                    <th style={{ width: 84 }}>{t('conn2.domain')}</th>
-                    <th style={{ width: 218 }}>{t('conn2.purpose')}</th>
+                    <th style={{ width: 96 }}>{t('conn2.domain')}</th>
+                    <th style={{ width: 240 }}>{t('conn2.purpose')}</th>
                     <th>URL</th>
                     <th style={{ width: 70 }} className="copycell">{t('conn2.copy')}</th>
                   </tr>

@@ -112,7 +112,7 @@ body{
 .pagehead .sub{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .pagehead .right{ margin-left:auto; display:flex; align-items:center; gap:8px; flex:none; }
 .seg{ display:flex; border:1px solid var(--line); background:#101113; }
-.seg button{ font:inherit; font-size:13px; color:var(--ink-3); background:transparent; border:0; padding:7px 11px; cursor:pointer;
+.seg button{ font:inherit; font-size:13px; color:var(--ink-3); background:transparent; border:0; padding:7px 11px; cursor:pointer; white-space:nowrap;
   transition:background-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
 .seg button + button{ border-left:1px solid var(--line-soft); }
 .seg button.on{ color:#12100C; background:var(--local); font-weight:600; }
@@ -784,7 +784,7 @@ input, select, textarea{ font:inherit; }
 .search{ display:flex; align-items:center; gap:7px; background:#0D0E0F; border:1px solid #2C2E31; padding:5px 9px; color:var(--ink-3); min-width:220px; }
 .search input{ flex:1; min-width:0; background:transparent; border:0; outline:none; color:var(--ink); font-size:13px; }
 .search input::placeholder{ color:#91979A; }
-.pill{ display:inline-flex; align-items:center; gap:5px; font-size:12px; font-family:var(--mono); padding:1px 6px; border:1px solid var(--line); color:var(--ink-2); }
+.pill{ display:inline-flex; align-items:center; gap:5px; font-size:12px; font-family:var(--mono); padding:1px 6px; border:1px solid var(--line); color:var(--ink-2); white-space:nowrap; }
 .pill.on{ border-color:#2C4A47; color:#9FE6DD; background:#12211F; }
 .pill.off{ color:var(--ink-3); }
 .pill.warn{ border-color:#5A4A22; color:#E6BF6E; background:#1C1810; }
@@ -1209,6 +1209,8 @@ input, select, textarea{ font:inherit; }
 .mk-ready:last-child{ border-bottom:0; }
 .mk-ready .r{ margin-left:auto; display:inline-flex; align-items:center; gap:6px; }
 .ep-table td{ padding:7px 8px; }
+.ep-table th:first-child, .ep-table td:first-child,
+.ep-table th:nth-child(2), .ep-table td:nth-child(2){ white-space:nowrap; }
 .ep-table .path{ font-family:var(--mono); font-size:12.5px; color:var(--ink); }
 .ep-table .url{ font-family:var(--mono); font-size:12.5px; color:var(--ink-2); word-break:break-all; }
 .ep-table .copycell{ text-align:right; }

@@ -120,6 +120,12 @@ pub struct AppConfig {
     /// Parallel HTTP Range connections per file (1–16, default 8).
     #[serde(default = "default_download_segments")]
     pub download_segments: u32,
+    /// Remote ingress port for which the user already approved the Windows
+    /// firewall fix, plus the executable path that owns that allow rule.
+    #[serde(default)]
+    pub remote_firewall_port: u16,
+    #[serde(default)]
+    pub remote_firewall_exe: String,
 }
 
 fn default_media_tela_bin() -> String {
@@ -247,6 +253,8 @@ impl Default for AppConfig {
             download_proxy: default_download_proxy(),
             download_concurrency: default_download_concurrency(),
             download_segments: default_download_segments(),
+            remote_firewall_port: 0,
+            remote_firewall_exe: String::new(),
         }
     }
 }

@@ -5,6 +5,14 @@ use crate::gateway::{router as gateway_router, AuthSettings, GatewayState};
 use crate::gpu::{GpuArbiter, GpuOwner, GpuView, LeaseResult};
 use crate::media::{LlmStatus, MediaHost, MediaService, MediaSettings, MediaStore};
 use crate::lan::{apply_lan_firewall_fix, diagnose_lan_firewall, LanFirewall};
+
+fn firewall_ack_matches(ack_port: u16, ack_exe: &str, port: u16, exe: &str) -> bool {
+    if ack_port == 0 || ack_port != port {
+        return false;
+    }
+    let norm = |p: &str| p.trim().replace('/', "\\").to_ascii_lowercase();
+    !ack_exe.trim().is_empty() && norm(ack_exe) == norm(exe)
+}
 use crate::live::{LiveMetrics, LiveSnapshot};
 use crate::logs::{LogHub, LogRow};
 use crate::models::{self, LocalModel, ModelScan};
@@ -2060,7 +2068,25 @@ impl AppRuntime {
     pub async fn remote_firewall(&self) -> Option<LanFirewall> {
         let cfg = self.config();
         let exe = std::env::current_exe().ok();
-        diagnose_lan_firewall(exe, cfg.remote_ingress_port, None).await
+        let mut view = diagnose_lan_firewall(exe.clone(), cfg.remote_ingress_port, None).await?;
+        // The allow rule may be hidden from the COM enumeration (policy / profile
+        // quirks) even after the user approved the fix. Keep that decision so the
+        // banner does not come back on every launch unless the exe or port changes
+        // or an explicit block rule is active.
+        let exe_text = exe.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        if view.firewall
+            && !view.blocked
+            && !view.allowed
+            && firewall_ack_matches(
+                cfg.remote_firewall_port,
+                &cfg.remote_firewall_exe,
+                cfg.remote_ingress_port,
+                &exe_text,
+            )
+        {
+            view.allowed = true;
+        }
+        Some(view)
     }
 
     /// Ask the OS for admin rights once and allow inbound traffic on the remote
@@ -2072,6 +2098,14 @@ impl AppRuntime {
         if let Err(e) = apply_lan_firewall_fix(&exe, cfg.remote_ingress_port).await {
             self.logs.log("WARN", "app", "REMOTE_FIREWALL_FIX_FAILED", e.clone());
             return Err(e);
+        }
+        let mut next = self.config();
+        next.remote_firewall_port = next.remote_ingress_port;
+        next.remote_firewall_exe = exe.to_string_lossy().into_owned();
+        if let Err(e) = self.persist_config(&next) {
+            self.logs.log("WARN", "app", "REMOTE_FIREWALL_ACK_SAVE_FAILED", e.clone());
+        } else {
+            *self.config.write().unwrap_or_else(|e| e.into_inner()) = next;
         }
         self.logs.log(
             "INFO",
