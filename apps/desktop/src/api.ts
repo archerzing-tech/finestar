@@ -140,6 +140,7 @@ export interface AppConfig {
   active_remote_id: string;
   download_proxy: string;
   download_concurrency: number;
+  download_segments: number;
 }
 
 export interface StorageModel {

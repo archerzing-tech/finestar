@@ -314,6 +314,7 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
       log_retention_days: Math.min(90, Math.max(1, Number(cfg.log_retention_days) || 14)),
       close_behavior: cfg.close_behavior === 'tray' ? 'tray' : 'quit',
       download_concurrency: Math.min(8, Math.max(1, Number(cfg.download_concurrency) || 1)),
+      download_segments: Math.min(16, Math.max(1, Number(cfg.download_segments) || 8)),
       download_proxy: cfg.download_proxy.trim() || 'system',
     };
     const res = await saveConfig(next);
@@ -1244,6 +1245,17 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                       onChange={(e) => update('download_concurrency', Number(e.target.value))}
                     />
                     <span className="hint">{t('gen.concurrencyHint')}</span>
+                  </div>
+                  <div className="field">
+                    <label>{t('gen.segments')}</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={16}
+                      value={cfg.download_segments}
+                      onChange={(e) => update('download_segments', Number(e.target.value))}
+                    />
+                    <span className="hint">{t('gen.segmentsHint')}</span>
                   </div>
                 </div>
                 <div className="formactions">

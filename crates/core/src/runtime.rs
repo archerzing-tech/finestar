@@ -454,7 +454,11 @@ impl AppRuntime {
         }
         let boot_cfg = runtime.config();
         crate::telemetry::set_retention_days(boot_cfg.log_retention_days);
-        runtime.downloads.configure(&boot_cfg.download_proxy, boot_cfg.download_concurrency);
+        runtime.downloads.configure(
+            &boot_cfg.download_proxy,
+            boot_cfg.download_concurrency,
+            boot_cfg.download_segments,
+        );
         runtime.logs.log("INFO", "app", "APP_START", format!("version={}", crate::APP_VERSION));
         Ok(runtime)
     }
@@ -1868,7 +1872,11 @@ impl AppRuntime {
         let next = next.sanitize();
         self.persist_config(&next)?;
         crate::telemetry::set_retention_days(next.log_retention_days);
-        self.downloads.configure(&next.download_proxy, next.download_concurrency);
+        self.downloads.configure(
+            &next.download_proxy,
+            next.download_concurrency,
+            next.download_segments,
+        );
         *self.config.write().unwrap_or_else(|e| e.into_inner()) = next.clone();
         if old.remote_enabled != next.remote_enabled {
             let running = self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some();

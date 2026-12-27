@@ -406,6 +406,9 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
         <button type="button" role="tab" aria-selected={modelTab === 'llm'} className={modelTab === 'llm' ? 'on' : ''} onClick={() => setModelTab('llm')}>{t('mod.tabLang')}</button>
         <button type="button" role="tab" aria-selected={modelTab === 'media'} className={modelTab === 'media' ? 'on' : ''} onClick={() => setModelTab('media')}>{t('mod.tabMedia')}</button>
       </div>
+      <div className="banner" style={{ marginBottom: 10 }}>
+        <span>{t('mod.guide')}</span>
+      </div>
       <div className="grid">
         {modelTab === 'llm' && (
         <>

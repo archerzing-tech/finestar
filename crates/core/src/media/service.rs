@@ -651,7 +651,7 @@ impl MediaService {
                         );
                         break;
                     }
-                    Err(e) if e.contains("已有模型正在下载") => {
+                    Err(e) if e.contains("并发") || e.contains("正在下载") => {
                         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                     }
                     Err(e) => {

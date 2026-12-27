@@ -35,6 +35,7 @@ interface DownloadItem {
   downloaded: number;
   total: number | null;
   speed: number;
+  etaSecs: number | null;
   paused: boolean;
   pausable: boolean;
   active: boolean;
@@ -62,6 +63,19 @@ function fmtBytes(bytes: number): string {
 function fmtSpeed(bps: number): string {
   if (!bps || bps <= 0) return '';
   return `${fmtBytes(bps)}/s`;
+}
+
+function fmtEta(secs: number, lang: Lang): string {
+  if (!secs || secs <= 0) return '';
+  const m = Math.floor(secs / 60);
+  const s = Math.round(secs % 60);
+  if (m >= 60) {
+    const h = Math.floor(m / 60);
+    const rm = m % 60;
+    return lang === 'zh' ? `${h} 小时 ${rm} 分` : `${h}h ${rm}m`;
+  }
+  if (m > 0) return lang === 'zh' ? `${m} 分 ${s} 秒` : `${m}m ${s}s`;
+  return lang === 'zh' ? `${s} 秒` : `${s}s`;
 }
 
 function installPhaseKey(p: InstallProgress): I18nKey {
@@ -230,6 +244,7 @@ export default function DownloadCenter({ lang, progress, active, appUpdate, onAp
       downloaded: p.downloaded,
       total: p.total,
       speed: p.speed_bps,
+      etaSecs: null,
       paused,
       pausable: p.phase === 'downloading' && p.pausable,
       active: !paused,
@@ -270,6 +285,7 @@ export default function DownloadCenter({ lang, progress, active, appUpdate, onAp
       downloaded: setup.downloaded_bytes,
       total: setup.total_bytes > 0 ? setup.total_bytes : null,
       speed: 0,
+      etaSecs: null,
       paused: false,
       pausable: false,
       active: true,
@@ -294,6 +310,7 @@ export default function DownloadCenter({ lang, progress, active, appUpdate, onAp
       downloaded: job.downloaded_bytes,
       total: job.total_bytes > 0 ? job.total_bytes : null,
       speed: job.speed_bps,
+      etaSecs: job.eta_secs,
       paused,
       pausable,
       active: !paused,
@@ -425,6 +442,9 @@ export default function DownloadCenter({ lang, progress, active, appUpdate, onAp
                           ? t('prog.downloaded', { done: fmtBytes(item.downloaded), total: fmtBytes(item.total) })
                           : fmtBytes(item.downloaded)}
                         {item.speed > 0 && !item.paused ? ` · ${fmtSpeed(item.speed)}` : ''}
+                        {item.etaSecs && item.etaSecs > 0 && !item.paused
+                          ? ` · ${t('dl.eta', { eta: fmtEta(item.etaSecs, lang) })}`
+                          : ''}
                       </span>
                       <span className="dl-actions">
                         {item.onPause && (

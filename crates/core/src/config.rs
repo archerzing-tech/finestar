@@ -117,6 +117,9 @@ pub struct AppConfig {
     pub download_proxy: String,
     #[serde(default = "default_download_concurrency")]
     pub download_concurrency: u32,
+    /// Parallel HTTP Range connections per file (1–16, default 8).
+    #[serde(default = "default_download_segments")]
+    pub download_segments: u32,
 }
 
 fn default_media_tela_bin() -> String {
@@ -160,6 +163,10 @@ fn default_download_proxy() -> String {
 
 fn default_download_concurrency() -> u32 {
     1
+}
+
+fn default_download_segments() -> u32 {
+    8
 }
 
 impl Default for AppConfig {
@@ -239,6 +246,7 @@ impl Default for AppConfig {
             active_remote_id: String::new(),
             download_proxy: default_download_proxy(),
             download_concurrency: default_download_concurrency(),
+            download_segments: default_download_segments(),
         }
     }
 }
@@ -601,6 +609,7 @@ impl AppConfig {
             self.download_proxy = default_download_proxy();
         }
         self.download_concurrency = self.download_concurrency.clamp(1, 8);
+        self.download_segments = self.download_segments.clamp(1, 16);
         self
     }
 }

@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncSeekExt, AsyncWriteExt, BufReader, SeekFrom};
+use tokio::task::JoinSet;
 
 const FLAG_NONE: u8 = 0;
 const FLAG_PAUSE: u8 = 1;
@@ -75,6 +76,7 @@ struct Inner {
     active: Mutex<HashMap<String, Arc<AtomicU8>>>,
     proxy: Mutex<String>,
     concurrency: Mutex<u32>,
+    segments: Mutex<u32>,
 }
 
 pub fn apply_proxy(builder: reqwest::ClientBuilder, proxy: &str) -> reqwest::ClientBuilder {
@@ -556,13 +558,15 @@ impl DownloadManager {
                 active: Mutex::new(HashMap::new()),
                 proxy: Mutex::new("system".into()),
                 concurrency: Mutex::new(1),
+                segments: Mutex::new(8),
             }),
         }
     }
 
-    pub fn configure(&self, proxy: &str, concurrency: u32) {
+    pub fn configure(&self, proxy: &str, concurrency: u32, segments: u32) {
         *self.inner.proxy.lock().unwrap_or_else(|e| e.into_inner()) = proxy.trim().to_string();
         *self.inner.concurrency.lock().unwrap_or_else(|e| e.into_inner()) = concurrency.clamp(1, 8);
+        *self.inner.segments.lock().unwrap_or_else(|e| e.into_inner()) = segments.clamp(1, 16);
     }
 
     fn concurrency(&self) -> usize {
@@ -897,7 +901,9 @@ impl DownloadManager {
             }
             remove_strata_partials(Path::new(&job.dest_path), &job.files);
         } else {
-            let _ = std::fs::remove_file(part_path(Path::new(&job.dest_path)));
+            let p = part_path(Path::new(&job.dest_path));
+            let _ = std::fs::remove_file(&p);
+            remove_manifest(&p);
         }
         set_job(&self.inner, id, true, |j| {
             j.state = DownloadState::Cancelled;
@@ -958,6 +964,461 @@ fn file_sha256(path: &Path) -> Result<String, String> {
     Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+const SEGMENT_MIN_TOTAL: u64 = 8 * 1024 * 1024;
+const SEGMENT_MIN_SIZE: u64 = 2 * 1024 * 1024;
+const SEGMENT_MAX: usize = 16;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PartSegment {
+    start: u64,
+    /// Exclusive end offset.
+    end: u64,
+    /// Next byte to download.
+    pos: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ChunkManifest {
+    url: String,
+    total: u64,
+    segments: Vec<PartSegment>,
+}
+
+enum SegOutcome {
+    Done,
+    Paused(u64),
+    Cancelled,
+    Retry(String),
+}
+
+fn chunks_path(part: &Path) -> PathBuf {
+    let mut s = part.as_os_str().to_os_string();
+    s.push(".chunks");
+    PathBuf::from(s)
+}
+
+fn remove_manifest(part: &Path) {
+    let _ = std::fs::remove_file(chunks_path(part));
+}
+
+fn read_manifest(path: &Path, url: &str, total: u64) -> Option<ChunkManifest> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let m: ChunkManifest = serde_json::from_str(&text).ok()?;
+    if m.url != url || m.total != total || m.segments.is_empty() {
+        return None;
+    }
+    let mut cursor = 0u64;
+    for seg in &m.segments {
+        if seg.start != cursor
+            || seg.end <= seg.start
+            || seg.end > total
+            || seg.pos < seg.start
+            || seg.pos > seg.end
+        {
+            return None;
+        }
+        cursor = seg.end;
+    }
+    if cursor != total {
+        return None;
+    }
+    Some(m)
+}
+
+fn write_manifest(path: &Path, manifest: &ChunkManifest) {
+    let Ok(json) = serde_json::to_vec(manifest) else {
+        return;
+    };
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    if std::fs::write(&tmp, json).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+fn build_segments(total: u64, existing: u64, want: usize) -> Vec<PartSegment> {
+    if total == 0 {
+        return Vec::new();
+    }
+    if existing >= total {
+        return vec![PartSegment {
+            start: 0,
+            end: total,
+            pos: total,
+        }];
+    }
+    let want = want.clamp(1, SEGMENT_MAX);
+    let mut out = Vec::new();
+    let mut start = 0u64;
+    if existing > 0 {
+        out.push(PartSegment {
+            start: 0,
+            end: existing,
+            pos: existing,
+        });
+        start = existing;
+    }
+    let remaining = total - start;
+    let mut n = want;
+    let max_by_size = (remaining / SEGMENT_MIN_SIZE).max(1) as usize;
+    if n > max_by_size {
+        n = max_by_size;
+    }
+    let chunk = remaining / n as u64;
+    for i in 0..n {
+        let s = start + chunk * i as u64;
+        let e = if i + 1 == n { total } else { s + chunk };
+        out.push(PartSegment {
+            start: s,
+            end: e,
+            pos: s,
+        });
+    }
+    out
+}
+
+fn prepare_segments(part: &Path, url: &str, total: u64, want: usize) -> Vec<PartSegment> {
+    let cp = chunks_path(part);
+    if let Some(m) = read_manifest(&cp, url, total) {
+        return m.segments;
+    }
+    remove_manifest(part);
+    let existing = file_len(part).min(total);
+    let segs = build_segments(total, existing, want);
+    let manifest = ChunkManifest {
+        url: url.to_string(),
+        total,
+        segments: segs.clone(),
+    };
+    write_manifest(&cp, &manifest);
+    segs
+}
+
+/// Ask the server for the total size with a one-byte Range request. Returns
+/// `None` when the server does not support ranges or does not report a size.
+async fn probe_range(client: &reqwest::Client, url: &str) -> Option<u64> {
+    let resp = client
+        .get(url)
+        .header("range", "bytes=0-0")
+        .header("accept", "*/*")
+        .header("accept-encoding", "identity")
+        .send()
+        .await
+        .ok()?;
+    if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        return None;
+    }
+    resp.headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit('/').next())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|t| *t > 0)
+}
+
+async fn segment_worker(
+    client: reqwest::Client,
+    url: String,
+    idx: usize,
+    positions: Arc<Mutex<Vec<PartSegment>>>,
+    file: Arc<tokio::sync::Mutex<tokio::fs::File>>,
+    flag: Arc<AtomicU8>,
+    stop: Arc<AtomicBool>,
+) -> Result<(), String> {
+    let mut seg = positions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(idx)
+        .cloned()
+        .ok_or_else(|| "分段状态缺失".to_string())?;
+    let mut tries = 0u32;
+    loop {
+        if flag.load(Ordering::SeqCst) != FLAG_NONE || stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if seg.pos >= seg.end {
+            return Ok(());
+        }
+        let req = client
+            .get(&url)
+            .header("range", format!("bytes={}-{}", seg.pos, seg.end - 1))
+            .header("accept", "*/*")
+            .header("accept-encoding", "identity");
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                tries += 1;
+                if tries >= 4 {
+                    return Err(format!("连接中断：{e}"));
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+        };
+        if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+            tries += 1;
+            if tries >= 4 {
+                return Err(format!(
+                    "服务器未按分段返回数据（HTTP {}）",
+                    resp.status().as_u16()
+                ));
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
+        }
+        let mut stream = resp.bytes_stream();
+        let mut bad: Option<String> = None;
+        while seg.pos < seg.end {
+            if flag.load(Ordering::SeqCst) != FLAG_NONE || stop.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            let next = tokio::time::timeout(Duration::from_secs(30), stream.next()).await;
+            let chunk = match next {
+                Ok(Some(Ok(c))) => c,
+                Ok(Some(Err(e))) => {
+                    bad = Some(format!("下载中断：{e}"));
+                    break;
+                }
+                Ok(None) => {
+                    if seg.pos < seg.end {
+                        bad = Some("连接提前结束".into());
+                    }
+                    break;
+                }
+                Err(_) => {
+                    bad = Some("连接超时（30 秒无数据）".into());
+                    break;
+                }
+            };
+            if chunk.is_empty() {
+                continue;
+            }
+            let remaining = (seg.end - seg.pos) as usize;
+            let data = if chunk.len() > remaining {
+                &chunk[..remaining]
+            } else {
+                &chunk[..]
+            };
+            {
+                let mut f = file.lock().await;
+                f.seek(SeekFrom::Start(seg.pos))
+                    .await
+                    .map_err(|e| format!("无法写入模型文件：{e}"))?;
+                f.write_all(data)
+                    .await
+                    .map_err(|e| format!("无法写入模型文件：{e}"))?;
+            }
+            seg.pos += data.len() as u64;
+            if let Some(slot) = positions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(idx)
+            {
+                slot.pos = seg.pos;
+            }
+        }
+        if seg.pos >= seg.end {
+            return Ok(());
+        }
+        tries += 1;
+        if tries >= 4 {
+            return Err(bad.unwrap_or_else(|| "分段下载失败".into()));
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_segmented(
+    inner: &Arc<Inner>,
+    id: &str,
+    client: &reqwest::Client,
+    url: &str,
+    part: &Path,
+    total: u64,
+    segments: Vec<PartSegment>,
+    flag: &Arc<AtomicU8>,
+) -> SegOutcome {
+    let file = match tokio::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(part)
+        .await
+    {
+        Ok(f) => f,
+        Err(e) => return SegOutcome::Retry(format!("无法写入 {}：{e}", part.display())),
+    };
+    if let Err(e) = file.set_len(total).await {
+        return SegOutcome::Retry(format!("无法分配模型文件空间：{e}"));
+    }
+    let file = Arc::new(tokio::sync::Mutex::new(file));
+    let positions = Arc::new(Mutex::new(segments));
+    let initial: u64 = positions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|s| s.pos.saturating_sub(s.start))
+        .sum();
+
+    set_job(inner, id, true, |j| {
+        j.state = DownloadState::Downloading;
+        j.total_bytes = total;
+        j.downloaded_bytes = initial;
+        j.error = None;
+    });
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut handles: JoinSet<Result<(), String>> = JoinSet::new();
+    for (idx, seg) in positions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .enumerate()
+    {
+        if seg.pos >= seg.end {
+            continue;
+        }
+        handles.spawn(segment_worker(
+            client.clone(),
+            url.to_string(),
+            idx,
+            positions.clone(),
+            file.clone(),
+            flag.clone(),
+            stop.clone(),
+        ));
+    }
+
+    let cp = chunks_path(part);
+    let mut tick = tokio::time::interval(Duration::from_millis(300));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    tick.tick().await;
+    let mut last_tick = Instant::now();
+    let mut last_bytes = initial;
+    let mut speed = 0.0f64;
+    let mut last_save = Instant::now();
+    let mut first_error: Option<String> = None;
+    let mut stopped: Option<DownloadState> = None;
+
+    loop {
+        match flag.load(Ordering::SeqCst) {
+            FLAG_PAUSE => stopped = Some(DownloadState::Paused),
+            FLAG_CANCEL => stopped = Some(DownloadState::Cancelled),
+            _ => {}
+        }
+        if stopped.is_some() || first_error.is_some() {
+            stop.store(true, Ordering::SeqCst);
+            handles.abort_all();
+            while handles.join_next().await.is_some() {}
+            break;
+        }
+        if handles.is_empty() {
+            break;
+        }
+        let downloaded: u64 = {
+            let guard = positions.lock().unwrap_or_else(|e| e.into_inner());
+            guard.iter().map(|s| s.pos.saturating_sub(s.start)).sum()
+        };
+        let elapsed = last_tick.elapsed().as_secs_f64();
+        if elapsed >= 0.25 {
+            let inst = downloaded.saturating_sub(last_bytes) as f64 / elapsed;
+            speed = if speed <= 0.0 {
+                inst
+            } else {
+                speed * 0.55 + inst * 0.45
+            };
+            last_tick = Instant::now();
+            last_bytes = downloaded;
+            let eta = if speed > 1024.0 && total > downloaded {
+                Some(((total - downloaded) as f64 / speed) as u64)
+            } else {
+                None
+            };
+            let speed_bps = speed.round() as u64;
+            set_job(inner, id, false, |j| {
+                j.state = DownloadState::Downloading;
+                j.downloaded_bytes = downloaded;
+                j.total_bytes = total;
+                j.speed_bps = speed_bps;
+                j.eta_secs = eta;
+            });
+        }
+        if last_save.elapsed() >= Duration::from_secs(2) {
+            let manifest = ChunkManifest {
+                url: url.to_string(),
+                total,
+                segments: positions.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            };
+            write_manifest(&cp, &manifest);
+            last_save = Instant::now();
+        }
+        tokio::select! {
+            _ = tick.tick() => {}
+            res = handles.join_next() => {
+                match res {
+                    Some(Ok(Ok(()))) => {}
+                    Some(Ok(Err(e))) => {
+                        if first_error.is_none() {
+                            first_error = Some(e);
+                        }
+                    }
+                    Some(Err(e)) if !e.is_cancelled() => {
+                        if first_error.is_none() {
+                            first_error = Some(format!("下载任务异常：{e}"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let final_positions = positions.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    write_manifest(
+        &cp,
+        &ChunkManifest {
+            url: url.to_string(),
+            total,
+            segments: final_positions.clone(),
+        },
+    );
+    let downloaded: u64 = final_positions
+        .iter()
+        .map(|s| s.pos.saturating_sub(s.start))
+        .sum();
+
+    if let Some(state) = stopped {
+        return match state {
+            DownloadState::Paused => SegOutcome::Paused(downloaded),
+            _ => SegOutcome::Cancelled,
+        };
+    }
+    if let Some(err) = first_error {
+        set_job(inner, id, false, |j| {
+            j.downloaded_bytes = downloaded;
+            j.total_bytes = total;
+            j.speed_bps = 0;
+            j.error = Some(err.clone());
+        });
+        return SegOutcome::Retry(err);
+    }
+    if final_positions.iter().any(|s| s.pos < s.end) {
+        return SegOutcome::Retry(format!(
+            "下载不完整：已下载 {downloaded} / 共 {total} 字节"
+        ));
+    }
+    if let Err(e) = file.lock().await.flush().await {
+        return SegOutcome::Retry(format!("无法写入模型文件：{e}"));
+    }
+    set_job(inner, id, false, |j| {
+        j.downloaded_bytes = total;
+        j.total_bytes = total;
+    });
+    SegOutcome::Done
+}
+
 async fn run_job(inner: &Arc<Inner>, model: &CatalogModel, dest: &Path, urls: &[String], flag: &Arc<AtomicU8>) {
     let id = model.id.as_str();
     let part = part_path(dest);
@@ -991,6 +1452,76 @@ async fn run_job(inner: &Arc<Inner>, model: &CatalogModel, dest: &Path, urls: &[
         if flag.load(Ordering::SeqCst) != FLAG_NONE {
             break 'urls;
         }
+        let want_segments = (*inner.segments.lock().unwrap_or_else(|e| e.into_inner())) as usize;
+        if want_segments > 1 && (model.size_bytes == 0 || model.size_bytes >= SEGMENT_MIN_TOTAL) {
+            if let Some(total) = probe_range(&client, url).await {
+                if total >= SEGMENT_MIN_TOTAL {
+                    let segments = prepare_segments(&part, url, total, want_segments);
+                    match run_segmented(inner, id, &client, url, &part, total, segments, flag).await {
+                        SegOutcome::Done => {
+                            if let Some(expected) = model.sha256.as_deref().filter(|s| !s.is_empty()) {
+                                set_job(inner, id, true, |j| {
+                                    j.state = DownloadState::Verifying;
+                                    j.speed_bps = 0;
+                                    j.eta_secs = None;
+                                });
+                                let part_for_hash = part.clone();
+                                let expected_owned = expected.to_string();
+                                let actual = tokio::task::spawn_blocking(move || file_sha256(&part_for_hash)).await;
+                                let check = match actual {
+                                    Ok(Ok(got)) if got.eq_ignore_ascii_case(&expected_owned) => Ok(()),
+                                    Ok(Ok(got)) => Err(format!(
+                                        "SHA-256 校验失败：期望 {expected_owned}，实际 {got}"
+                                    )),
+                                    Ok(Err(e)) => Err(e),
+                                    Err(e) => Err(format!("校验任务失败 {e}")),
+                                };
+                                if let Err(err) = check {
+                                    let _ = std::fs::remove_file(&part);
+                                    remove_manifest(&part);
+                                    errors.push(format!("{url}：{err}"));
+                                    continue 'urls;
+                                }
+                            }
+                            remove_manifest(&part);
+                            finalize(inner, &part, dest, total);
+                            return;
+                        }
+                        SegOutcome::Paused(downloaded) => {
+                            set_job(inner, id, true, |j| {
+                                j.state = DownloadState::Paused;
+                                j.downloaded_bytes = downloaded;
+                                j.total_bytes = total;
+                                j.speed_bps = 0;
+                                j.eta_secs = None;
+                            });
+                            return;
+                        }
+                        SegOutcome::Cancelled => {
+                            let _ = std::fs::remove_file(&part);
+                            remove_manifest(&part);
+                            set_job(inner, id, true, |j| {
+                                j.state = DownloadState::Cancelled;
+                                j.downloaded_bytes = 0;
+                                j.speed_bps = 0;
+                                j.eta_secs = None;
+                                j.error = None;
+                            });
+                            return;
+                        }
+                        SegOutcome::Retry(err) => {
+                            if attempt < 2 && flag.load(Ordering::SeqCst) == FLAG_NONE {
+                                tokio::time::sleep(Duration::from_secs(1)).await;
+                                continue 'attempt;
+                            }
+                            errors.push(format!("{url}：{err}"));
+                            continue 'urls;
+                        }
+                    }
+                }
+            }
+        }
+        remove_manifest(&part);
         let existing = file_len(&part);
         let mut req = client.get(url).header("accept", "*/*");
         if existing > 0 {
@@ -1497,6 +2028,7 @@ fn finalize(inner: &Arc<Inner>, part: &Path, dest: &Path, total: u64) {
         });
         return;
     }
+    remove_manifest(part);
     let _ = std::fs::remove_file(dest);
     match std::fs::rename(part, dest) {
         Ok(()) => {
@@ -1523,6 +2055,7 @@ fn finalize(inner: &Arc<Inner>, part: &Path, dest: &Path, total: u64) {
 mod tests {
     use super::*;
     use axum::body::Body;
+    use axum::extract::State;
     use axum::http::{header, HeaderMap, StatusCode};
     use axum::response::Response;
     use axum::routing::get;
@@ -1591,7 +2124,7 @@ mod tests {
     }
 
     async fn wait_terminal(job_id: &str, mgr: &DownloadManager) -> DownloadJob {
-        for _ in 0..200 {
+        for _ in 0..800 {
             let job = mgr.job(job_id).unwrap();
             if matches!(
                 job.state,
@@ -1639,6 +2172,111 @@ mod tests {
         let job = wait_terminal("test-model", &mgr).await;
         assert_eq!(job.state, DownloadState::Ready, "error: {:?}", job.error);
         assert_eq!(std::fs::read(&dest).unwrap(), b"hello world");
+    }
+
+    async fn big_range_handler(
+        State(body): State<Arc<Vec<u8>>>,
+        headers: HeaderMap,
+    ) -> Response {
+        let len = body.len();
+        if let Some(spec) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+            if let Some(rest) = spec.strip_prefix("bytes=") {
+                let mut parts = rest.split('-');
+                let start = parts.next().and_then(|s| s.parse::<usize>().ok());
+                let end = parts
+                    .next()
+                    .and_then(|s| if s.is_empty() { None } else { s.parse::<usize>().ok() });
+                if let Some(start) = start {
+                    if start >= len {
+                        return Response::builder()
+                            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                            .header("content-range", format!("bytes */{len}"))
+                            .body(Body::empty())
+                            .unwrap();
+                    }
+                    let end = end.unwrap_or(len - 1).min(len - 1);
+                    if end < start {
+                        return Response::builder()
+                            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                            .header("content-range", format!("bytes */{len}"))
+                            .body(Body::empty())
+                            .unwrap();
+                    }
+                    return Response::builder()
+                        .status(StatusCode::PARTIAL_CONTENT)
+                        .header("content-range", format!("bytes {start}-{end}/{len}"))
+                        .header("content-length", (end - start + 1).to_string())
+                        .body(Body::from(body[start..=end].to_vec()))
+                        .unwrap();
+                }
+            }
+        }
+        Response::builder()
+            .status(StatusCode::OK)
+            .header("content-length", len.to_string())
+            .body(Body::from(body.as_ref().clone()))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn downloads_large_file_in_parallel_segments() {
+        let body: Arc<Vec<u8>> = Arc::new((0..(SEGMENT_MIN_TOTAL as usize + 12_345)).map(|i| (i % 251) as u8).collect());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let served = body.clone();
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new()
+                    .route("/big.gguf", get(big_range_handler))
+                    .with_state(served),
+            )
+            .await
+            .ok();
+        });
+        let root = temp("segments");
+        let mgr = DownloadManager::new(&root);
+        let mut model = fake_model();
+        model.file_name = "big.gguf".into();
+        model.size_bytes = body.len() as u64;
+        let dest = root.join("models").join("test-model").join("big.gguf");
+        mgr.spawn_job(model, dest.clone(), vec![format!("http://{addr}/big.gguf")]);
+        let job = wait_terminal("test-model", &mgr).await;
+        assert_eq!(job.state, DownloadState::Ready, "error: {:?}", job.error);
+        assert_eq!(&std::fs::read(&dest).unwrap()[..], &body[..]);
+        assert!(!chunks_path(&dest).exists());
+        assert!(!part_path(&dest).exists());
+    }
+
+    #[test]
+    fn segments_cover_file_and_resume_manifest_roundtrip() {
+        let segs = build_segments(100, 0, 4);
+        assert_eq!(segs.len(), 1, "small files use a single segment");
+        let total = 40 * 1024 * 1024;
+        let segs = build_segments(total, 0, 8);
+        assert_eq!(segs.len(), 8);
+        assert_eq!(segs.first().unwrap().start, 0);
+        assert_eq!(segs.last().unwrap().end, total);
+        for pair in segs.windows(2) {
+            assert_eq!(pair[0].end, pair[1].start);
+        }
+        let resumed = build_segments(total, 5 * 1024 * 1024, 8);
+        assert_eq!(resumed[0].pos, 5 * 1024 * 1024);
+        assert_eq!(resumed[0].end, 5 * 1024 * 1024);
+        assert_eq!(resumed.last().unwrap().end, total);
+
+        let dir = temp("manifest");
+        let path = dir.join("x.part.chunks");
+        let manifest = ChunkManifest {
+            url: "http://example/x".into(),
+            total,
+            segments: segs.clone(),
+        };
+        write_manifest(&path, &manifest);
+        let loaded = read_manifest(&path, "http://example/x", total).unwrap();
+        assert_eq!(loaded.segments.len(), 8);
+        assert!(read_manifest(&path, "http://example/y", total).is_none());
+        assert!(read_manifest(&path, "http://example/x", total + 1).is_none());
     }
 
     #[tokio::test]
