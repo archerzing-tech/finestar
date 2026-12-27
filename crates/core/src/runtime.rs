@@ -13,6 +13,22 @@ fn firewall_ack_matches(ack_port: u16, ack_exe: &str, port: u16, exe: &str) -> b
     let norm = |p: &str| p.trim().replace('/', "\\").to_ascii_lowercase();
     !ack_exe.trim().is_empty() && norm(ack_exe) == norm(exe)
 }
+
+#[cfg(test)]
+mod firewall_ack_tests {
+    use super::firewall_ack_matches;
+
+    #[test]
+    fn ack_matches_same_port_and_exe_only() {
+        let exe = r"C:\Users\me\AppData\Local\FineStar\finestar-desktop.exe";
+        assert!(firewall_ack_matches(18401, exe, 18401, exe));
+        assert!(firewall_ack_matches(18401, &exe.replace('\\', "/").to_uppercase(), 18401, exe));
+        assert!(!firewall_ack_matches(0, exe, 18401, exe));
+        assert!(!firewall_ack_matches(18401, exe, 18402, exe));
+        assert!(!firewall_ack_matches(18401, exe, 18401, r"C:\Other\finestar-desktop.exe"));
+        assert!(!firewall_ack_matches(18401, "", 18401, exe));
+    }
+}
 use crate::live::{LiveMetrics, LiveSnapshot};
 use crate::logs::{LogHub, LogRow};
 use crate::models::{self, LocalModel, ModelScan};
@@ -2074,17 +2090,24 @@ impl AppRuntime {
         // banner does not come back on every launch unless the exe or port changes
         // or an explicit block rule is active.
         let exe_text = exe.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        if view.firewall
-            && !view.blocked
-            && !view.allowed
-            && firewall_ack_matches(
-                cfg.remote_firewall_port,
-                &cfg.remote_firewall_exe,
-                cfg.remote_ingress_port,
-                &exe_text,
-            )
-        {
+        let acked = firewall_ack_matches(
+            cfg.remote_firewall_port,
+            &cfg.remote_firewall_exe,
+            cfg.remote_ingress_port,
+            &exe_text,
+        );
+        if view.firewall && !view.blocked && !view.allowed && acked {
             view.allowed = true;
+        }
+        // If the probe already sees an active allow rule (for example one the
+        // user added earlier), remember it so later launches never ask again.
+        if view.firewall && view.allowed && !view.blocked && !acked && !exe_text.is_empty() {
+            let mut next = self.config();
+            next.remote_firewall_port = next.remote_ingress_port;
+            next.remote_firewall_exe = exe_text;
+            if self.persist_config(&next).is_ok() {
+                *self.config.write().unwrap_or_else(|e| e.into_inner()) = next;
+            }
         }
         Some(view)
     }
