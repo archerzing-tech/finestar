@@ -65,7 +65,7 @@ interface Props {
 }
 
 const ARGS_HINT = 'serve --profile {profile} --host 127.0.0.1 --port {port}';
-type SetTab = 'lang' | 'view' | 'general';
+type SetTab = 'lang' | 'view' | 'general' | 'proxy';
 interface EngineForm {
   models_dir: string;
   output_dir: string;
@@ -149,7 +149,7 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
       hint = localStorage.getItem('finestar.settingsTab');
       if (hint) localStorage.removeItem('finestar.settingsTab');
     } catch {}
-    if (hint === 'lang' || hint === 'view' || hint === 'general') {
+    if (hint === 'lang' || hint === 'view' || hint === 'general' || hint === 'proxy') {
       setTab(hint);
       return;
     }
@@ -781,9 +781,9 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
       <div className="grid setup-grid">
         <div className="panel" style={{ gridColumn: 'span 12' }}>
           <div className="tabs" role="tablist">
-            {(['lang', 'view', 'general'] as const).map((id) => (
+            {(['lang', 'view', 'general', 'proxy'] as const).map((id) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
-                {t(`set2.tab${id === 'lang' ? 'Lang' : id === 'view' ? 'View' : 'General'}`)}
+                {t(`set2.tab${id === 'lang' ? 'Lang' : id === 'view' ? 'View' : id === 'general' ? 'General' : 'Proxy'}`)}
               </button>
             ))}
           </div>
@@ -1015,6 +1015,83 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
         </>
         )}
 
+        {tab === 'proxy' && (
+          <div className="panel settings-narrow" style={{ gridColumn: 'span 12' }}>
+            <div className="ph">
+              <h2>{t('gen.proxyTitle')}</h2>
+              <span className="en">DOWNLOAD PROXY</span>
+            </div>
+            {cfg ? (
+              <>
+                <div className="formgrid settings-form cols2">
+                  <div className="field full">
+                    <label>{t('gen.proxyTitle')}</label>
+                    <Select
+                      value={proxyMode}
+                      options={[
+                        { value: 'system', label: t('gen.proxySystem') },
+                        { value: 'direct', label: t('gen.proxyDirect') },
+                        { value: 'custom', label: t('gen.proxyCustom') },
+                      ]}
+                      onChange={(v) =>
+                        update(
+                          'download_proxy',
+                          v === 'custom' ? (proxyMode === 'custom' ? cfg.download_proxy : 'http://127.0.0.1:7890') : v,
+                        )
+                      }
+                      ariaLabel={t('gen.proxyTitle')}
+                    />
+                    {proxyMode === 'custom' && (
+                      <input
+                        type="text"
+                        value={cfg.download_proxy}
+                        placeholder={t('gen.proxyUrlPh')}
+                        onChange={(e) => update('download_proxy', e.target.value)}
+                        style={{ marginTop: 6 }}
+                      />
+                    )}
+                    <span className="hint">{t('gen.proxyHint')}</span>
+                  </div>
+                </div>
+                <details className="settings-fold">
+                  <summary>{t('gen.downloadAdv')}</summary>
+                  <div className="formgrid settings-form cols2">
+                    <div className="field">
+                      <label>{t('gen.concurrency')}</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={8}
+                        value={cfg.download_concurrency}
+                        onChange={(e) => update('download_concurrency', Number(e.target.value))}
+                      />
+                      <span className="hint">{t('gen.concurrencyHint')}</span>
+                    </div>
+                    <div className="field">
+                      <label>{t('gen.segments')}</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={16}
+                        value={cfg.download_segments}
+                        onChange={(e) => update('download_segments', Number(e.target.value))}
+                      />
+                      <span className="hint">{t('gen.segmentsHint')}</span>
+                    </div>
+                  </div>
+                </details>
+                <div className="formactions">
+                  <button className="btn amber" disabled={saving} onClick={save}>
+                    {saving ? t('c.saving') : t('set.save')}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="pb small muted">{t('set.demoNote')}</div>
+            )}
+          </div>
+        )}
+
         {tab === 'view' && (
         <>
           <div className="panel" style={{ gridColumn: 'span 7' }}>
@@ -1198,62 +1275,7 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                     />
                     <span className="hint">{t('gen.retentionHint')}</span>
                   </div>
-                  <div className="field full">
-                    <label>{t('gen.proxyTitle')}</label>
-                    <Select
-                      value={proxyMode}
-                      options={[
-                        { value: 'system', label: t('gen.proxySystem') },
-                        { value: 'direct', label: t('gen.proxyDirect') },
-                        { value: 'custom', label: t('gen.proxyCustom') },
-                      ]}
-                      onChange={(v) =>
-                        update(
-                          'download_proxy',
-                          v === 'custom' ? (proxyMode === 'custom' ? cfg.download_proxy : 'http://127.0.0.1:7890') : v,
-                        )
-                      }
-                      ariaLabel={t('gen.proxyTitle')}
-                    />
-                    {proxyMode === 'custom' && (
-                      <input
-                        type="text"
-                        value={cfg.download_proxy}
-                        placeholder={t('gen.proxyUrlPh')}
-                        onChange={(e) => update('download_proxy', e.target.value)}
-                        style={{ marginTop: 6 }}
-                      />
-                    )}
-                    <span className="hint">{t('gen.proxyHint')}</span>
-                  </div>
                 </div>
-                <details className="settings-fold">
-                  <summary>{t('gen.downloadAdv')}</summary>
-                  <div className="formgrid settings-form cols2">
-                    <div className="field">
-                      <label>{t('gen.concurrency')}</label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={8}
-                        value={cfg.download_concurrency}
-                        onChange={(e) => update('download_concurrency', Number(e.target.value))}
-                      />
-                      <span className="hint">{t('gen.concurrencyHint')}</span>
-                    </div>
-                    <div className="field">
-                      <label>{t('gen.segments')}</label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={16}
-                        value={cfg.download_segments}
-                        onChange={(e) => update('download_segments', Number(e.target.value))}
-                      />
-                      <span className="hint">{t('gen.segmentsHint')}</span>
-                    </div>
-                  </div>
-                </details>
                 <div className="formactions">
                   <button className="btn ghost sm" type="button" onClick={() => setClearConfirm(true)}>
                     {t('gen.clearLogs')}

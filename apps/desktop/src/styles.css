@@ -1515,3 +1515,4 @@ body{ font-family:var(--font); }
 #screen-settings .storage-stats{ padding:11px 14px; gap:8px 24px; }
 #screen-settings .storage-paths{ padding:10px 14px; }
 #screen-settings .storage-subhead{ padding:12px 14px 0; }
+#screen-settings .settings-narrow{ max-width:920px; }

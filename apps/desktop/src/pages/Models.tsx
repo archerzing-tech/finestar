@@ -453,6 +453,15 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
             <div className="r">
               <button
                 className="btn ghost sm"
+                onClick={() => {
+                  try { localStorage.setItem('finestar.settingsTab', 'proxy'); } catch {}
+                  onGo('settings');
+                }}
+              >
+                {t('mod.proxyBtn')}
+              </button>
+              <button
+                className="btn ghost sm"
                 disabled={scanning || demo}
                 onClick={() => {
                   loadModels();
