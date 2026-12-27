@@ -290,9 +290,16 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
     onGo('settings');
   };
   const remoteOn = snapshot.remote.state === 'on';
+  const remoteEnabled = snapshot.remote.enabled;
   const remoteChip = {
-    label: remoteOn ? t('launch.remoteOn') : t('launch.remoteOff'),
-    ok: remoteOn,
+    label: remoteOn
+      ? t('launch.remoteOn')
+      : !remoteEnabled
+        ? t('launch.remoteOff')
+        : snapshot.remote.state === 'unavailable'
+          ? t('launch.remoteUnavailable')
+          : t('launch.remotePaused'),
+    ok: remoteEnabled && snapshot.remote.state !== 'unavailable',
     go: () => onGo('remote'),
   };
   const chips = langDomain
@@ -474,7 +481,15 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
                   <FlowNode
                     icon="globe"
                     title={t('pipe.remote')}
-                    sub={snapshot.remote.state === 'on' ? t('pipe.ready') : t('pipe.off')}
+                    sub={
+                      snapshot.remote.state === 'on'
+                        ? t('pipe.ready')
+                        : snapshot.remote.enabled
+                          ? snapshot.remote.state === 'unavailable'
+                            ? t('rem.stateUnavailable')
+                            : t('rem.statePaused')
+                          : t('pipe.off')
+                    }
                     warn={snapshot.remote.state !== 'on'}
                   />
                 </>

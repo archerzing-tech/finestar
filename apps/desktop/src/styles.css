@@ -827,6 +827,7 @@ input, select, textarea{ font:inherit; }
 #screen-models .modelpanel{ display:flex; flex-direction:column; min-height:0; }
 #screen-models .modelpanel .tablewrap{ flex:none; overflow:auto; scrollbar-width:thin; scrollbar-color:#3A3F44 #141517; }
 #screen-models .modelpanel .btn{ white-space:nowrap; }
+#screen-models .modelpanel .table th{ white-space:nowrap; }
 #screen-models .modelpanel tr.current td{ background:rgba(245,168,62,.07); }
 #screen-models .modelpanel tr.current td:first-child{ box-shadow:inset 2px 0 0 var(--local); }
 

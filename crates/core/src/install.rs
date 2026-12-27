@@ -216,8 +216,7 @@ async fn download_one(component: &'static str, url: &str, dest: &Path) -> Result
     if let Some(parent) = dest.parent() {
         let _ = tokio::fs::create_dir_all(parent).await;
     }
-    let client = reqwest::Client::builder()
-        .user_agent("FineStar/0.1")
+    let client = crate::downloads::proxied_client_builder("FineStar/0.1")
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(900))
         .build()
@@ -545,6 +544,7 @@ async fn run_command_env(
 ) -> Result<Output, String> {
     let mut cmd = Command::new(program);
     cmd.args(args).envs(envs.iter().copied()).stdin(Stdio::null()).kill_on_drop(true);
+    crate::downloads::apply_proxy_env(&mut cmd);
     crate::process::tokio_no_window(&mut cmd);
     match tokio::time::timeout(Duration::from_secs(secs), cmd.output()).await {
         Ok(Ok(out)) => Ok(out),
@@ -568,6 +568,7 @@ async fn run_script_streaming(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    crate::downloads::apply_proxy_env(&mut cmd);
     crate::process::tokio_no_window(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("无法执行 {program}：{e}"))?;
     let stdout = child.stdout.take();
@@ -781,8 +782,7 @@ async fn install_tailscale_macos(mirror: &str, local_installer: &str) -> Result<
 
 /// Look up the latest Windows version: official HEAD first, then the configured mirror, then the JSON index.
 async fn tailscale_windows_version(mirror: &str) -> Option<String> {
-    let client = reqwest::Client::builder()
-        .user_agent("FineStar/0.1")
+    let client = crate::downloads::proxied_client_builder("FineStar/0.1")
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(15))
         .build()
@@ -1100,7 +1100,7 @@ async fn install_strata_inner(github_mirror: &str, engines_dir: Option<&Path>) -
         // told otherwise, and writes console output in the OEM code page. Force UTF-8
         // for both so Chinese text in the installer script is not garbled.
         let command = format!(
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; & ([scriptblock]::Create((Get-Content -Raw -Encoding UTF8 -LiteralPath '{}')))",
+            "$p = $env:HTTPS_PROXY; if ($p) {{ [System.Net.WebRequest]::DefaultWebProxy = New-Object System.Net.WebProxy($p) }}; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; & ([scriptblock]::Create((Get-Content -Raw -Encoding UTF8 -LiteralPath '{}')))",
             script_path
         );
         let started = SystemTime::now();
@@ -1246,8 +1246,7 @@ pub fn component_update(current: Option<String>, latest: Option<String>) -> Comp
 }
 
 fn version_client() -> Option<reqwest::Client> {
-    reqwest::Client::builder()
-        .user_agent("FineStar/0.1")
+    crate::downloads::proxied_client_builder("FineStar/0.1")
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
         .build()

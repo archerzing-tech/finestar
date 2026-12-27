@@ -42,9 +42,9 @@ interface Props {
 function fmtBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '—';
   const gb = bytes / 1_073_741_824;
-  if (gb >= 1) return `${gb.toFixed(2)} GB`;
+  if (gb >= 1) return `${gb.toFixed(1)} GB`;
   const mb = bytes / 1_048_576;
-  return `${mb.toFixed(mb >= 100 ? 0 : 1)} MB`;
+  return `${mb.toFixed(1)} MB`;
 }
 
 function statusOf(model: LocalModel): { key: I18nKey; cls: string } {
@@ -504,12 +504,11 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
               <table className="table">
                 <thead>
                   <tr>
-                    <th>{t('mod.colModel')}</th>
+                    <th style={{ width: '38%' }}>{t('mod.colModel')}</th>
                     <th>{t('mod.colSpec')}</th>
                     <th>{t('mod.colQuant')}</th>
                     <th>{t('mod.colSize')}</th>
                     <th>{t('mod.colCaps')} / {t('mod.colHardware')}</th>
-                    <th>{t('mod.colLicense')}</th>
                     <th>{t('mod.colStatus')}</th>
                     <th>{t('mod.colAction')}</th>
                   </tr>
@@ -517,7 +516,7 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                 <tbody>
                   {shownRows.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="emptycell">
+                      <td colSpan={7} className="emptycell">
                         {t('mod.noMatch')}
                       </td>
                     </tr>
@@ -535,7 +534,6 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                     const spec = gguf ? gguf.params : strata ? 'strata' : local?.format ?? '—';
                     const quant = strata?.quant ?? gguf?.quant ?? local?.quant ?? '—';
                     const sizeBytes = strata?.size_bytes ?? gguf?.size_bytes ?? local?.size_bytes ?? 0;
-                    const license = gguf?.license ?? '—';
                     const job = strata?.job ?? gguf?.job ?? null;
                     const active = !!job && ACTIVE_STATES.includes(job.state);
                     const paused = job?.state === 'paused';
@@ -563,7 +561,7 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                     ) : null;
                     return (
                       <tr key={row.key} className={isCurrent ? 'current' : undefined}>
-                        <td style={{ maxWidth: 380 }}>
+                        <td style={{ width: '38%' }}>
                           <b>{name}</b>
                           {isCurrent && <span className="pill on" style={{ marginLeft: 6 }}>{t('mod.selected')}</span>}
                           {strata && <span className="pill strata" style={{ marginLeft: 6 }}>{t('mod.strataBadge')}</span>}
@@ -617,7 +615,6 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
                             <span className="small muted" style={{ fontFamily: 'var(--mono)' }}>{local?.source ?? '—'}</span>
                           )}
                         </td>
-                        <td className="n">{license}</td>
                         <td style={{ minWidth: 150 }}>
                           {localStatus ? (
                             <>

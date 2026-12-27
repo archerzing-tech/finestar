@@ -457,7 +457,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
         : remoteState === 'unavailable'
           ? t('rem.stateUnavailable')
           : t('rem.stateOff');
-  const stateClass = remoteState === 'on' ? 'on' : remoteState === 'paused' ? 'warn' : remoteState === 'unavailable' ? 'err' : 'off';
+  const stateClass = remoteState === 'on' ? 'on' : remoteState === 'paused' ? 'on' : remoteState === 'unavailable' ? 'warn' : 'off';
 
   const tsReady = ts?.installed && ts.running && ts.logged_in;
   const canEnable = snapshot.remote.enabled || demo || tsReady === true;
@@ -488,7 +488,23 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
             <h2>{t('rem.tsTitle')}</h2>
             <span className="en">SERVE</span>
             <div className="r">
-              <span className={`pill ${stateClass}`}>{stateLabel}</span>
+              <span className={`pill ${stateClass}`}>
+                {snapshot.remote.enabled && (
+                  <i
+                    aria-hidden="true"
+                    style={{
+                      display: 'inline-block',
+                      width: 6,
+                      height: 6,
+                      borderRadius: '50%',
+                      background: 'currentColor',
+                      marginRight: 5,
+                      verticalAlign: 'middle',
+                    }}
+                  />
+                )}
+                {stateLabel}
+              </span>
               {remoteState === 'on' && (
                 <span className="pill strata" style={{ marginLeft: 6 }}>
                   {remoteMode === 'direct' ? t('rem.modeDirect') : t('rem.modeServe')}

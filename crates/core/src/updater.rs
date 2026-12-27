@@ -141,10 +141,9 @@ fn release_asset(release: &Value) -> Option<&Value> {
 }
 
 fn github_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    crate::downloads::proxied_client_builder("FineStar-Updater")
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
         .connect_timeout(Duration::from_secs(5))
-        .user_agent("FineStar-Updater")
         .build()
         .map_err(|e| format!("无法创建网络客户端：{e}"))
 }
@@ -270,9 +269,8 @@ pub async fn check(github_mirror: &str) -> UpdateInfo {
 }
 
 async fn download_asset(url: &str, mirror: &str, dest: &Path, known_total: Option<u64>) -> Result<(), String> {
-    let client = reqwest::Client::builder()
+    let client = crate::downloads::proxied_client_builder("FineStar-Updater")
         .connect_timeout(Duration::from_secs(8))
-        .user_agent("FineStar-Updater")
         .build()
         .map_err(|e| format!("无法创建下载客户端：{e}"))?;
     let candidates = github_url_candidates(url, mirror);

@@ -829,8 +829,7 @@ impl MediaService {
         let candidates = crate::accel::github_url_candidates(&direct, &host.github_mirror());
         let checksum_candidates =
             crate::accel::github_url_candidates(checksum_direct, &host.github_mirror());
-        let client = reqwest::Client::builder()
-            .user_agent("FineStar/0.3")
+        let client = crate::downloads::proxied_client_builder("FineStar/0.3")
             .connect_timeout(std::time::Duration::from_secs(20))
             .build()
             .map_err(|e| format!("初始化下载客户端失败：{e}"))?;
@@ -1064,8 +1063,7 @@ impl MediaService {
         if need_download {
             let part = archive.with_extension(format!("{}.part", std::path::Path::new(filename).extension().and_then(|s| s.to_str()).unwrap_or("download")));
             let _ = tokio::fs::remove_file(&part).await;
-            let client = reqwest::Client::builder()
-                .user_agent("FineStar/0.3")
+            let client = crate::downloads::proxied_client_builder("FineStar/0.3")
                 .connect_timeout(std::time::Duration::from_secs(20))
                 .build()
                 .map_err(|e| format!("初始化下载客户端失败：{e}"))?;

@@ -93,6 +93,56 @@ pub fn apply_proxy(builder: reqwest::ClientBuilder, proxy: &str) -> reqwest::Cli
     }
 }
 
+/// Process-wide download proxy shared by engine installers and the updater.
+static ACTIVE_PROXY: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_active_proxy(proxy: &str) {
+    *ACTIVE_PROXY.lock().unwrap_or_else(|e| e.into_inner()) = Some(proxy.trim().to_string());
+}
+
+pub fn active_proxy() -> String {
+    ACTIVE_PROXY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(|| "system".into())
+}
+
+/// Reqwest client builder that applies the configured download proxy.
+pub fn proxied_client_builder(user_agent: &str) -> reqwest::ClientBuilder {
+    apply_proxy(reqwest::Client::builder().user_agent(user_agent), &active_proxy())
+}
+
+/// Child-process proxy environment variables (empty for system proxy).
+pub fn proxy_env_vars() -> Vec<(String, String)> {
+    let proxy = active_proxy();
+    let p = proxy.trim();
+    if p.eq_ignore_ascii_case("direct") {
+        return vec![
+            ("NO_PROXY".into(), "*".into()),
+            ("no_proxy".into(), "*".into()),
+        ];
+    }
+    if p.is_empty() || p.eq_ignore_ascii_case("system") {
+        return Vec::new();
+    }
+    vec![
+        ("HTTP_PROXY".into(), p.to_string()),
+        ("HTTPS_PROXY".into(), p.to_string()),
+        ("ALL_PROXY".into(), p.to_string()),
+        ("http_proxy".into(), p.to_string()),
+        ("https_proxy".into(), p.to_string()),
+        ("all_proxy".into(), p.to_string()),
+    ]
+}
+
+/// Apply the configured proxy to a tokio child process.
+pub fn apply_proxy_env(cmd: &mut tokio::process::Command) {
+    for (k, v) in proxy_env_vars() {
+        cmd.env(k, v);
+    }
+}
+
 #[derive(Clone)]
 pub struct DownloadManager {
     inner: Arc<Inner>,
@@ -564,6 +614,7 @@ impl DownloadManager {
     }
 
     pub fn configure(&self, proxy: &str, concurrency: u32, segments: u32) {
+        set_active_proxy(proxy);
         *self.inner.proxy.lock().unwrap_or_else(|e| e.into_inner()) = proxy.trim().to_string();
         *self.inner.concurrency.lock().unwrap_or_else(|e| e.into_inner()) = concurrency.clamp(1, 8);
         *self.inner.segments.lock().unwrap_or_else(|e| e.into_inner()) = segments.clamp(1, 16);
