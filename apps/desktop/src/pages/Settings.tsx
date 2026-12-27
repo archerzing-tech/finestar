@@ -25,10 +25,12 @@ import {
   saveConfig,
   setAutostart,
   showApiKey,
+  testProxy,
   type AccelInfo,
   type AppConfig,
   type AppUpdateInfo,
   type EngineProbe,
+  type ProxyTestResult,
   type RuntimeInfo,
   type StorageInfo,
   type StrataProbe,
@@ -97,6 +99,8 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
   const [updates, setUpdates] = useState<UpdatesInfo | null>(null);
   const [accel, setAccel] = useState<AccelInfo | null>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
+  const [proxyTest, setProxyTest] = useState<ProxyTestResult | null>(null);
+  const [proxyTesting, setProxyTesting] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateStatus, setUpdateStatus] = useState('');
@@ -766,6 +770,17 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
   const viewFfmpegReady = demo ? true : !!media?.readiness.ffmpeg_ready;
   const proxyMode = cfg && cfg.download_proxy !== 'system' && cfg.download_proxy !== 'direct' ? 'custom' : cfg?.download_proxy ?? 'system';
 
+  const runProxyTest = async () => {
+    if (!cfg || proxyTesting) return;
+    const value = proxyMode === 'custom' ? cfg.download_proxy.trim() : proxyMode;
+    setProxyTesting(true);
+    setProxyTest(null);
+    const res = await testProxy(value);
+    setProxyTesting(false);
+    if (res.ok && res.data) setProxyTest(res.data);
+    else onToast(res.error ?? t('proxy.testFailed'));
+  };
+
   return (
     <section className="screen" id="screen-settings">
       <div className="pagehead">
@@ -1051,6 +1066,38 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                       />
                     )}
                     <span className="hint">{t('gen.proxyHint')}</span>
+                    <span className="hint">{t('proxy.testDesc')}</span>
+                    <div className="rowflex" style={{ marginTop: 6, flexWrap: 'wrap' }}>
+                      <button
+                        className="btn ghost sm"
+                        type="button"
+                        disabled={proxyTesting || (proxyMode === 'custom' && !cfg.download_proxy.trim())}
+                        onClick={() => void runProxyTest()}
+                      >
+                        {proxyTesting ? t('proxy.testing') : t('proxy.testBtn')}
+                      </button>
+                      {proxyTest && (
+                        <span className={`row-status ${proxyTest.ok ? 'ok' : 'warn'}`}>
+                          <i />{proxyTest.ok ? t('proxy.testPassed') : t('proxy.testSomeFailed')}
+                        </span>
+                      )}
+                    </div>
+                    {proxyTest && (
+                      <div className="proxy-test-list">
+                        {proxyTest.targets.map((target) => (
+                          <div key={target.id} className={`proxy-test-row ${target.ok ? 'ok' : 'err'}`}>
+                            <span className="proxy-test-name">
+                              {t(`proxy.target${target.id === 'github' ? 'Github' : target.id === 'hf' ? 'Hf' : 'Google'}`)}
+                            </span>
+                            <span className="proxy-test-res">
+                              {target.ok
+                                ? t('proxy.testOk', { ms: target.ms })
+                                : t('proxy.testErr', { err: target.error ?? t('proxy.testBad') })}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
                 <details className="settings-fold">

@@ -637,6 +637,35 @@ export async function fetchAccel(): Promise<AccelInfo | null> {
   }
 }
 
+export interface ProxyTestTarget {
+  id: string;
+  label: string;
+  ok: boolean;
+  status: number | null;
+  ms: number;
+  error: string | null;
+}
+
+export interface ProxyTestResult {
+  proxy: string;
+  ok: boolean;
+  passed: number;
+  total: number;
+  targets: ProxyTestTarget[];
+}
+
+export async function testProxy(proxy: string): Promise<{ ok: boolean; data?: ProxyTestResult; error?: string }> {
+  try {
+    const res = await request<{ ok: boolean; data?: ProxyTestResult; error?: string }>('/api/proxy/test', {
+      method: 'POST',
+      body: JSON.stringify({ proxy }),
+    });
+    return { ok: res.ok, data: res.data, error: res.error };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
 export async function fetchStrata(): Promise<StrataProbe | null> {
   try {
     const res = await request<{ ok: boolean; data?: StrataProbe }>('/api/strata');

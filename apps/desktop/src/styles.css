@@ -1516,3 +1516,10 @@ body{ font-family:var(--font); }
 #screen-settings .storage-paths{ padding:10px 14px; }
 #screen-settings .storage-subhead{ padding:12px 14px 0; }
 #screen-settings .settings-narrow{ max-width:920px; }
+.proxy-test-list{ margin-top:8px; border:1px solid var(--line-soft); background:#111315; }
+.proxy-test-row{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 10px; font-size:12.5px; border-bottom:1px solid var(--line-soft); }
+.proxy-test-row:last-child{ border-bottom:0; }
+.proxy-test-name{ color:var(--ink-2); white-space:nowrap; }
+.proxy-test-res{ color:var(--ink-3); text-align:right; word-break:break-word; }
+.proxy-test-row.ok .proxy-test-res{ color:#8FBF6A; }
+.proxy-test-row.err .proxy-test-res{ color:#E08A78; }

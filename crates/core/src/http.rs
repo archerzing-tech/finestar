@@ -101,6 +101,7 @@ pub async fn serve(rt: Arc<AppRuntime>, port: u16, ui_dir: Option<PathBuf>) {
         .route("/api/dialog/folder", post(dialog_folder))
         .route("/api/dialog/file", post(dialog_file))
         .route("/api/accel", get(accel))
+        .route("/api/proxy/test", post(proxy_test))
         .route("/api/updates", get(updates))
         .route("/api/app/update", get(app_update))
         .route("/api/app/update/apply", post(app_update_apply))
@@ -550,6 +551,101 @@ async fn accel(State(ctx): State<Ctx>) -> Json<Value> {
         );
     }
     Json(json!({ "ok": true, "data": data }))
+}
+
+fn proxy_test_error(e: &reqwest::Error) -> String {
+    if e.is_timeout() {
+        "连接超时".into()
+    } else if e.is_connect() {
+        "无法连接".into()
+    } else {
+        let text = e.to_string();
+        if text.len() > 160 {
+            format!("{}…", &text[..160])
+        } else {
+            text
+        }
+    }
+}
+
+async fn proxy_probe_target(client: &reqwest::Client, url: &str) -> (bool, Option<u16>, u64, Option<String>) {
+    let started = std::time::Instant::now();
+    match client.get(url).send().await {
+        Ok(resp) => {
+            let code = resp.status().as_u16();
+            let ok = (200..400).contains(&code);
+            (ok, Some(code), started.elapsed().as_millis() as u64, if ok { None } else { Some(format!("HTTP {code}")) })
+        }
+        Err(e) => (false, e.status().map(|s| s.as_u16()), started.elapsed().as_millis() as u64, Some(proxy_test_error(&e))),
+    }
+}
+
+/// Test the proxy option that is currently typed in Settings, even before it is saved.
+async fn proxy_test(State(ctx): State<Ctx>, Json(body): Json<Value>) -> Json<Value> {
+    let fallback = ctx.rt.config().download_proxy;
+    let raw = body.get("proxy").and_then(Value::as_str).unwrap_or(fallback.as_str()).trim().to_string();
+    let mode = if raw.is_empty() { "system".to_string() } else { raw };
+    let lower = mode.to_ascii_lowercase();
+    let is_system = lower == "system";
+    let is_direct = lower == "direct";
+    let builder = reqwest::Client::builder()
+        .user_agent(format!("FineStar/{} proxy-test", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(6))
+        .timeout(std::time::Duration::from_secs(10));
+    let builder = if is_system {
+        builder
+    } else if is_direct {
+        builder.no_proxy()
+    } else {
+        if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+            return Json(json!({ "ok": false, "error": "代理地址格式不正确，应以 http:// 或 https:// 开头" }));
+        }
+        match reqwest::Proxy::all(&mode) {
+            Ok(proxy) => builder.proxy(proxy),
+            Err(e) => return Json(json!({ "ok": false, "error": format!("代理地址无效：{e}") })),
+        }
+    };
+    let client = match builder.build() {
+        Ok(c) => c,
+        Err(e) => return Json(json!({ "ok": false, "error": format!("无法创建测试请求：{e}") })),
+    };
+    let targets = [
+        ("github", "GitHub", "https://github.com/"),
+        ("hf", "Hugging Face mirror", "https://hf-mirror.com/"),
+        ("google", "Google", "https://www.google.com/generate_204"),
+    ];
+    let ((a, b, c)) = tokio::join!(
+        proxy_probe_target(&client, targets[0].2),
+        proxy_probe_target(&client, targets[1].2),
+        proxy_probe_target(&client, targets[2].2),
+    );
+    let probes = [a, b, c];
+    let mut rows = Vec::with_capacity(targets.len());
+    let mut passed = 0usize;
+    for (i, (id, label, _url)) in targets.iter().enumerate() {
+        let (ok, status, ms, error) = &probes[i];
+        if *ok {
+            passed += 1;
+        }
+        rows.push(json!({
+            "id": id,
+            "label": label,
+            "ok": ok,
+            "status": status,
+            "ms": ms,
+            "error": error,
+        }));
+    }
+    Json(json!({
+        "ok": true,
+        "data": {
+            "proxy": mode,
+            "ok": passed == targets.len(),
+            "passed": passed,
+            "total": targets.len(),
+            "targets": rows,
+        }
+    }))
 }
 
 async fn install_strata(State(ctx): State<Ctx>) -> Json<Value> {
