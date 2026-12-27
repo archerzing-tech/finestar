@@ -83,6 +83,7 @@ const shortVersion = (v?: string | null): string => {
 export default function Settings({ snapshot, lang, domain, demo, onLang, onToast, onCopy, onSnapshot, onStart, onStop, onGo }: Props) {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const [tab, setTab] = useState<SetTab>(domain === 'view' ? 'view' : 'lang');
+  const [genTab, setGenTab] = useState<'basic' | 'storage' | 'advanced'>('basic');
   const [media, setMedia] = useState<MediaSnapshot | null>(null);
   const [engineForm, setEngineForm] = useState<EngineForm | null>(null);
   const [cfg, setCfg] = useState<AppConfig | null>(null);
@@ -385,16 +386,17 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
   };
 
   const openEnginesDirSetting = () => {
-    if (tab === 'general') {
+    if (tab === 'general' && genTab === 'storage') {
       flashEnginesField();
     } else {
       pendingEnginesFocus.current = true;
       setTab('general');
+      setGenTab('storage');
     }
   };
 
   useEffect(() => {
-    if (tab !== 'general' || !pendingEnginesFocus.current || !cfg) return;
+    if (tab !== 'general' || genTab !== 'storage' || !pendingEnginesFocus.current || !cfg) return;
     pendingEnginesFocus.current = false;
     const timer = window.setTimeout(flashEnginesField, 60);
     return () => window.clearTimeout(timer);
@@ -762,7 +764,6 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
   const ffmpegPct = fmtPct(ffmpegSetup?.downloaded_bytes ?? 0, ffmpegSetup?.total_bytes ?? 0);
   const viewEngineReady = demo ? true : !!media?.engine.available;
   const viewFfmpegReady = demo ? true : !!media?.readiness.ffmpeg_ready;
-  const autoYieldOn = engineForm?.auto_yield ?? media?.settings.auto_yield ?? cfg?.media_auto_yield ?? false;
   const proxyMode = cfg && cfg.download_proxy !== 'system' && cfg.download_proxy !== 'direct' ? 'custom' : cfg?.download_proxy ?? 'system';
 
   return (
@@ -911,21 +912,7 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                     : t('set.modelNotReadyHint')}
                 </span>
               </div>
-              <div className="formgrid settings-form model-step-form">
-                <div className="field">
-                  <label>{t('set.modelName')}</label>
-                  <input type="text" value={cfg.model_name} onChange={(e) => update('model_name', e.target.value)} placeholder="qwen3.8-flash-next" />
-                </div>
-                <div className="field">
-                  <label>{t('set.modelPath')}</label>
-                  <input type="text" value={cfg.model_path} onChange={(e) => update('model_path', e.target.value)} placeholder="/models/qwen3.8-flash-next.gguf" />
-                  <span className="hint">{t('set.modelPathHint')}</span>
-                </div>
-              </div>
               <div className="formactions">
-                <button className={`btn ${modelReady ? 'amber' : 'ghost'}`} disabled={saving} onClick={save}>
-                  {saving ? t('c.saving') : t('set.save')}
-                </button>
                 <button
                   className={`btn ${modelReady ? 'ghost' : 'amber cta-pulse'}`}
                   type="button"
@@ -933,7 +920,27 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                 >
                   {t('set.goModels')}
                 </button>
+                <span className="small muted">{t('set.modelStepHint')}</span>
               </div>
+              <details className="settings-fold">
+                <summary>{t('set.manualModel')}</summary>
+                <div className="formgrid settings-form model-step-form">
+                  <div className="field">
+                    <label>{t('set.modelName')}</label>
+                    <input type="text" value={cfg.model_name} onChange={(e) => update('model_name', e.target.value)} placeholder="qwen3.8-flash-next" />
+                  </div>
+                  <div className="field">
+                    <label>{t('set.modelPath')}</label>
+                    <input type="text" value={cfg.model_path} onChange={(e) => update('model_path', e.target.value)} placeholder="/models/qwen3.8-flash-next.gguf" />
+                    <span className="hint">{t('set.modelPathHint')}</span>
+                  </div>
+                </div>
+                <div className="formactions">
+                  <button className="btn" disabled={saving} onClick={save}>
+                    {saving ? t('c.saving') : t('set.save')}
+                  </button>
+                </div>
+              </details>
             </>
           ) : (
             <div className="pb small muted" style={{ padding: 12 }}>
@@ -1064,55 +1071,61 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
               </div>
             )}
             {engineForm ? (
-              <div className="formgrid mk-formgrid">
-                <div className="field">
-                  <label>{t('vset.modelsDir')}</label>
-                  <div className="inputgroup">
-                    <input type="text" value={engineForm.models_dir} onChange={(e) => setEngineForm({ ...engineForm, models_dir: e.target.value })} />
-                    <button className="btn" type="button" onClick={async () => {
-                      const dir = await pickFolder();
-                      if (dir.ok && dir.path) setEngineForm({ ...engineForm, models_dir: dir.path });
-                    }}>{t('set.browse')}</button>
+              <>
+                <div className="formgrid mk-formgrid">
+                  <div className="field">
+                    <label>{t('vset.modelsDir')}</label>
+                    <div className="inputgroup">
+                      <input type="text" value={engineForm.models_dir} onChange={(e) => setEngineForm({ ...engineForm, models_dir: e.target.value })} />
+                      <button className="btn" type="button" onClick={async () => {
+                        const dir = await pickFolder();
+                        if (dir.ok && dir.path) setEngineForm({ ...engineForm, models_dir: dir.path });
+                      }}>{t('set.browse')}</button>
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label>{t('vset.outputDir')}</label>
+                    <div className="inputgroup">
+                      <input type="text" value={engineForm.output_dir} onChange={(e) => setEngineForm({ ...engineForm, output_dir: e.target.value })} />
+                      <button className="btn" type="button" onClick={async () => {
+                        const dir = await pickFolder();
+                        if (dir.ok && dir.path) setEngineForm({ ...engineForm, output_dir: dir.path });
+                      }}>{t('set.browse')}</button>
+                    </div>
                   </div>
                 </div>
-                <div className="field">
-                  <label>{t('vset.outputDir')}</label>
-                  <div className="inputgroup">
-                    <input type="text" value={engineForm.output_dir} onChange={(e) => setEngineForm({ ...engineForm, output_dir: e.target.value })} />
-                    <button className="btn" type="button" onClick={async () => {
-                      const dir = await pickFolder();
-                      if (dir.ok && dir.path) setEngineForm({ ...engineForm, output_dir: dir.path });
-                    }}>{t('set.browse')}</button>
+                <details className="settings-fold">
+                  <summary>{t('set.gpuAdvanced')}</summary>
+                  <div className="formgrid mk-formgrid">
+                    <div className="field">
+                      <label>{t('vset.gpuMode')}</label>
+                      <Select
+                        ariaLabel={t('vset.gpuMode')}
+                        value={engineForm.gpu_mode}
+                        options={[
+                          { value: 'exclusive', label: t('vset.gpuModeExclusive') },
+                          { value: 'partition', label: t('vset.gpuModePartition') },
+                        ]}
+                        onChange={(v) => setEngineForm({ ...engineForm, gpu_mode: v })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>{t('vset.gpuDevice')}</label>
+                      <input type="text" value={engineForm.gpu_device} onChange={(e) => setEngineForm({ ...engineForm, gpu_device: e.target.value })} placeholder="0" />
+                    </div>
                   </div>
-                </div>
-                <div className="field">
-                  <label>{t('vset.gpuMode')}</label>
-                  <Select
-                    ariaLabel={t('vset.gpuMode')}
-                    value={engineForm.gpu_mode}
-                    options={[
-                      { value: 'exclusive', label: t('vset.gpuModeExclusive') },
-                      { value: 'partition', label: t('vset.gpuModePartition') },
-                    ]}
-                    onChange={(v) => setEngineForm({ ...engineForm, gpu_mode: v })}
-                  />
-                </div>
-                <div className="field">
-                  <label>{t('vset.gpuDevice')}</label>
-                  <input type="text" value={engineForm.gpu_device} onChange={(e) => setEngineForm({ ...engineForm, gpu_device: e.target.value })} placeholder="0" />
-                </div>
-              </div>
+                  <div className="mk-toggle-row">
+                    <span>{t('vset.autoYield')}</span>
+                    <button
+                      className={`sw${engineForm.auto_yield ? ' on' : ''}`}
+                      onClick={() => setEngineForm({ ...engineForm, auto_yield: !engineForm.auto_yield })}
+                    ><i /></button>
+                  </div>
+                </details>
+              </>
             ) : (
               <div className="pb small muted">{demo ? t('set.demoNote') : '—'}</div>
             )}
-            <div className="mk-toggle-row">
-              <span>{t('vset.autoYield')}</span>
-              <button
-                className={`sw${engineForm?.auto_yield ? ' on' : ''}`}
-                disabled={!engineForm}
-                onClick={() => engineForm && setEngineForm({ ...engineForm, auto_yield: !engineForm.auto_yield })}
-              ><i /></button>
-            </div>
             <div className="svc-chain">
               <span className="chain-note" style={{ marginLeft: 0, whiteSpace: 'normal' }}>{t('vset.saveHint')}</span>
               <button className="btn ghost sm" onClick={() => probeEngine().then(refreshMedia)}>{t('vset.reprobe')}</button>
@@ -1121,15 +1134,13 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
             </div>
           </div>
 
-          <div className="panel" style={{ gridColumn: 'span 5' }}>
-            <div className="ph">
+          <details className="panel settings-fold-panel" style={{ gridColumn: 'span 5' }}>
+            <summary>
               <h2>{t('vset.info')}</h2>
               <span className="en">INFO</span>
-              <div className="r">
-                <button className="btn ghost xs" onClick={() => probeEngine().then(refreshMedia)}>{t('vset.reprobe')}</button>
-                <button className="btn ghost xs" onClick={onDoctor}>{t('vset.doctor')}</button>
-              </div>
-            </div>
+              <span className="small muted">{t('set.infoFold')}</span>
+            </summary>
+            <div className="settings-fold-body">
             <div className="kv"><span className="k">{t('vset.enginePath')}</span><span className="v">{demo ? 'tela' : media?.engine.path ?? media?.engine.detail ?? '—'}</span></div>
             <div className="kv"><span className="k">FFmpeg</span><span className="v">{demo ? 'ffmpeg' : media?.readiness.ffmpeg_detail || '—'}</span></div>
             <div className="kv"><span className="k">{t('vset.doctorState')}</span><span className={`v${demo || media?.doctor_ok ? ' live' : ''}`}>{demo ? t('vset.passed') : media?.doctor_ok == null ? t('vset.notRun') : media.doctor_ok ? t('vset.passed') : t('vset.failed')}</span></div>
@@ -1137,43 +1148,32 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
             <div className="kv"><span className="k">{t('set.modelsDir')}</span><span className="v">{demo ? '/Users/studio/models' : media?.models_dir ?? '—'}</span></div>
             <div className="kv"><span className="k">{t('vset.outputDir')}</span><span className="v">{demo ? '/Users/studio/outputs' : media?.output_dir ?? '—'}</span></div>
             <div className="note">{t('domain.mutex')}</div>
-          </div>
+            </div>
+          </details>
         </>
         )}
 
         {tab === 'general' && (
         <>
-          <div className="panel" style={{ gridColumn: 'span 12' }}>
-            <div className="ph">
-              <h2>{t('gen.title')}</h2>
-              <span className="en">{t('gen.en')}</span>
-              <div className="r"><span className="pill on">{t('domain.mutex')}</span></div>
-            </div>
-            <div className="mk-ready">
-              <span>{t('vset.gpuPolicy')}</span>
-              <span className="r"><span className="small muted">{t('gen.policyHint')}</span></span>
-            </div>
-            <div className="mk-ready">
-              <span>{t('vset.autoYield')}</span>
-              <span className="r">
-                <span className="small muted">{t('gen.autoHint')}</span>
-                <span className={`row-status ${autoYieldOn ? 'ok' : 'warn'}`}><i />{autoYieldOn ? t('gen.enabled') : t('gen.disabled')}</span>
-              </span>
-            </div>
-            <div className="mk-ready">
-              <span>{t('gen.manual')}</span>
-              <span className="r"><span className="small muted">{t('gen.manualHint')}</span></span>
+          <div className="panel settabs-panel" style={{ gridColumn: 'span 12' }}>
+            <div className="subtabs" role="tablist">
+              {(['basic', 'storage', 'advanced'] as const).map((id) => (
+                <button key={id} type="button" role="tab" aria-selected={genTab === id} className={genTab === id ? 'on' : ''} onClick={() => setGenTab(id)}>
+                  {t(`set2.tab${id === 'basic' ? 'Basic' : id === 'storage' ? 'Storage' : 'Advanced'}`)}
+                </button>
+              ))}
             </div>
           </div>
 
+          {genTab === 'basic' && (
           <div className="panel" style={{ gridColumn: 'span 12' }}>
             <div className="ph">
-              <h2>{t('gen.prefsTitle')}</h2>
-              <span className="en">{t('gen.prefsEn')}</span>
+              <h2>{t('gen.basicTitle')}</h2>
+              <span className="en">{t('gen.basicEn')}</span>
             </div>
             {cfg ? (
               <>
-                <div className="formgrid settings-form">
+                <div className="formgrid settings-form cols2">
                   <div className="field">
                     <label>{t('gen.closeTitle')}</label>
                     <Select
@@ -1198,16 +1198,7 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                     />
                     <span className="hint">{t('gen.retentionHint')}</span>
                   </div>
-                  <div className="field" style={{ justifyContent: 'end' }}>
-                    <button
-                      className="btn ghost sm"
-                      style={{ alignSelf: 'flex-start' }}
-                      onClick={() => setClearConfirm(true)}
-                    >
-                      {t('gen.clearLogs')}
-                    </button>
-                  </div>
-                  <div className="field">
+                  <div className="field full">
                     <label>{t('gen.proxyTitle')}</label>
                     <Select
                       value={proxyMode}
@@ -1235,31 +1226,39 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                     )}
                     <span className="hint">{t('gen.proxyHint')}</span>
                   </div>
-                  <div className="field">
-                    <label>{t('gen.concurrency')}</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={8}
-                      value={cfg.download_concurrency}
-                      onChange={(e) => update('download_concurrency', Number(e.target.value))}
-                    />
-                    <span className="hint">{t('gen.concurrencyHint')}</span>
-                  </div>
-                  <div className="field">
-                    <label>{t('gen.segments')}</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={16}
-                      value={cfg.download_segments}
-                      onChange={(e) => update('download_segments', Number(e.target.value))}
-                    />
-                    <span className="hint">{t('gen.segmentsHint')}</span>
-                  </div>
                 </div>
+                <details className="settings-fold">
+                  <summary>{t('gen.downloadAdv')}</summary>
+                  <div className="formgrid settings-form cols2">
+                    <div className="field">
+                      <label>{t('gen.concurrency')}</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={8}
+                        value={cfg.download_concurrency}
+                        onChange={(e) => update('download_concurrency', Number(e.target.value))}
+                      />
+                      <span className="hint">{t('gen.concurrencyHint')}</span>
+                    </div>
+                    <div className="field">
+                      <label>{t('gen.segments')}</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={16}
+                        value={cfg.download_segments}
+                        onChange={(e) => update('download_segments', Number(e.target.value))}
+                      />
+                      <span className="hint">{t('gen.segmentsHint')}</span>
+                    </div>
+                  </div>
+                </details>
                 <div className="formactions">
-                  <span className="small muted">config.json</span>
+                  <button className="btn ghost sm" type="button" onClick={() => setClearConfirm(true)}>
+                    {t('gen.clearLogs')}
+                  </button>
+                  <span className="small muted" style={{ marginLeft: 'auto' }}>config.json</span>
                   <button className="btn amber" disabled={saving} onClick={save}>
                     {saving ? t('c.saving') : t('set.save')}
                   </button>
@@ -1269,7 +1268,9 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
               <div className="pb small muted">{t('set.demoNote')}</div>
             )}
           </div>
+          )}
 
+          {genTab === 'storage' && (
           <div className="panel" style={{ gridColumn: 'span 12' }}>
             <div className="ph">
               <h2>{t('st.title')}</h2>
@@ -1339,6 +1340,8 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                     <span className="hint">{t('st.enginesDirHint')}</span>
                   </div>
                 </div>
+                <details className="settings-fold">
+                  <summary>{t('st.manualBins')}</summary>
                 <div className="storage-sub">
                   <div className="storage-subhead">
                     <span>{t('st.installedTitle')}</span>
@@ -1403,6 +1406,7 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                     </div>
                   </div>
                 </div>
+                </details>
                 <div className="formactions">
                   <button className="btn amber" disabled={saving} onClick={save}>
                     {saving ? t('c.saving') : t('set.save')}
@@ -1435,6 +1439,8 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                     )}
                   </span>
                 </div>
+                <details className="settings-fold">
+                  <summary>{t('st.modelListTitle', { n: storage.models.length })}</summary>
                 <div className="tablewrap">
                   <table className="table">
                     <thead>
@@ -1467,17 +1473,20 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                     </tbody>
                   </table>
                 </div>
+                </details>
               </>
             )}
           </div>
+          )}
 
-        {/* Advanced (collapsed by default) */}
-        <details className="panel settings-advanced" style={{ gridColumn: 'span 12' }}>
-          <summary>
-            <span className="en">ADVANCED</span>
+        {genTab === 'advanced' && (
+        <div className="panel settings-advanced-open" style={{ gridColumn: 'span 12' }}>
+          <div className="ph">
             <h2>{t('set.advanced')}</h2>
-            <span className="small muted">{t('set.advancedNote')}</span>
-          </summary>
+            <span className="en">ADVANCED</span>
+            <div className="r"><span className="small muted">{t('set.advancedHint')}</span></div>
+          </div>
+          <div className="advanced-intro">{t('set.advancedNote')}</div>
           <div className="advanced-body">
             {cfg ? (
               <div className="formgrid settings-form">
@@ -1747,7 +1756,8 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
               <span className="small muted">{cfg?.language === 'en' ? 'English' : '中文'} · config.json</span>
             </div>
           </div>
-        </details>
+        </div>
+        )}
         </>
         )}
 

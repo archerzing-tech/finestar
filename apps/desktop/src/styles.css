@@ -1459,3 +1459,59 @@ body{ font-family:var(--font); }
 .storage-path{ display:flex; align-items:center; gap:8px; min-width:0; font-size:var(--fs-xs); }
 .storage-path .k{ flex:none; color:var(--ink-3); white-space:nowrap; }
 .storage-path .v{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono); color:var(--ink-2); }
+
+/* settings · clearer groups, comfortable spacing */
+#screen-settings .setup-grid{ gap:12px; }
+#screen-settings .panel .ph{ height:38px; padding:0 14px; }
+#screen-settings .ph h2{ font-size:14px; }
+#screen-settings .formgrid, #screen-settings .mk-formgrid{ gap:14px 18px; padding:14px; }
+#screen-settings .settings-form{ grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 18px; padding:14px; }
+#screen-settings .settings-form.cols2{ grid-template-columns:repeat(2,minmax(0,1fr)); }
+#screen-settings .settings-form.storage-dirs{ grid-template-columns:repeat(2,minmax(0,1fr)) !important; gap:14px 18px; padding:14px; }
+#screen-settings .field{ gap:6px; }
+#screen-settings .field label{ font-size:13px; color:var(--ink-2); }
+#screen-settings .field .hint{ font-size:12.5px; line-height:1.5; color:var(--ink-3); white-space:normal; }
+#screen-settings .formactions, #screen-settings .setup-step .formactions{ padding:12px 14px; gap:10px; }
+#screen-settings .setup-step .formactions{ flex-wrap:wrap; }
+#screen-settings .kv{ padding:9px 14px; gap:10px; }
+#screen-settings .setup-step > div > .kv{ padding:8px 14px; }
+#screen-settings .setup-step .kv .k{ width:160px; }
+#screen-settings .mk-ready, #screen-settings .mk-toggle-row{ padding:11px 14px; }
+#screen-settings .setup-status{ margin:10px 14px; padding:8px 11px; font-size:13px; line-height:1.5; }
+#screen-settings .setup-step .ph{ height:38px; padding:0 14px; }
+#screen-settings .settings-form.model-step-form{ grid-template-columns:minmax(180px,1fr) minmax(0,2fr); gap:14px 18px; padding:14px; }
+#screen-settings .tabs{ height:38px; margin-bottom:0; }
+#screen-settings .tabs button{ padding:0 18px; font-size:14px; }
+#screen-settings .subtabs{ display:flex; height:40px; border-bottom:1px solid var(--line); }
+#screen-settings .subtabs button{ font:inherit; font-size:13.5px; color:var(--ink-3); background:transparent; border:0; padding:0 20px; cursor:pointer; position:relative; white-space:nowrap; }
+#screen-settings .subtabs button:hover:not(.on){ color:var(--ink-2); }
+#screen-settings .subtabs button.on{ color:var(--ink); }
+#screen-settings .subtabs button::after{ content:""; position:absolute; left:0; right:0; bottom:-1px; height:2px; background:var(--local); transform:scaleX(0); transition:transform .18s ease; }
+#screen-settings .subtabs button.on::after{ transform:scaleX(1); }
+#screen-settings .settabs-panel{ padding-bottom:0; overflow:hidden; }
+#screen-settings .settabs-panel .subtabs{ margin:0 -1px; }
+#screen-settings .settings-fold{ border-top:1px solid var(--line-soft); }
+#screen-settings .settings-fold > summary{ list-style:none; cursor:pointer; display:flex; align-items:center; gap:8px; padding:11px 14px; font-size:13px; color:var(--ink-2); user-select:none; }
+#screen-settings .settings-fold > summary::-webkit-details-marker{ display:none; }
+#screen-settings .settings-fold > summary::before{ content:'▸'; color:var(--ink-3); font-size:12px; }
+#screen-settings .settings-fold[open] > summary::before{ content:'▾'; }
+#screen-settings .settings-fold > summary:hover{ color:var(--ink); background:#141618; }
+#screen-settings .settings-fold[open] > summary{ border-bottom:1px solid var(--line-soft); }
+#screen-settings .settings-fold .formgrid, #screen-settings .settings-fold .mk-formgrid{ padding-top:12px; }
+#screen-settings .settings-fold .storage-sub{ border-top:0; }
+#screen-settings .settings-fold .tablewrap{ max-height:280px; overflow:auto; }
+#screen-settings .settings-fold-panel > summary{ list-style:none; cursor:pointer; display:flex; align-items:center; gap:8px; height:38px; padding:0 14px; user-select:none; }
+#screen-settings .settings-fold-panel > summary::-webkit-details-marker{ display:none; }
+#screen-settings .settings-fold-panel > summary::before{ content:'▸'; color:var(--ink-3); font-size:12px; }
+#screen-settings .settings-fold-panel[open] > summary::before{ content:'▾'; }
+#screen-settings .settings-fold-panel > summary h2{ font-size:14px; }
+#screen-settings .settings-fold-panel[open] > summary{ border-bottom:1px solid var(--line-soft); }
+#screen-settings .settings-fold-body{ padding-top:2px; }
+#screen-settings .settings-advanced-open .advanced-intro{ padding:10px 14px; font-size:12.5px; color:var(--ink-3); border-bottom:1px solid var(--line-soft); background:#121416; }
+#screen-settings .settings-advanced-open .advanced-section{ border-top:1px solid var(--line-soft); margin-top:6px; }
+#screen-settings .settings-advanced-open .advanced-section > .ph{ height:38px; }
+#screen-settings .eng-row{ padding:10px 14px; gap:12px; }
+#screen-settings .eng-path{ font-size:12.5px; }
+#screen-settings .storage-stats{ padding:11px 14px; gap:8px 24px; }
+#screen-settings .storage-paths{ padding:10px 14px; }
+#screen-settings .storage-subhead{ padding:12px 14px 0; }
