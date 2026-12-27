@@ -17,6 +17,7 @@ import {
   type StrataCatalogItem,
 } from '../api';
 import ConfirmDialog from '../ConfirmDialog';
+import CopyButton from '../CopyButton';
 import type { Domain, Lang, Page, ServiceSnapshot } from '../types';
 import {
   downloadMediaBundle,
@@ -34,6 +35,7 @@ interface Props {
   lang: Lang;
   domain: Domain;
   demo: boolean;
+  onCopy: (value: string) => void;
   onToast: (msg: string) => void;
   onSnapshot: (s: ServiceSnapshot) => void;
   onGo: (page: Page) => void;
@@ -125,7 +127,7 @@ function downloadStatus(state: DownloadState): { key: I18nKey; cls: string } {
   }
 }
 
-export default function Models({ snapshot, lang, domain, demo, onToast, onSnapshot, onGo }: Props) {
+export default function Models({ snapshot, lang, domain, demo, onCopy, onToast, onSnapshot, onGo }: Props) {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const [name, setName] = useState(snapshot.model_name);
   const [path, setPath] = useState(snapshot.model_path ?? '');
@@ -425,7 +427,10 @@ export default function Models({ snapshot, lang, domain, demo, onToast, onSnapsh
             </div>
             <div className="field">
               <label>{t('set.upstream')}</label>
-              <input type="text" value={snapshot.local_base_url} readOnly />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                <input type="text" value={snapshot.local_base_url} readOnly style={{ flex: 1, minWidth: 0 }} />
+                <CopyButton lang={lang} onClick={() => onCopy(snapshot.local_base_url)} />
+              </div>
             </div>
             <div className="field wide">
               <label>{t('mod.path')}</label>

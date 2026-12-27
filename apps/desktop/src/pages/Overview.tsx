@@ -1,9 +1,19 @@
 import { useEffect, useState } from 'react';
 import { translate, type I18nKey } from '../i18n';
-import { fetchEngines, type EngineProbe } from '../api';
+import { fetchEngines, fetchModels, selectModel, type EngineProbe } from '../api';
 import { fetchMediaSnapshot, type MediaSnapshot } from '../mediaApi';
 import { useInstallProgressMap } from '../InstallProgress';
+import ConfirmDialog from '../ConfirmDialog';
+import CopyButton from '../CopyButton';
+import Select from '../Select';
 import type { Domain, Lang, Page, ServiceSnapshot } from '../types';
+
+interface LocalModelOption {
+  id: string;
+  name: string;
+  ready: boolean;
+  launchable: boolean;
+}
 
 interface Props {
   snapshot: ServiceSnapshot;
@@ -17,6 +27,8 @@ interface Props {
   onStop: () => void;
   onGo: (page: Page) => void;
   onCopy: (value: string) => void;
+  onToast: (message: string) => void;
+  onSnapshot: (snapshot: ServiceSnapshot) => void;
 }
 
 function fmtDuration(seconds: number): string {
@@ -143,10 +155,13 @@ function FlowLink() {
   );
 }
 
-export default function Overview({ snapshot, lang, domain, onDomain, demoMode, switching, onDemoMode, onStart, onStop, onGo }: Props) {
+export default function Overview({ snapshot, lang, domain, onDomain, demoMode, switching, onDemoMode, onStart, onStop, onGo, onCopy, onToast, onSnapshot }: Props) {
   const t = (key: I18nKey, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const [engines, setEngines] = useState<EngineProbe[] | null>(null);
   const [media, setMedia] = useState<MediaSnapshot | null>(null);
+  const [models, setModels] = useState<LocalModelOption[]>([]);
+  const [modelSelecting, setModelSelecting] = useState(false);
+  const [switchTarget, setSwitchTarget] = useState<LocalModelOption | null>(null);
   const installProgress = useInstallProgressMap();
   const installStamp = `${installProgress.strata?.updated_at ?? 0}:${installProgress.llamacpp?.updated_at ?? 0}`;
   const demo = demoMode !== null;
@@ -163,7 +178,53 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
     return () => {
       alive = false;
     };
+  }, [demo, installStamp, snapshot.state]);
+
+  useEffect(() => {
+    if (demo) {
+      setModels([]);
+      return;
+    }
+    let alive = true;
+    const load = () => {
+      fetchModels().then((data) => {
+        if (alive && data) {
+          setModels(data.models.filter((m) => m.ready && m.launchable).map((m) => ({ id: m.id, name: m.name, ready: m.ready, launchable: m.launchable })));
+        }
+      });
+    };
+    load();
+    const timer = window.setInterval(load, 4000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
   }, [demo, installStamp]);
+
+  const applyModel = async (model: LocalModelOption) => {
+    setModelSelecting(true);
+    const res = await selectModel(model.id);
+    setModelSelecting(false);
+    if (res.ok) {
+      if (res.data) onSnapshot(res.data);
+      setSwitchTarget(null);
+      onToast(t('mod.selectedToast', { name: model.name }));
+    } else {
+      onToast(`${t('mod.selectFailed')}${res.error ? `：${res.error}` : ''}`);
+    }
+  };
+
+  const chooseModel = (id: string) => {
+    if (demo || modelSelecting) return;
+    const model = models.find((m) => m.id === id);
+    if (!model || model.id === snapshot.model_path) return;
+    if (snapshot.state === 'available' || (snapshot.live?.active_streams ?? 0) > 0) {
+      setSwitchTarget(model);
+    } else {
+      applyModel(model);
+    }
+  };
+
 
   useEffect(() => {
     if (demo) {
@@ -327,10 +388,11 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
       : langDomain
         ? running
           ? t('launch.stopLang')
-          : `⚡ ${t('launch.startLang')}`
+          : t('launch.startLang')
         : running
           ? t('launch.stopView')
-          : `⚡ ${t('launch.startView')}`;
+          : t('launch.startView');
+  const ctaStart = !switching && !firstRun && !running && !stopping;
   const ctaHint = switching
     ? t('switch.hint')
     : firstRun
@@ -360,6 +422,20 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
     }
   };
 
+  const currentModelId = models.find(
+    (m) => m.id === snapshot.model_path || (!!snapshot.model_name && m.name === snapshot.model_name),
+  )?.id ?? '';
+  const modelOptions = [
+    ...(currentModelId === '' && snapshot.model_name ? [{ value: '', label: snapshot.model_name }] : []),
+    ...models.map((m) => ({ value: m.id, label: m.name })),
+  ].filter((o, i, arr) => arr.findIndex((x) => x.value === o.value || x.label === o.label) === i);
+
+  const addrRows = [
+    { key: 'local', label: t('ov.addrLocal'), url: running ? snapshot.local_base_url : null },
+    { key: 'lan', label: t('ov.addrLan'), url: running ? snapshot.lan_base_url : null },
+    { key: 'remote', label: t('ov.addrRemote'), url: running && snapshot.remote.state === 'on' ? snapshot.remote_base_url : null },
+  ];
+
   const viewOther = !langDomain;
   const otherRunning = viewOther ? running : viewInfo.running > 0;
   const otherPill = otherRunning ? t('other.using') : t('other.wait');
@@ -376,6 +452,7 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
           : t('other.noModels');
 
   return (
+    <>
     <section className="screen" id="screen-overview">
       <div className="pagehead">
         <h1>{t('ov.title')}</h1>
@@ -437,6 +514,33 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
                 <span className="ov-meta">{meta}</span>
               </div>
               <div className="ov-desc">{desc}</div>
+              {langDomain && !demo && models.length > 0 && (
+                <div className="ov-model-select">
+                  <label>{t('ov.modelSelect')}</label>
+                  <Select
+                    ariaLabel={t('ov.modelSelect')}
+                    value={currentModelId}
+                    options={modelOptions}
+                    onChange={(v) => {
+                      if (v) chooseModel(v);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="copyic ov-model-copy"
+                    title={t('ov.modelCopy')}
+                    aria-label={t('ov.modelCopy')}
+                    disabled={!snapshot.model_name && !snapshot.model_path}
+                    onClick={() => onCopy(snapshot.model_name || snapshot.model_path || '')}
+                  >
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+                      <rect x="5.2" y="5.2" width="8.2" height="8.2" />
+                      <path d="M10.8 5.2V2.6H2.6v8.2h2.6" />
+                    </svg>
+                  </button>
+                  <span className="ov-model-hint">{t('ov.modelSelectHint')}</span>
+                </div>
+              )}
               <div className="ov-chips">
                 {chips.map((c) => (
                   <button key={c.label} type="button" className={`ov-chip${c.ok ? ' ok' : ' warn'}`} onClick={c.go}>
@@ -449,12 +553,42 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
 
             <div className="ov-acts">
               <button className={`btn ${running ? 'err' : 'amber'} big`} disabled={primaryDisabled} onClick={onCta}>
+                {ctaStart && (
+                  <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <path d="M11.6 1.8 4.2 11h4.5l-1.2 7.2L15.8 9h-4.6l.4-7.2z" />
+                  </svg>
+                )}
                 {ctaLabel}
               </button>
               <button className="btn ghost" onClick={() => onGo('connect')}>
                 {t('ov.api')}
               </button>
               <div className="ov-hint">{ctaHint}</div>
+            </div>
+          </div>
+
+          <div className="panel" style={{ gridColumn: 'span 12' }}>
+            <div className="ph">
+              <h2>{t('ov.addrTitle')}</h2>
+              <span className="en">ENDPOINTS</span>
+              <div className="r">{running ? 'RUNNING' : 'STOPPED'}</div>
+            </div>
+            <div className="ov-addrs">
+              {addrRows.map((row) => (
+                <div className="ov-addr" key={row.key}>
+                  <span className="k">{row.label}</span>
+                  {row.url ? (
+                    <>
+                      <span className="v" title={row.url}>{row.url}</span>
+                      <CopyButton lang={lang} onClick={() => onCopy(row.url ?? '')} />
+                    </>
+                  ) : (
+                    <span className="v off">
+                      {!running ? t('ov.addrStopped') : row.key === 'remote' ? t('ov.addrRemoteOff') : '—'}
+                    </span>
+                  )}
+                </div>
+              ))}
             </div>
           </div>
 
@@ -583,5 +717,21 @@ export default function Overview({ snapshot, lang, domain, onDomain, demoMode, s
         </div>
       </div>
     </section>
+    {switchTarget && (
+      <ConfirmDialog
+        lang={lang}
+        title={t('dlg.switchModel.title', { model: switchTarget.name })}
+        body={t('dlg.switchModel.body', { n: snapshot.live?.active_streams ?? 0 })}
+        onClose={() => setSwitchTarget(null)}
+        actions={[
+          { label: t('dlg.cancel'), kind: 'ghost', onClick: () => setSwitchTarget(null) },
+          { label: t('dlg.switchModel.confirm'), kind: 'amber', disabled: modelSelecting, onClick: () => applyModel(switchTarget) },
+        ]}
+      />
+    )}
+    </>
   );
 }
+
+
+

@@ -505,10 +505,6 @@ export default function App() {
           <b>FineStar</b>
           <span>v{snapshot.version}</span>
         </div>
-        <div className="host">
-          <i />
-          {snapshot.host_name}
-        </div>
         <DomainSwitch value={domain} onChange={changeDomain} lang={lang} />
         <div className={`gpu-top${gpuOwner === 'view' ? ' teal' : ''}`}>
           <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
@@ -523,8 +519,6 @@ export default function App() {
         <div className={`statusline${domainActive || handoff ? ' live' : ''}`}>
           <span className="led" />
           <b>{t(topStatusKey)}</b>
-          <span>·</span>
-          <span>{snapshot.api_key_required ? t('top.keyRequired') : t('top.nokey')}</span>
         </div>
         <button className="btn ghost" disabled={starting || busy || handoff} onClick={takeOver}>
           {t(takeoverTarget === 'view' ? 'other.switchView' : 'other.switchLang')}
@@ -577,11 +571,13 @@ export default function App() {
               onStop={stop}
               onGo={setPage}
               onCopy={copy}
+              onToast={showToast}
+              onSnapshot={setLive}
             />
           )}
           {page === 'board' && <Board snapshot={snapshot} lang={lang} domain={domain} demo={demo} onCopy={copy} />}
           {page === 'models' && (
-            <Models snapshot={snapshot} lang={lang} domain={domain} demo={demo} onToast={showToast} onSnapshot={setLive} onGo={setPage} />
+            <Models snapshot={snapshot} lang={lang} domain={domain} demo={demo} onCopy={copy} onToast={showToast} onSnapshot={setLive} onGo={setPage} />
           )}
           {page === 'remote' && (
             <Remote snapshot={snapshot} lang={lang} demo={demo} onCopy={copy} onToast={showToast} onSnapshot={setLive} />

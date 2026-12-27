@@ -581,7 +581,7 @@ impl AppRuntime {
             None
         };
         let remote = self.remote.read().unwrap_or_else(|e| e.into_inner()).clone();
-        let public_enabled = cfg.public_enabled && remote.mode.as_deref() == Some("public");
+        let public_enabled = cfg.public_enabled && remote.enabled;
         let remote_base_url = if remote.state == "on" {
             self.remote_url.read().unwrap_or_else(|e| e.into_inner()).clone()
         } else {
@@ -772,6 +772,14 @@ impl AppRuntime {
                                 Err(e) => {
                                     self.logs.log("WARN", "tailscale", "TS_FUNNEL_FAILED", e.clone());
                                     view.fallback_reason = Some(e);
+                                    let mut next = self.config();
+                                    if next.public_enabled {
+                                        next.public_enabled = false;
+                                        if let Err(pe) = self.persist_config(&next) {
+                                            self.logs.log("WARN", "app", "CONFIG_SAVE_FAILED", pe);
+                                        }
+                                        *self.config.write().unwrap_or_else(|e| e.into_inner()) = next;
+                                    }
                                 }
                             }
                         }
@@ -813,6 +821,21 @@ impl AppRuntime {
             *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
             self.logs.log("WARN", "app", "SERVICE_NO_MODEL", msg.clone());
             return Err(msg);
+        }
+        if cfg.model_profile.trim().is_empty() {
+            let model_file = Path::new(cfg.model_path.trim());
+            if !model_file.is_file() {
+                let msg = format!("模型文件不存在：{}", cfg.model_path.trim());
+                *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
+                self.logs.log("WARN", "app", "SERVICE_MODEL_MISSING", msg.clone());
+                return Err(msg);
+            }
+            if !crate::models::gguf_files_complete(model_file) {
+                let msg = "模型文件不完整（分片下载未完成），请到「模型」页继续下载后再启动".to_string();
+                *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
+                self.logs.log("WARN", "app", "SERVICE_MODEL_INCOMPLETE", msg.clone());
+                return Err(msg);
+            }
         }
         let current_model = self.current_model(&cfg);
         let kind = match self.engine_kind_for(&cfg, current_model.as_ref()) {
@@ -2451,8 +2474,8 @@ impl AppRuntime {
                     profile: profile.clone(),
                     source: "manual".into(),
                     engine: engine.into(),
-                    ready: p.exists(),
-                    launchable: engine == "llama.cpp" || profile.is_some(),
+                    ready: p.is_file() && (is_strata || models::gguf_files_complete(p)),
+                    launchable: (engine == "llama.cpp" && models::gguf_files_complete(p)) || profile.is_some(),
                     modified_at: meta
                         .and_then(|m| m.modified().ok())
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())

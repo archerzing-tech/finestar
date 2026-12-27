@@ -441,11 +441,31 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
       return;
     }
     setBusy(true);
-    const res = await postAction('/api/apikey', { action: snapshot.api_key_required ? 'disable' : 'enable' });
-    setBusy(false);
-    setRevealed(null);
-    if (res.data) onSnapshot(res.data);
-    if (!res.ok && res.error) onToast(res.error);
+    try {
+      if (snapshot.api_key_required) {
+        const res = await postAction('/api/apikey', { action: 'disable' });
+        setRevealed(null);
+        if (res.data) onSnapshot(res.data);
+        if (!res.ok && res.error) onToast(res.error);
+      } else {
+        const rotated = await rotateApiKey();
+        if (!rotated.ok || !rotated.key) {
+          onToast(rotated.error || t('toast.saveFailed', { error: 'API key' }));
+          return;
+        }
+        const res = await postAction('/api/apikey', { action: 'enable' });
+        if (res.data) onSnapshot(res.data);
+        if (!res.ok) {
+          onToast(res.error || t('toast.saveFailed', { error: 'API key' }));
+          return;
+        }
+        setRevealed(rotated.key);
+        onCopy(rotated.key);
+        onToast(t('conn.keyEnabled'));
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const rotate = async () => {
@@ -1005,6 +1025,43 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                 <i />
               </button>
             </div>
+            <div className="kv">
+              <span className="k">{t('set.keyTitle')}</span>
+              <span className="v" style={{ fontFamily: 'inherit', color: 'var(--ink-2)' }}>{t('set.keyNote')}</span>
+              <button
+                type="button"
+                className={`sw${snapshot.api_key_required ? ' on' : ''}`}
+                disabled={busy}
+                onClick={toggleKey}
+                aria-label={t('set.keyTitle')}
+                aria-pressed={snapshot.api_key_required}
+              >
+                <i />
+              </button>
+            </div>
+            {snapshot.api_key_required && (
+              <div className="kv" style={{ alignItems: 'flex-start' }}>
+                <span className="k">{t('set.keyValue')}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="codeblock" style={{ margin: 0, wordBreak: 'break-all' }}>
+                    {revealed ?? snapshot.api_key_preview ?? t('set.keyEmpty')}
+                  </div>
+                  <div className="rowflex" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+                    <button className="btn ghost sm" disabled={busy} onClick={reveal}>
+                      {revealed ? t('set.keyHide') : t('set.keyReveal')}
+                    </button>
+                    <button className="btn ghost sm" disabled={busy} onClick={rotate}>
+                      {t('set.keyRotate')}
+                    </button>
+                    {revealed && (
+                      <button className="btn ghost sm" onClick={() => onCopy(revealed)}>
+                        {t('c.copy')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
           <div className="formactions">
             <button
@@ -1605,36 +1662,6 @@ export default function Settings({ snapshot, lang, domain, demo, onLang, onToast
                 {t('set.demoNote')}
               </div>
             )}
-
-            <div className="advanced-section">
-              <div className="ph">
-                <h2>{t('set.keyTitle')}</h2>
-                <span className="en">AUTH</span>
-                <div className="r">
-                  <span className={`pill ${snapshot.api_key_required ? 'on' : 'off'}`}>{snapshot.api_key_required ? t('set.keyOn') : t('set.keyOff')}</span>
-                </div>
-              </div>
-              <div className="pb" style={{ padding: '8px 12px' }}>
-                <div className="small muted">{t('set.keyNote')}</div>
-                <div className="small" style={{ marginTop: 4, fontFamily: 'var(--mono)', color: 'var(--ink-2)' }}>
-                  {snapshot.api_key_preview ?? t('set.keyEmpty')}
-                </div>
-                {revealed && <div className="codeblock" style={{ margin: '8px 0 0' }}>{revealed}</div>}
-                <div className="rowflex" style={{ marginTop: 8, flexWrap: 'wrap' }}>
-                  <button className={`btn sm ${snapshot.api_key_required ? 'ghost' : 'amber'}`} disabled={busy} onClick={toggleKey}>
-                    {snapshot.api_key_required ? t('set.keyDisable') : t('set.keyEnable')}
-                  </button>
-                  <button className="btn ghost sm" disabled={!snapshot.api_key_required || busy} onClick={rotate}>
-                    {t('set.keyRotate')}
-                  </button>
-                  {snapshot.api_key_required && (
-                    <button className="btn ghost sm" onClick={reveal}>
-                      {revealed ? t('set.keyHide') : t('set.keyReveal')}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
 
             <div className="advanced-section">
               <div className="ph">

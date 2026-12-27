@@ -354,20 +354,24 @@ fn strata_model_from_config(cfg_path: &Path) -> Option<LocalModel> {
     })
 }
 
-fn strata_config_dir(strata_dir: &Path) -> Option<PathBuf> {
+fn strata_config_dirs(strata_dir: &Path) -> Vec<PathBuf> {
     let base = strata_dir.join("terminal");
+    let mut dirs: Vec<PathBuf> = Vec::new();
     let current = base.join("current");
     if current.is_dir() {
-        return Some(current);
+        dirs.push(current);
     }
     let mut versions: Vec<(String, PathBuf)> = std::fs::read_dir(&base)
-        .ok()?
+        .ok()
+        .into_iter()
+        .flatten()
         .flatten()
         .filter(|e| e.path().is_dir())
         .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
         .collect();
-    versions.sort_by(|a, b| a.0.cmp(&b.0));
-    versions.pop().map(|(_, p)| p)
+    versions.sort_by(|a, b| b.0.cmp(&a.0));
+    dirs.extend(versions.into_iter().map(|(_, p)| p));
+    dirs
 }
 
 /// Resolve a configured Strata run config path. A Strata update switches
@@ -403,26 +407,29 @@ pub fn resolve_strata_profile(profile: &str) -> Option<PathBuf> {
 }
 
 /// Strata models discovered from the run configs Strata writes on install.
+/// A Strata update leaves profiles in older version folders, so scan all of them.
 pub fn discover_strata_models(strata_dir: &Path) -> Vec<LocalModel> {
-    let Some(dir) = strata_config_dir(strata_dir) else {
-        return Vec::new();
-    };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let is_config = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|n| n.starts_with("strata-") && n.ends_with(".json"))
-            .unwrap_or(false);
-        if !is_config || !path.is_file() {
+    let mut seen = std::collections::HashSet::new();
+    for dir in strata_config_dirs(strata_dir) {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
-        }
-        if let Some(model) = strata_model_from_config(&path) {
-            out.push(model);
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_config = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with("strata-") && n.ends_with(".json"))
+                .unwrap_or(false);
+            if !is_config || !path.is_file() {
+                continue;
+            }
+            if let Some(model) = strata_model_from_config(&path) {
+                if seen.insert(model.id.clone()) {
+                    out.push(model);
+                }
+            }
         }
     }
     out
@@ -557,6 +564,58 @@ pub fn discover_maya_models() -> Vec<LocalModel> {
     out
 }
 
+/// Parse a GGUF split shard name like `Model-00001-of-00005.gguf`.
+/// Returns `(index, total, prefix)` where index starts at 1.
+fn split_shard(name: &str) -> Option<(usize, usize, String)> {
+    let stem = name.strip_suffix(".gguf").or_else(|| name.strip_suffix(".GGUF"))?;
+    let lower = stem.to_ascii_lowercase();
+    let sep = lower.rfind("-of-")?;
+    let total_str = &lower[sep + 4..];
+    let total: usize = total_str.parse().ok()?;
+    if total < 2 {
+        return None;
+    }
+    let (left, idx_str) = lower[..sep].rsplit_once('-')?;
+    if idx_str.is_empty() || !idx_str.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let index: usize = idx_str.parse().ok()?;
+    if index < 1 || index > total {
+        return None;
+    }
+    let prefix = &stem[..left.len()];
+    Some((index, total, prefix.to_string()))
+}
+
+/// True when a GGUF file exists and, for split models, every shard is present.
+pub fn gguf_files_complete(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return path.is_file();
+    };
+    let Some((index, total, prefix)) = split_shard(name) else {
+        return path.is_file();
+    };
+    if index != 1 {
+        return false;
+    }
+    let Some(dir) = path.parent() else {
+        return false;
+    };
+    let idx_width = (|| {
+        let stem = name.strip_suffix(".gguf").or_else(|| name.strip_suffix(".GGUF"))?;
+        let lower = stem.to_ascii_lowercase();
+        let sep = lower.rfind("-of-")?;
+        lower[..sep].rsplit_once('-').map(|(_, d)| d.len())
+    })()
+    .unwrap_or(5);
+    (1..=total).all(|i| {
+        let candidate = dir.join(format!(
+            "{prefix}-{i:0idx_width$}-of-{total:0idx_width$}.gguf"
+        ));
+        std::fs::metadata(&candidate).map(|m| m.len() > 0).unwrap_or(false)
+    })
+}
+
 fn walk_gguf(root: &Path, dir: &Path, depth: usize, source: &str, out: &mut Vec<LocalModel>) {
     if depth > MAX_SCAN_DEPTH {
         return;
@@ -585,6 +644,12 @@ fn walk_gguf(root: &Path, dir: &Path, depth: usize, source: &str, out: &mut Vec<
             if name.to_ascii_lowercase().starts_with("mmproj") {
                 continue;
             }
+            // Only list the first shard of a split GGUF as the model entry.
+            if let Some((index, _, _)) = split_shard(&name) {
+                if index > 1 {
+                    continue;
+                }
+            }
             let meta = entry.metadata().ok();
             let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
             let modified_at = meta
@@ -601,6 +666,7 @@ fn walk_gguf(root: &Path, dir: &Path, depth: usize, source: &str, out: &mut Vec<
                 .and_then(|s| s.to_str())
                 .unwrap_or(&name)
                 .to_string();
+            let complete = gguf_files_complete(&path);
             out.push(LocalModel {
                 id: format!("gguf:{rel}"),
                 name: stem.clone(),
@@ -611,8 +677,8 @@ fn walk_gguf(root: &Path, dir: &Path, depth: usize, source: &str, out: &mut Vec<
                 profile: None,
                 source: source.into(),
                 engine: "llama.cpp".into(),
-                ready: true,
-                launchable: true,
+                ready: complete,
+                launchable: complete,
                 modified_at,
             });
         }

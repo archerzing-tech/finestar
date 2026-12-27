@@ -1854,16 +1854,7 @@ async fn run_strata_job(
             return;
         }
     };
-    let proxy = inner.proxy.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if proxy.eq_ignore_ascii_case("direct") {
-        cmd.env("NO_PROXY", "*").env("no_proxy", "*");
-    } else if !proxy.is_empty() && !proxy.eq_ignore_ascii_case("system") {
-        cmd.env("HTTP_PROXY", &proxy)
-            .env("HTTPS_PROXY", &proxy)
-            .env("ALL_PROXY", &proxy)
-            .env("http_proxy", &proxy)
-            .env("https_proxy", &proxy);
-    }
+    apply_proxy_env(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {

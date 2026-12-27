@@ -520,13 +520,15 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
               {remoteState === 'on' && snapshot.remote_base_url ? (
                 <>
                   <div className="small muted">{t('rem.urlTitle')}</div>
-                  <div className="remoteurl">{snapshot.remote_base_url}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                    <div className="remoteurl" style={{ minWidth: 0 }}>{snapshot.remote_base_url}</div>
+                    <CopyButton lang={lang} onClick={() => onCopy(snapshot.remote_base_url ?? '')} />
+                  </div>
                   {snapshot.remote.detail && (
                     <div className="small muted" style={{ marginTop: 4 }}>
                       {snapshot.remote.detail}
                     </div>
                   )}
-                  <CopyButton lang={lang} onClick={() => onCopy(snapshot.remote_base_url ?? '')} style={{ marginTop: 8 }} />
                 </>
               ) : (
                 <>
@@ -593,7 +595,7 @@ export default function Remote({ snapshot, lang, demo, onCopy, onToast, onSnapsh
                 <button
                   className={`sw${snapshot.public_enabled ? ' on' : ''}`}
                   disabled={funnelBusy}
-                  onClick={() => (snapshot.public_enabled ? setFunnelOff(true) : setFunnelDialog({ enableKey: true, ack: false }))}
+                  onClick={() => (snapshot.public_enabled ? setFunnelOff(true) : setFunnelDialog({ enableKey: false, ack: false }))}
                 >
                   <i />
                 </button>

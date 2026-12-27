@@ -1728,21 +1728,15 @@ fn find_file_recursive(dir: &Path, name: &str) -> Option<PathBuf> {
 }
 
 fn extract_archive_with(archive: &Path, dest: &Path, kind: &str) -> Result<(), String> {
-    let status = if kind == "tar" {
-        std::process::Command::new("tar")
-            .arg("-xJf")
-            .arg(archive)
-            .arg("-C")
-            .arg(dest)
-            .status()
+    let mut cmd = std::process::Command::new("tar");
+    if kind == "tar" {
+        cmd.arg("-xJf");
     } else {
-        std::process::Command::new("tar")
-            .arg("-xf")
-            .arg(archive)
-            .arg("-C")
-            .arg(dest)
-            .status()
-    };
+        cmd.arg("-xf");
+    }
+    cmd.arg(archive).arg("-C").arg(dest);
+    crate::process::std_no_window(&mut cmd);
+    let status = cmd.status();
     if let Ok(s) = status {
         if s.success() {
             return Ok(());
@@ -1755,9 +1749,10 @@ fn extract_archive_with(archive: &Path, dest: &Path, kind: &str) -> Result<(), S
             archive.display().to_string().replace("'", "''"),
             dest.display().to_string().replace("'", "''")
         );
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &ps])
-            .output();
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-NoProfile", "-Command", &ps]);
+        crate::process::std_no_window(&mut cmd);
+        let out = cmd.output();
         if let Ok(o) = out {
             if o.status.success() {
                 return Ok(());
@@ -1803,12 +1798,10 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 fn extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
-    let status = std::process::Command::new("tar")
-        .arg("-xf")
-        .arg(archive)
-        .arg("-C")
-        .arg(dest)
-        .status();
+    let mut cmd = std::process::Command::new("tar");
+    cmd.arg("-xf").arg(archive).arg("-C").arg(dest);
+    crate::process::std_no_window(&mut cmd);
+    let status = cmd.status();
     if let Ok(s) = status {
         if s.success() {
             return Ok(());
@@ -1821,9 +1814,10 @@ fn extract_archive(archive: &Path, dest: &Path) -> Result<(), String> {
             archive.display().to_string().replace("'", "''"),
             dest.display().to_string().replace("'", "''")
         );
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &ps])
-            .output();
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-NoProfile", "-Command", &ps]);
+        crate::process::std_no_window(&mut cmd);
+        let out = cmd.output();
         if let Ok(o) = out {
             if o.status.success() {
                 return Ok(());

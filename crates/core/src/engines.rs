@@ -89,6 +89,51 @@ fn candidate_dirs(data_dir: Option<&Path>, relative: &[&str]) -> Vec<PathBuf> {
     out
 }
 
+/// llama-server binaries installed by LocModel (`<LocModel data>/engines`).
+fn locmodel_llama_bins(names: &[String]) -> Vec<PathBuf> {
+    let Some(root) = models::locmodel_data_dir() else {
+        return Vec::new();
+    };
+    let engines = root.join("engines");
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Some(server) = std::fs::read_to_string(engines.join("engine.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("server_path").and_then(|s| s.as_str()).map(str::to_string))
+    {
+        let p = PathBuf::from(server.trim());
+        if p.is_file() {
+            out.push(p);
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(&engines) {
+        let mut dirs: Vec<(u64, PathBuf)> = rd
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .map(|e| {
+                let modified = e
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                (modified, e.path())
+            })
+            .collect();
+        dirs.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, dir) in dirs {
+            for name in names {
+                let p = dir.join(name);
+                if p.is_file() {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn resolve_llama_bin(bin: &str, data_dir: Option<&Path>, engines_dir: Option<&Path>) -> String {
     let bin = bin.trim();
     if !bin.is_empty() && (bin.contains('/') || bin.contains('\\')) {
@@ -118,6 +163,9 @@ pub fn resolve_llama_bin(bin: &str, data_dir: Option<&Path>, engines_dir: Option
         if let Ok(home) = std::env::var("HOME") {
             candidates.push(PathBuf::from(&home).join(".local/bin").join(name));
         }
+    }
+    candidates.extend(locmodel_llama_bins(&names));
+    for name in &names {
         candidates.push(PathBuf::from("/opt/homebrew/bin").join(name));
         candidates.push(PathBuf::from("/usr/local/bin").join(name));
         candidates.push(PathBuf::from("/usr/bin").join(name));

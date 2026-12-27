@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { translate, type I18nKey } from './i18n';
+import CopyButton from './CopyButton';
 import {
   fetchCatalog,
   fetchConfig,
@@ -594,12 +595,13 @@ export default function Onboarding({ snapshot, lang, onCopy, onToast, onSnapshot
               {done ? (
                 <div className="ob-done">
                   <h2 className="ob-title">{t('ob.doneTitle')}</h2>
-                  <div className="kv"><span className="k">{t('ob.localRoot')}</span><span className="v" style={{ fontFamily: 'var(--mono)' }}>{localRoot}</span></div>
-                  <div className="kv"><span className="k">{t('ob.openaiBase')}</span><span className="v" style={{ fontFamily: 'var(--mono)' }}>{localBase}</span></div>
+                  <div className="kv"><span className="k">{t('ob.localRoot')}</span><span className="v" style={{ fontFamily: 'var(--mono)' }}>{localRoot}</span><CopyButton lang={lang} onClick={() => onCopy(localRoot)} /></div>
+                  <div className="kv"><span className="k">{t('ob.openaiBase')}</span><span className="v" style={{ fontFamily: 'var(--mono)' }}>{localBase}</span><CopyButton lang={lang} onClick={() => onCopy(localBase)} /></div>
                   <div className="small" style={{ color: 'var(--ok)', marginTop: 8 }}>{t('ob.doneNoKey')}</div>
                   {snapshot.remote_base_url && (
-                    <div className="small muted" style={{ marginTop: 6 }}>
-                      {t('ob.remoteReady', { url: snapshot.remote_base_url.replace(/\/v1$/, '') })}
+                    <div className="small muted" style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ minWidth: 0 }}>{t('ob.remoteReady', { url: snapshot.remote_base_url.replace(/\/v1$/, '') })}</span>
+                      <CopyButton lang={lang} onClick={() => onCopy(snapshot.remote_base_url!.replace(/\/v1$/, ''))} />
                     </div>
                   )}
                   <div className="ob-done-acts">

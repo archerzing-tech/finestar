@@ -93,28 +93,39 @@ pub fn resolve_bin_in(bin: &str, engines_dir: Option<&Path>) -> String {
 }
 
 /// Build a command for a binary or script, using `cmd.exe /C` for `.cmd`/`.bat` on Windows.
+/// Console children (tela, Strata, engine probes, …) must not flash a console window.
 pub fn tokio_command(program: &str) -> Command {
-    if cfg!(windows) {
+    let mut cmd = if cfg!(windows) {
         let lower = program.to_ascii_lowercase();
         if lower.ends_with(".cmd") || lower.ends_with(".bat") {
             let mut c = Command::new("cmd.exe");
             c.arg("/C").arg(program);
-            return c;
+            c
+        } else {
+            Command::new(program)
         }
-    }
-    Command::new(program)
+    } else {
+        Command::new(program)
+    };
+    crate::process::tokio_no_window(&mut cmd);
+    cmd
 }
 
 pub fn std_command(program: &str) -> std::process::Command {
-    if cfg!(windows) {
+    let mut cmd = if cfg!(windows) {
         let lower = program.to_ascii_lowercase();
         if lower.ends_with(".cmd") || lower.ends_with(".bat") {
             let mut c = std::process::Command::new("cmd.exe");
             c.arg("/C").arg(program);
-            return c;
+            c
+        } else {
+            std::process::Command::new(program)
         }
-    }
-    std::process::Command::new(program)
+    } else {
+        std::process::Command::new(program)
+    };
+    crate::process::std_no_window(&mut cmd);
+    cmd
 }
 
 impl StrataProvider {
@@ -190,6 +201,9 @@ impl StrataProvider {
         if let Some(endpoint) = hf_endpoint.and_then(crate::accel::effective_hf_endpoint) {
             cmd.env("HF_ENDPOINT", endpoint);
         }
+        // Strata may check its update feed / download engines from the runtime
+        // process; pass the configured download proxy so it can reach GitHub.
+        crate::downloads::apply_proxy_env(&mut cmd);
         // Keep Strata (a Python app) output UTF-8 so logs stay readable on Windows.
         cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
         crate::process::tokio_no_window(&mut cmd);

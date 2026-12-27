@@ -589,7 +589,7 @@ button:focus-visible, a:focus-visible{ outline:2px solid var(--local); outline-o
 
 /* 总览：填满视口、停止态隐藏采样说明、中英文宽度容错 */
 #screen-overview.on{ display:flex; flex-direction:column; }
-#screen-overview .grid{ flex:1; grid-template-rows:auto auto 1fr; }
+#screen-overview .grid{ flex:1; grid-template-rows:auto auto auto 1fr; }
 #screen-overview .livecard{ display:flex; flex-direction:column; }
 #screen-overview .livecard .pb{ flex:1; }
 #screen-overview .livecard .chart60, #screen-overview .livecard .latest{ display:flex; flex-direction:column; }
@@ -778,7 +778,7 @@ input, select, textarea{ font:inherit; }
 .kv > button.btn{ margin-left:auto; }
 .sw{ display:inline-flex; align-items:center; width:32px; height:16px; background:#2A2D30; position:relative; cursor:pointer; border:0; padding:0; vertical-align:middle; }
 .sw i{ position:absolute; top:2px; left:2px; width:12px; height:12px; background:#6E7376; transition:left .18s var(--ease), background-color .18s var(--ease); }
-.sw.on{ background:#3A2C18; }
+.sw.on{ background:#5A4222; }
 .sw.on i{ left:18px; background:var(--local); }
 .sw:disabled{ opacity:.45; cursor:not-allowed; }
 .search{ display:flex; align-items:center; gap:7px; background:#0D0E0F; border:1px solid #2C2E31; padding:5px 9px; color:var(--ink-3); min-width:220px; }
@@ -1105,7 +1105,18 @@ input, select, textarea{ font:inherit; }
 .ov-led.off{ background:var(--local); }
 .ov-st b{ font-size:18px; font-weight:600; letter-spacing:.02em; }
 .ov-meta{ margin-left:auto; font-family:var(--mono); font-size:12px; color:var(--ink-3); letter-spacing:.05em; white-space:nowrap; }
-.ov-desc{ font-size:13px; color:var(--ink-2); margin-top:4px; }
+.ov-desc{ font-size:13px; color:var(--ink-2); margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ov-model-select{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:10px; }
+.ov-model-select label{ font-family:var(--mono); font-size:12px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-3); }
+.ov-model-select .dd{ width:260px; max-width:100%; }
+.ov-model-select .dd-btn{ padding:0 9px; font-size:13px; }
+.ov-model-select .dd-btn span{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ov-model-select .dd-menu{ max-height:240px; overflow-y:auto; display:flex; flex-direction:column; gap:2px; }
+.ov-model-select .ov-model-copy{ width:var(--ctrl-h); height:var(--ctrl-h); border:0; background:transparent; color:var(--ink-3);
+  transition:color var(--motion-fast) var(--ease); }
+.ov-model-select .ov-model-copy:hover:not(:disabled){ color:var(--ink); }
+.ov-model-select .ov-model-copy:disabled{ opacity:.4; cursor:not-allowed; }
+.ov-model-hint{ font-size:12px; color:var(--ink-3); }
 .ov-chips{ display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 .ov-chip{ display:inline-flex; align-items:center; gap:4px; font-family:var(--mono); font-size:12px; color:var(--ink-3); border:1px solid var(--line); padding:2px 6px; background:#111214; white-space:nowrap; cursor:pointer;
   transition:background-color var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease); }
@@ -1116,11 +1127,13 @@ input, select, textarea{ font:inherit; }
 .ov-chip.warn:hover{ color:#F6D79A; border-color:#8A6E30; }
 .ov-acts{ display:flex; flex-direction:column; gap:6px; min-width:158px; }
 .ov-acts .btn.big{ font-weight:600; }
+.ov-acts .btn.big svg{ width:14px; height:14px; flex:none; color:currentColor; }
 .ov-hint{ font-size:12px; color:var(--ink-3); text-align:center; }
 .ov-flow{ display:grid; grid-template-columns:1fr auto 1fr auto 1fr auto 1fr; gap:8px; align-items:center; padding:10px 12px 12px; }
 .ov-node{ border:1px solid var(--line); padding:8px 10px; background:#121416; min-width:0; }
 .ov-node.warn{ border-color:#5A4A22; background:#17140E; }
 .ov-node-top{ display:flex; align-items:center; gap:8px; min-width:0; }
+.ov-node-top > div{ flex:1; min-width:0; }
 .ov-ico{ width:28px; height:28px; flex:none; display:grid; place-items:center; border:1px solid var(--line); background:#111315; color:var(--ink-2); }
 .ov-ico svg{ width:14px; height:14px; }
 .ov-ico.ok{ border-color:#315A34; color:var(--ok); background:#132113; }
@@ -1147,6 +1160,12 @@ input, select, textarea{ font:inherit; }
 .ov-other .pill{ margin-left:auto; white-space:nowrap; flex:none; }
 .ov-other-foot{ display:flex; align-items:center; gap:8px; padding:7px 12px; border-top:1px solid var(--line-soft); font-size:12.5px; color:var(--ink-3); }
 .ov-other-foot span{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ov-addrs{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+.ov-addr{ display:flex; align-items:center; gap:8px; padding:10px 12px; border-right:1px solid var(--line-soft); min-width:0; }
+.ov-addr:last-child{ border-right:0; }
+.ov-addr .k{ flex:none; min-width:48px; font-family:var(--mono); font-size:12px; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-3); }
+.ov-addr .v{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--mono); font-size:13px; color:var(--ink); }
+.ov-addr .v.off{ font-family:var(--font); font-size:13px; color:var(--ink-3); }
 
 /* ---------- shared fusion pieces ---------- */
 .pill.lang{ border-color:#5A4A22; color:#F2CE8A; background:#1C1810; }
@@ -1221,7 +1240,6 @@ input, select, textarea{ font:inherit; }
 .panel > .tabs{ margin-bottom:0; }
 .mk-formgrid{ grid-template-columns:repeat(2,minmax(0,1fr)); padding:10px 12px 12px; }
 .mk-formgrid .field.full{ grid-column:1 / -1; }
-.mk-formgrid .field label{ font-size:12.5px; color:var(--ink-3); display:block; margin-bottom:3px; }
 .mk-formgrid .field input{ width:100%; }
 .mk-toggle-row{ display:flex; align-items:center; gap:8px; padding:7px 12px; border-bottom:1px solid var(--line-soft); font-size:12.5px; color:var(--ink-2); }
 .mk-toggle-row:last-child{ border-bottom:0; }
@@ -1426,7 +1444,7 @@ body{ font-family:var(--font); }
 }
 
 /* input + browse button merged into one control */
-.inputgroup{ display:flex; flex:1; min-width:0; align-items:stretch; height:var(--ctrl-h);
+.inputgroup{ display:flex; flex:1 1 auto; min-width:0; min-height:var(--ctrl-h); align-items:stretch; height:var(--ctrl-h);
   background:#0D0E0F; border:1px solid #2C2E31; transition:border-color var(--motion-fast) var(--ease); }
 .inputgroup:focus-within{ border-color:#6B4A22; }
 .inputgroup input[type=text]{ flex:1; min-width:0; width:auto; height:100%; border:0; background:transparent;

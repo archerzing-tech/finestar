@@ -97,13 +97,14 @@ pub fn parse_nvidia_gpu_list(output: &str) -> Vec<GpuInfo> {
 
 fn query_gpus() -> Vec<GpuInfo> {
     let query = |fields: &str| {
-        std::process::Command::new("nvidia-smi")
-            .args([
-                "--query-gpu",
-                fields,
-                "--format=csv,noheader,nounits",
-            ])
-            .output()
+        let mut cmd = std::process::Command::new("nvidia-smi");
+        cmd.args([
+            "--query-gpu",
+            fields,
+            "--format=csv,noheader,nounits",
+        ]);
+        crate::process::std_no_window(&mut cmd);
+        cmd.output()
             .ok()
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())

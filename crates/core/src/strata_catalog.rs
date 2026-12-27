@@ -384,6 +384,9 @@ pub fn refresh_cache(path: &Path, strata_bin: &str, engines_root: Option<&Path>)
         .env_remove("PYTHONHOME")
         .env_remove("PYTHONPATH")
         .stdin(std::process::Stdio::null());
+    for (key, value) in crate::downloads::proxy_env_vars() {
+        cmd.env(key, value);
+    }
     crate::process::std_no_window(&mut cmd);
     let output = cmd.output().map_err(|e| format!("无法启动 Strata 目录读取：{e}"))?;
     if !output.status.success() {
