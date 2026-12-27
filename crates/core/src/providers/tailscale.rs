@@ -385,15 +385,92 @@ impl TailscaleProvider {
     }
 
     pub async fn funnel_on(&self, https_port: u16, target_host: &str, ingress_port: u16) -> Result<(), String> {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+
         let target = format!("http://{target_host}:{ingress_port}");
         let https = format!("--https={https_port}");
-        let out = self.run(&["funnel", "--bg", &https, &target]).await?;
-        if out.status.success() {
+        let mut cmd = Command::new(resolve_bin(&self.bin));
+        cmd.args(["funnel", "--bg", &https, &target])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        crate::process::tokio_no_window(&mut cmd);
+        let mut child = cmd.spawn().map_err(|e| format!("无法执行 {}：{e}", self.bin))?;
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        if let Some(out) = stdout {
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(out).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        if let Some(err) = stderr {
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(err).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        let mut collected: Vec<String> = Vec::new();
+        // Enabling Funnel for the first time makes the CLI print an admin-console
+        // link and wait, so stream the output and catch that link instead of timing out.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline) => {
+                    let _ = child.kill().await;
+                    let detail = collected.join(" ").trim().to_string();
+                    return Err(if detail.is_empty() {
+                        "tailscale funnel 超时".into()
+                    } else {
+                        format!("tailscale funnel 超时：{detail}")
+                    });
+                }
+                line = rx.recv() => {
+                    match line {
+                        Some(l) => {
+                            let l = l.trim().to_string();
+                            if l.is_empty() {
+                                continue;
+                            }
+                            if let Some(url) = l.split_whitespace().find(|w| {
+                                w.starts_with("https://login.tailscale.com/")
+                                    || w.starts_with("http://login.tailscale.com/")
+                            }) {
+                                let _ = child.kill().await;
+                                let _ = child.wait().await;
+                                let url = url.trim_end_matches(|c: char| matches!(c, '.' | ',' | ')' | ';')).to_string();
+                                if !cfg!(test) {
+                                    open_browser(&url);
+                                }
+                                return Err(format!(
+                                    "Tailscale Funnel 未启用。已打开 {url}，请在浏览器中启用 Funnel，然后再次点击「开启公网访问」。"
+                                ));
+                            }
+                            collected.push(l);
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+        let status = child.wait().await.map_err(|e| format!("tailscale funnel 失败：{e}"))?;
+        if status.success() {
             Ok(())
         } else {
-            let stderr = crate::process::decode_output(&out.stderr).trim().to_string();
-            let stdout = crate::process::decode_output(&out.stdout).trim().to_string();
-            let detail = if !stderr.is_empty() { stderr } else { stdout };
+            let detail = collected.join(" ").trim().to_string();
             Err(if detail.is_empty() { "tailscale funnel 失败".into() } else { detail })
         }
     }
@@ -477,5 +554,17 @@ EOF"#);
         let p = TailscaleProvider::new(bad);
         let err = p.serve_on(8443, 18401).await.unwrap_err();
         assert!(err.contains("no funnel permission"));
+    }
+
+    #[tokio::test]
+    async fn funnel_on_reports_enable_link_instead_of_timeout() {
+        let bin = fake_bin(
+            "ts-funnel-link",
+            "echo 'Funnel is not enabled on your tailnet.'; echo 'https://login.tailscale.com/f/funnel?node=abc'; sleep 10",
+        );
+        let p = TailscaleProvider::new(bin);
+        let err = p.funnel_on(8443, "100.64.0.1", 18401).await.unwrap_err();
+        assert!(err.contains("https://login.tailscale.com/f/funnel?node=abc"));
+        assert!(err.contains("Funnel 未启用"));
     }
 }
